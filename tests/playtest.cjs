@@ -8,7 +8,8 @@
 //   1. checks the title screen renders,
 //   2. starts a run and drifts both ways,
 //   3. jumps through all four levels,
-//   4. dumps every car sprite frame to one sheet,
+//   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
+//   5. dumps every car sprite frame to one sheet,
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
 
@@ -65,6 +66,17 @@ function serve() {
     await page.evaluate(n => window.__game.scene.keys.drive.setLevel(n, true), lv);
     await page.waitForTimeout(2500);
     await page.screenshot({ path: path.join(SHOTS, `${lv + 2}-level${lv + 1}.png`) });
+  }
+
+  // a cone and then a tape dropped just ahead of the car in its own lane, caught mid-animation
+  // (random spawns are cleared and held off, and earlier score popups left to fade, so nothing else lands in the shot)
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.nextSpawn = Infinity; });
+  await page.waitForTimeout(1000);
+  for (const [name, key, type, base] of [['6-hit', 'cone', 'hazard', 1.2], ['7-pickup', 'tape', 'tape', 1.15]]) {
+    await page.evaluate(([k, t, b]) => { const s = window.__game.scene.keys.drive; s.invuln = 0; s.addObj(k, s.carX, 1.6, t, b); }, [key, type, base]);
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+    await page.waitForTimeout(1800);
   }
 
   // every car frame on one sheet: player yaw x view, then traffic views

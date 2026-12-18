@@ -399,6 +399,8 @@ function renderCar(c, w, h, spec, model, yaw, camX) {
     (fc.edges || []).forEach(([i, j, col]) => { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round';
       c.beginPath(); c.moveTo(scr[i][0], scr[i][1]); c.lineTo(scr[j][0], scr[j][1]); c.stroke(); });
   });
+  // where the exhaust pipes landed, relative to the sprite's bottom centre (its origin in the scene)
+  return [-1, 1].map(sd => { const [x, y] = proj(rot([sd * spec.w / 2 * 0.6, 14, -1.1])); return [x - w / 2, y - h]; });
 }
 
 const CAR_BASE = { w: 176, len: 420, deck: 58, roof: 94, rs: 70, rt: 150, ft: 240, fb: 290, nose: 30, cb: 0.66, ct: 0.6, rim: '#6ff0ff', rim2: '#ff4fd8' };
@@ -412,6 +414,7 @@ const TRAFFIC = {
 };
 const YAW = [-0.3, -0.15, 0, 0.15, 0.3];   // about 17 and 9 degrees each way
 const VIEW = { L: 90, C: 0, R: -90 };      // camera offset: car in left lane shows its right flank
+const PIPES = {};                          // player frame key -> exhaust pipe offsets, filled by makeArt
 
 function makeArt(scene) {
   LEVELS.forEach((L, i) => {
@@ -546,7 +549,7 @@ function makeArt(scene) {
   });
 
   const pm = buildCar(PLAYER);
-  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => renderCar(c, w, h, PLAYER, pm, -yw, cx))));
+  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => { PIPES['pc' + k + v] = renderCar(c, w, h, PLAYER, pm, -yw, cx); })));
   Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
     Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => renderCar(c, w, h, spec, m, 0, cx * 1.3))); });
   // shooting star, chrome logo, CRT scanlines and vignette
@@ -571,7 +574,14 @@ function makeArt(scene) {
   });
   tex(scene, 'scan', 8, 4, (c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 8, 2); });
   tex(scene, 'vig', W, H, (c, w, h) => { const g = c.createRadialGradient(w / 2, h * 0.45, h * 0.42, w / 2, h * 0.45, h * 0.8); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(5,0,15,0.5)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
-  tex(scene, 'flame', 20, 32, (c) => { const g = c.createRadialGradient(10, 8, 1, 10, 12, 16); g.addColorStop(0, '#fff6c0'); g.addColorStop(0.4, '#ff9a3c'); g.addColorStop(1, 'rgba(255,40,80,0)'); c.fillStyle = g; c.beginPath(); c.ellipse(10, 14, 8, 16, 0, 0, Math.PI * 2); c.fill(); });
+  // exhaust flame: three solid nested teardrops, since a soft gradient dithers down to a few dull pixels.
+  // The round end sits on the pipe (origin y = 6/h) and the tip points at the camera, which is down the screen.
+  tex(scene, 'flame', 20, 40, (c, w) => {
+    const drop = (hw, len, col) => { c.fillStyle = col; c.beginPath(); c.moveTo(w / 2 - hw, 6);
+      c.quadraticCurveTo(w / 2 - hw, 6 + len * 0.6, w / 2, 6 + len); c.quadraticCurveTo(w / 2 + hw, 6 + len * 0.6, w / 2 + hw, 6);
+      c.arc(w / 2, 6, hw, 0, Math.PI, true); c.fill(); };
+    drop(8, 32, '#ff2a6d'); drop(5.5, 22, '#ff9a3c'); drop(3, 12, '#fff6c0');
+  });
   tex(scene, 'puff', 40, 40, (c) => { const g = c.createRadialGradient(20, 20, 2, 20, 20, 19); g.addColorStop(0, 'rgba(255,225,255,0.75)'); g.addColorStop(1, 'rgba(255,200,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 40, 40); });
   tex(scene, 'cone', 70, 90, (c, w, h) => {
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 30, 6, 0, 0, Math.PI * 2); c.fill();
@@ -626,7 +636,8 @@ class Drive extends Phaser.Scene {
     this.orbBase = 1; this.nextStar = 3000;
     this.yawI = 2;
     this.car = this.add.image(CX, CAR_Y, 'pc2C').setOrigin(0.5, 1).setDepth(1000 - ZCAR * 10);
-    this.flames = [-1, 1].map(() => this.add.image(0, 0, 'flame').setOrigin(0.5, 0).setBlendMode(Phaser.BlendModes.ADD).setDepth(this.car.depth - 1));
+    // drawn over the car: the flame comes out of the pipe toward the camera
+    this.flames = [-1, 1].map(() => this.add.image(0, 0, 'flame').setOrigin(0.5, 6 / 40).setDepth(this.car.depth + 0.4));
 
     this.buildHud();
     this.bindInput();
@@ -643,7 +654,8 @@ class Drive extends Phaser.Scene {
     this.lvlT = this.txt(CX, 100, '', 16, '#ffd1ff', '#6a0080').setOrigin(0.5, 0);
     this.mphT = this.txt(W - 16, 64, '', 16, '#fff27a', '#6a3a00').setOrigin(1, 0);
     this.pauseB = this.txt(W - 16, 16, 'II', 32, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
-    this.muteB = this.txt(W - 80, 24, '', 16, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
+    // the pause glyph spans W-80..W-16, so this ends 32 px short of it (still inside the tap dead zone)
+    this.muteB = this.txt(W - 112, 24, '', 16, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.pauseB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); this.state === 'play' ? this.pause() : this.state === 'paused' && this.resume(); });
     this.muteB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); Music.toggle(); this.refreshMute(); });
     this.refreshMute();
@@ -759,7 +771,7 @@ class Drive extends Phaser.Scene {
   /* ---------- spawning ---------- */
   addObj(key, X, z, type, base) {
     const spr = this.add.image(0, 0, key).setOrigin(0.5, 1);
-    const o = { spr, X, z, type, base, done: false, bob: Math.random() * 6 };
+    const o = { spr, X, z, type, base, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
     this.objs.push(o); this.place(o); return o;
   }
   spawnRow() {
@@ -779,11 +791,13 @@ class Drive extends Phaser.Scene {
     // close traffic in a side lane is seen from an angle, like OutRun
     if (o.car) { const v = o.z > 6 ? 'C' : o.X < -50 ? 'L' : o.X > 50 ? 'R' : 'C', key = 't_' + o.car + v;
       if (o.spr.texture.key !== key) o.spr.setTexture(key); }
-    o.spr.x = CX + o.X * s;
-    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0);
-    if (!o.knocked) o.spr.setScale(o.base * s);
-    o.spr.setDepth(1000 - o.z * 10);
-    if (!o.knocked) o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
+    // lift and kx belong to the hit and pickup tweens; the tweens never touch x/y directly
+    // because this runs after them every frame and would overwrite them
+    o.spr.x = CX + (o.X + o.kx) * s;
+    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift;
+    if (o.knocked) return;
+    o.spr.setScale(o.base * s).setDepth(1000 - o.z * 10);
+    o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
   }
   updatePalms(speed, dt) {
     const li = this.level % LEVELS.length;
@@ -824,15 +838,25 @@ class Drive extends Phaser.Scene {
     this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1;
     this.cameras.main.shake(200, 0.009);
     Music.sfx('hit');
+    // the car shoves what it hits ahead of it, so the object stops closing in (see update)
+    // and is thrown up and out to the side while it spins and fades
+    this.knock(o, this.car.depth - 0.5);
+    const side = o.X >= this.carX ? 1 : -1, car = !!o.car;
+    this.tweens.add({ targets: o, lift: car ? 30 : 170, kx: side * (car ? 150 : 120), duration: 520, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
+    this.tweens.add({ targets: o.spr, angle: side * (car ? 20 : 300), alpha: 0, duration: 520, ease: 'Quad.easeIn' });
+  }
+  knock(o, depth) {
     o.knocked = true;
-    this.tweens.add({ targets: o.spr, angle: (o.X >= this.carX ? 1 : -1) * 70, alpha: 0, y: o.spr.y - 60, duration: 450 });
+    o.z = Math.max(o.z, ZCAR + 0.05);
+    o.spr.setDepth(depth);
   }
   collect(o) {
     this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / 4));
     const pts = 100 * this.mult; this.score += pts;
     Music.sfx('tape');
-    o.knocked = true;
-    this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 260 });
+    this.knock(o, this.car.depth + 0.5);
+    this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 300 });
+    this.tweens.add({ targets: o, lift: 50, duration: 300, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
     const t = this.txt(o.spr.x, o.spr.y - 60, '+' + pts, 32, '#00f0ff', '#003a6a').setOrigin(0.5);
     this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.destroy() });
   }
@@ -899,12 +923,13 @@ class Drive extends Phaser.Scene {
     }
 
     this.objs = this.objs.filter(o => {
-      o.z -= speed * dt; o.bob += dt * 5;
+      if (!o.knocked) o.z -= speed * dt;
+      o.bob += dt * 5;
       if (!o.done && o.z <= ZCAR + 0.08) {
         o.done = true;
         if (Math.abs(o.X - this.carX) < 140 && playing) o.type === 'tape' ? this.collect(o) : this.hit(o);
       }
-      if (o.z < 0.5) { o.spr.destroy(); return false; }
+      if (o.gone || o.z < 0.5) { o.spr.destroy(); return false; }
       this.place(o); return true;
     });
     this.updatePalms(speed, dt);
@@ -929,9 +954,9 @@ class Drive extends Phaser.Scene {
     this.drawRoad();
 
     // exhaust flames flicker, flaring up during a drift
-    const flare = this.smokeUntil > this.time.now ? 1.6 : 1;
-    this.flames.forEach((f, i) => f.setPosition(this.car.x + (i ? 1 : -1) * PLAYER.w * 0.3, this.car.y - 14)
-      .setAlpha((0.35 + Math.random() * 0.5) * (this.car.alpha < 1 ? 0.3 : 1)).setScale(0.8 + Math.random() * 0.3, (0.5 + Math.random() * 0.6) * flare));
+    const flare = this.smokeUntil > this.time.now ? 1.5 : 1, pipes = PIPES[pk];
+    this.flames.forEach((f, i) => f.setPosition(this.car.x + pipes[i][0], this.car.y + pipes[i][1])
+      .setAlpha(this.car.alpha < 1 ? 0.3 : 1).setScale(0.85 + Math.random() * 0.2, (0.55 + Math.random() * 0.5) * flare));
     // tire smoke while drifting
     if (this.smokeUntil > this.time.now && time - (this.lastPuff || 0) > 40) {
       this.lastPuff = time;

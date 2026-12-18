@@ -11,6 +11,12 @@ Neon Horizon is a casual 80s synthwave / outrun driving game. You drive toward a
 - Built with **Phaser 4.2.1** (loaded from the jsDelivr CDN), in one self-contained `index.html` (~970 lines). No build step, no image or audio files: all art is drawn with the canvas API at boot and all music is synthesized with the Web Audio API.
 - A copy is also hosted as a private claude.ai artifact (https://claude.ai/artifact/XqJniJCQqtCPSyJ9zrt84T). This folder is now the source of truth.
 
+## Git
+
+- Local git repo on `main`, started 2026-12-18. **No remote, by Ryan's choice**: do not create a GitHub repo or push until he asks.
+- Commits are Ryan's, with no Claude attribution of any kind. `.claude/settings.json` sets `attribution` to empty strings so Claude Code adds no trailer or PR footer, and `.githooks/commit-msg` is the backstop: it strips `Co-Authored-By: Claude ...` and "Generated with Claude Code" lines and refuses a commit whose author or committer is Claude or Anthropic. Human co-authors are untouched.
+- The hook only runs once `git config core.hooksPath .githooks` is set, which is per clone. It is set in this checkout; set it again after any fresh clone.
+
 ## Owner preferences (Ryan)
 
 - No emojis and no Unicode arrow characters in any deliverable (code, docs, UI text). He checks with a regex.
@@ -35,7 +41,7 @@ cd tests && npm install && npx playwright install chromium   # first time only
 node playtest.cjs        # or: CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" node playtest.cjs
 ```
 
-It serves the folder on a random local port, routes the Phaser CDN request to `tests/node_modules/phaser` (works offline), screenshots the title, both drift directions and all levels into `tests/shots/`, writes every car frame to `tests/shots/car-sprites.png`, and exits 1 on any page error. **Always run it and look at the screenshots after visual changes.** In headless mode Press Start 2P may fall back to monospace; that is expected.
+It serves the folder on a random local port, routes the Phaser CDN request to `tests/node_modules/phaser` (works offline), screenshots the title, both drift directions, all levels, and a cone hit and tape pickup caught mid-animation (`6-hit`, `7-pickup`) into `tests/shots/`, writes every car frame to `tests/shots/car-sprites.png`, and exits 1 on any page error. **Always run it and look at the screenshots after visual changes.** In headless mode Press Start 2P may fall back to monospace; that is expected.
 
 Debug handle: `window.__game` is the Phaser game; the scene is `window.__game.scene.keys.drive` (e.g. `.setLevel(2, true)`, `.addObj('t_yellowC', 220, 4, 'hazard', 0.98)`, `.steer(-1)`).
 
@@ -79,7 +85,7 @@ This replaced two failed 2D approaches (see Decision history). Each car is a lof
 - `YAW = [-0.3, -0.15, 0, 0.15, 0.3]` (about 17 and 9 degrees). `VIEW = { L: 90, C: 0, R: -90 }`.
 - Texture keys: player `pc{0..4}{L|C|R}` (index 0 = nose hard left, 2 = straight; L/C/R = which lane-view); traffic `t_{name}{L|C|R}` (traffic renders with `camX * 1.3`).
 - In the scene: `this.yawI` picks the yaw index (set by the drift timers in `steer()`); `update()` picks the view from `carX` (< -60 L, > 60 R) and swaps the texture only when the key changes. Traffic objects store `o.car` = name; `place()` switches them to an angled view when `z < 6` in a side lane (the OutRun effect).
-- Player sprite scale is 1 (the model is already 176 wide in world px). Exhaust flames sit at `car.x +/- PLAYER.w * 0.3`.
+- Player sprite scale is 1 (the model is already 176 wide in world px). `renderCar` returns where the exhaust pipes land in each frame; `makeArt` stores them in `PIPES[key]` and `update()` puts the flames there, so they follow the rear of the car as it yaws. The flame texture is three solid nested teardrops drawn over the car (a soft gradient dithered into brown smudges).
 
 ### Music (`Music` IIFE)
 
@@ -94,7 +100,7 @@ This replaced two failed 2D approaches (see Decision history). Each car is a lof
 - Input: tap left/right half of the screen (ignored in the top-right HUD zone), arrows or A/D, P/Esc pause, M music, C CRT, Space/Enter start or resume.
 - `steer(dir)`: lane tween 320 ms `Back.easeOut` (overshoot = slide), yaw timers `[0 ms: 2, 120: 2, 200: 1, 280: -1, 380: 0] * dir` (turn in, ease, counter-steer fishtail, straighten), tire smoke for 300 ms, skid sound. The sprite is never rotated: rotating pixel art with nearest filtering tore the taillights.
 - Spawning: `spawnRow()` every `max(6.2, 10.5 - level * 0.7)` units; 1 or 2 hazards (two-hazard chance rises with level, never all 3 lanes), 50% chance of a tape in the free lane. Hazards: cone, traffic car, barrier. Speed `7 + level * 0.45 + progress * 0.8`, MPH shown = speed * 12.
-- Collisions: each object is resolved once when it crosses `ZCAR + 0.08`; lane match is `abs(X - carX) < 140`. `hit()`: 1.5 s invulnerability (blink), speed drops to 40% and recovers, combo reset, shake. `collect()`: combo++, multiplier `1 + floor(combo / 4)` up to 5, +100 x mult.
+- Collisions: each object is resolved once when it crosses `ZCAR + 0.08`; lane match is `abs(X - carX) < 140`. `hit()`: 1.5 s invulnerability (blink), speed drops to 40% and recovers, combo reset, shake. `collect()`: combo++, multiplier `1 + floor(combo / 4)` up to 5, +100 x mult. Both call `knock()`, which stops the object closing in (it rides along with the car, held just ahead of it) so its animation is on screen long enough to see; otherwise it would leave the bottom edge about 100 ms after impact. Animate a knocked object through its `lift` (screen px up) and `kx` (world X offset) fields, never `spr.x`/`spr.y`: `place()` runs after the tweens every frame and rewrites those. Hazards fly up, out and spin behind the car; cars only shove aside; tapes pop over the car. `o.gone` (set by the tween's onComplete) removes it.
 - Levels: every `LEVEL_LEN` units `setLevel(n + 1)` fades out, swaps every themed texture (including live scenery via `p.kind + i`), changes the music progression, shows a banner and gives 16 units with no spawns. Levels loop after 4 with slightly higher speed.
 - Scenery (`updatePalms`): every 1.5 units, palms (2 of every 3 steps), 2 bushes, and every 4th step a pair of neon streetlights plus their road light pools. Items are `{ spr, X, z, side, base, kind, flat }`; `kind` + level index is the texture key.
 - Shooting stars on levels with `stars >= 0.4` every 3.5 to 8.5 s.
@@ -127,6 +133,7 @@ All per-level colours live in `LEVELS`; scenery colours derive from `rim` via `s
 - The Press Start 2P font comes from Google Fonts; offline or in the APK it falls back to monospace until bundled.
 - Everything lives in one file. Fine for now; split it when moving to Vite.
 - Best score only, stored per browser.
+- Pause freezes tweens (`tweens.pauseAll()` sets a flag) and audio only. `this.time` and camera effects keep running, so pausing during the level fade lets the new level load behind the PAUSED overlay. Harmless today; worth fixing when the scene is split up for Vite.
 
 ## Roadmap (agreed or proposed, in rough order)
 
