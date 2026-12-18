@@ -1,0 +1,12 @@
+{
+  "name": "neon-horizon-tests",
+  "private": true,
+  "description": "Headless playtest harness. The game itself needs no build or Node toolchain.",
+  "scripts": {
+    "playtest": "node playtest.cjs"
+  },
+  "devDependencies": {
+    "phaser": "4.2.1",
+    "playwright": "^1.57.0"
+  }
+}
