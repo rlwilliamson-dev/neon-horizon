@@ -1,0 +1,26 @@
+#!/bin/sh
+# Commits in this repo are attributed to their human author only.
+#
+# Removes Claude co-author trailers and "Generated with Claude Code" lines from
+# the message, and refuses a commit whose author or committer is Claude.
+# Co-authors who are people are left alone.
+#
+# Turn it on in each clone with: git config core.hooksPath .githooks
+
+for ident in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+  who=$(git var "$ident" | sed 's/ [0-9]* [-+][0-9]*$//')
+  if printf '%s\n' "$who" | grep -qiE 'claude|anthropic'; then
+    echo "commit-msg: refusing commit, $ident is $who" >&2
+    exit 1
+  fi
+done
+
+msg="$1"
+drop='^[[:space:]]*(co-authored-by:.*(claude|anthropic)|.*generated (with|by) .*claude)'
+
+if grep -qiE "$drop" "$msg"; then
+  grep -viE "$drop" "$msg" > "$msg.tmp" && mv "$msg.tmp" "$msg"
+  echo "commit-msg: removed Claude attribution lines from the message" >&2
+fi
+
+exit 0
