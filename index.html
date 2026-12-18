@@ -32,29 +32,35 @@ const W = 540, H = 960, HY = 340, D = H - HY, CX = W / 2;
 const RW = 330;                 // road half-width at the bottom of the screen
 const ZFAR = 30;                // depth where things spawn
 const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
+// traffic cruises at 28 to 45% of the player's speed, so it closes at 0.55 to 0.72 of road speed
+// (TRAFFIC_C). GAP is the closest two things in one lane may get, in depth units; WALL is how close
+// together (in distance driven) hazards may reach the player before they count as one wall; a lane
+// change takes LCZ depth units.
+const TRAFFIC_C = [0.55, 0.72], GAP = 2.5, WALL = 3, LCZ = 4;
+const SWIPE = 40;   // world px a finger must travel sideways to count as a swipe (about 30 CSS px on a phone)
 const LANES = [-RW * 2 / 3, 0, RW * 2 / 3];
 const LEVEL_LEN = 520;          // world units per level (about 70 s)
 
 const LEVELS = [
-  { name: 'SUNSET STRIP', kind: 'sun', track: 0,
+  { name: 'SUNSET STRIP', kind: 'sun',
     sky: [[0, '#12002b'], [0.45, '#5b0a6b'], [0.78, '#ff2a6d'], [1, '#ffb35c']],
     orb: ['#fff27a', '#ff8a3d', '#ff2a6d'], stars: 0.15,
     grid: 0xff2bd6, edge: 0xff2bd6, dash: 0x9ff6ff, ground: 0x0b0017, road: 0x1a1d3d,
     mtn: '#2d3f86', mtnEdge: '#7fe3ff', city: '#1a0430', win: ['#ff71ce', '#ffd166'], rim: '#ff71ce', glow: '#ff2a6d',
     plant: { leaf: ['#082b2a', '#0f6b5a', '#27b08a'], bark: ['#2a1222', '#7a3a4a'], key: '#ffb35c', rim: '#7ff6ff' } },
-  { name: 'NEON DUSK', kind: 'sun', track: 1,
+  { name: 'NEON DUSK', kind: 'sun',
     sky: [[0, '#07012a'], [0.4, '#2d0b59'], [0.75, '#c2185b'], [1, '#ff6f3c']],
     orb: ['#ffd36e', '#ff5e3a', '#c2185b'], stars: 0.4,
     grid: 0x00e5ff, edge: 0x00e5ff, dash: 0xff71ce, ground: 0x060014, road: 0x151838,
     mtn: '#21307a', mtnEdge: '#00e5ff', city: '#12052a', win: ['#00e5ff', '#ff71ce'], rim: '#00e5ff', glow: '#ff5e3a',
     plant: { leaf: ['#2e0a3e', '#86268e', '#d84ab4'], bark: ['#1c0c22', '#6a2e4e'], key: '#ffc46e', rim: '#00e5ff' } },
-  { name: 'MIDNIGHT RUN', kind: 'moon', track: 2,
+  { name: 'MIDNIGHT RUN', kind: 'moon',
     sky: [[0, '#01000a'], [0.5, '#070225'], [0.85, '#1a0b4a'], [1, '#3b1a78']],
     orb: ['#ffffff', '#cfd2ff', '#8f8cff'], stars: 1,
     grid: 0x00f0ff, edge: 0x00f0ff, dash: 0xb967ff, ground: 0x02000a, road: 0x0d1030,
     mtn: '#0b0630', mtnEdge: '#b967ff', city: '#08051c', win: ['#00f0ff', '#b967ff', '#fffb96'], rim: '#b967ff', glow: '#6a4cff',
     plant: { leaf: ['#080a24', '#1e2560', '#4a55b8'], bark: ['#0e0a20', '#34306a'], key: '#e8eaff', rim: '#ff71ce' } },
-  { name: 'ULTRAVIOLET', kind: 'sun', track: 3,
+  { name: 'ULTRAVIOLET', kind: 'sun',
     sky: [[0, '#0d0020'], [0.45, '#2b0057'], [0.78, '#7a00b8'], [1, '#ff4fd8']],
     orb: ['#ffd1ff', '#ff4fd8', '#7a00ff'], stars: 0.6,
     grid: 0xb967ff, edge: 0xff4fd8, dash: 0x00f0ff, ground: 0x07000f, road: 0x1a1240,
@@ -69,117 +75,524 @@ const store = {
 };
 
 /* ------------------------------ music ------------------------------
-   Everything is synthesized live with the Web Audio API:
-   four-on-the-floor kick, gated-reverb snare, octave bass,
-   detuned saw pads and a delayed arpeggio. One chord progression per level. */
+   A small synth band in the Web Audio API, playing one song per level. Each song has its own
+   tempo, key, verse and chorus progressions, bass figure, arpeggio, a hook for the verses and a
+   lead melody for the choruses, and runs through a form: intro, verse, chorus, breakdown, final
+   chorus, then back to the verse. The kick ducks the synth bus (sidechain pump), snare, claps and
+   toms go through a gated reverb, and every section starts with a crash and ends in a fill.
+   A level change waits for the bar line, rolls the snare into it and starts the next song from
+   its intro. The combo multiplier adds layers on top, and a hit muffles the band for a moment. */
 const Music = (() => {
-  const beats = [];
-  let ctx, master, rev, dly, noise, timer = null, next = 0, step = 0, prog = 0, wantProg = 0, muted = store.get('nh_muted', false);
-  const BPM = 100, S = 60 / BPM / 4, VOL = 0.5;
-  const PROGS = [
-    [[45, 'm'], [41, 'M'], [36, 'M'], [43, 'M']],  // Am  F  C  G
-    [[38, 'm'], [46, 'M'], [41, 'M'], [36, 'M']],  // Dm  Bb F  C
-    [[40, 'm'], [36, 'M'], [43, 'M'], [38, 'M']],  // Em  C  G  D
-    [[42, 'm'], [38, 'M'], [45, 'M'], [40, 'M']]   // F#m D  A  E
-  ];
-  const ARP = [0, 1, 2, 3, 2, 1, 2, 3, 0, 1, 2, 3, 4, 3, 2, 1];
-  const f = m => 440 * Math.pow(2, (m - 69) / 12);
+  const beats = [], VOL = 0.5, f = m => 440 * Math.pow(2, (m - 69) / 12);
+  let ctx, master, music, muffle, duck, sweep, chorus, rev, gate, dly, noise, timer = null, next = 0;
+  let muted = store.get('nh_muted', false), song = 0, want = 0, sec = 0, bar = 0, s16 = 0, steps = 0;
+  let intensity = 0, cur = null, lastLead = null, held = false, lastErr = '';
+  const bags = {}, dealt = {};
+  // errors are kept for the ?debug readout and logged once each, never allowed to stop the band
+  const fail = e => { const m = String((e && e.message) || e); if (m !== lastErr) console.error('music:', e); lastErr = m; };
+  const wake = () => { try { const r = ctx.resume(); if (r && r.catch) r.catch(fail); } catch (e) { fail(e); } };
 
-  function init() {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain(); master.gain.value = muted ? 0 : VOL;
+  // chords and tunes are written as text: 'F#m' or 'Bbmaj7', and 'A4:4 C5:2 -:2 | ...' where each
+  // note is pitch:length in 16ths, '-' is a rest and '|' ends a bar (every bar adds up to 16)
+  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }, ACC = { '#': 1, b: -1, '': 0 };
+  const QUAL = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], sus4: [0, 5, 7] };
+  const chord = s => { const [, n, a, q] = s.match(/^([A-G])([#b]?)(.*)$/); return { pc: (PC[n] + ACC[a] + 12) % 12, iv: QUAL[q] }; };
+  const midi = s => { const [, n, a, o] = s.match(/^([A-G])([#b]?)(\d)$/); return 12 * (+o + 1) + PC[n] + ACC[a]; };
+  const tune = s => s.split('|').map(b => { let at = 0; return b.trim().split(/\s+/).map(n => {
+    const [p, l] = n.split(':'), e = [at, p === '-' ? null : midi(p), +l]; at += +l; return e; }); });
+
+  // Drum feels, as the 16ths of a bar that get a kick or a snare. four: four on the floor.
+  // half: half time, the snare on beat 3 (heavy, with the drive bass keeping the speed).
+  // break: an electro kick that skips beat 2 and lands on the off-beats.
+  const DRUMS = { four: { kick: [0, 4, 8, 12], snare: [4, 12] }, half: { kick: [0, 10], snare: [8] }, break: { kick: [0, 6, 10], snare: [4, 12] } };
+  // Every song is checked as the page loads, so a bar that does not add up to 16 or a chord the
+  // parser does not know stops the page (and the tests) instead of playing out of time.
+  function makeSong(s) {
+    const no = why => { throw new Error(`song ${s.name}: ${why}`); };
+    const prog = { v: s.verse.split(' ').map(chord), c: s.chorus.split(' ').map(chord) }, hookT = tune(s.hook), melodyT = tune(s.melody);
+    if (prog.v.length !== 4 || prog.c.length !== 8) no('needs 4 verse and 8 chorus chords');
+    [...prog.v, ...prog.c].forEach((c, i) => c.iv || no('unknown chord ' + (s.verse + ' ' + s.chorus).split(' ')[i]));
+    if (hookT.length !== 4 || melodyT.length !== 8) no('needs a 4-bar hook and an 8-bar melody');
+    [['hook', hookT], ['melody', melodyT]].forEach(([k, bars]) => bars.forEach((b, i) => {
+      const n = b.reduce((a, e) => a + e[2], 0); if (n !== 16) no(`${k} bar ${i + 1} adds up to ${n}, not 16`); }));
+    ['bass', 'arp'].concat(s.drive ? ['drive'] : []).forEach(k => s[k].length === 16 || no(k + ' needs 16 steps'));
+    if (s.drums && !DRUMS[s.drums]) no('unknown drums ' + s.drums);
+    return { ...s, prog, hookT, melodyT };
+  }
+  // Fourteen songs. level: which level theme's pool the song belongs to (see pick). drums: the feel
+  // (DRUMS, default four). bass: semitones above the chord root per 16th (null = rest); drive: the
+  // chorus bass if it differs, a rolling 16th line under the pump (songs without one keep bass);
+  // arp: index into the chord tones over two octaves per 16th; lead: the chorus synth patch.
+  // Tempos sit around 118 to 128: the driving tracks in Ryan's reference mix run 125 to 130.
+  const SONGS = [
+    { // 1 SUNSET STRIP: bright outrun in A minor, i VI III VII
+      name: 'SUNSET STRIP', level: 0, bpm: 124, verse: 'Am F C G', chorus: 'F G Em Am F G C E',
+      bass: [0, null, 12, null, 0, null, 12, 0, 0, null, 12, null, 0, null, 12, 12],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12],
+      arp: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 5, 4, 3, 2],
+      lead: { wave: 'sawtooth', cut: 3200, q: 2 }, hookVoice: 'bell',
+      hook: 'A5:2 -:2 E5:2 -:2 G5:2 -:2 E5:4 | F5:2 -:2 E5:2 -:2 C5:2 -:2 A4:4 | E5:2 -:2 G5:2 -:2 C6:2 -:2 G5:4 | B5:2 -:2 G5:2 -:2 D5:4 B4:4',
+      melody: 'A4:4 C5:4 E5:6 D5:2 | D5:4 C5:2 B4:6 G4:4 | B4:4 G4:2 A4:2 B4:8 | A4:12 -:4 | A4:4 C5:4 F5:6 E5:2 | D5:4 E5:2 G5:2 E5:8 | E5:4 D5:2 C5:2 D5:4 E5:4 | G#5:4 E5:4 B4:4 G#4:4'
+    },
+    { // 2 NEON DUSK: dreamwave in D minor, the i VI VII VI loop with major sevenths, a 3-3-2 bass
+      name: 'NEON DUSK', level: 1, bpm: 118, verse: 'Dm Bbmaj7 C Bbmaj7', chorus: 'Bbmaj7 C Am7 Dm Gm7 Am7 Bbmaj7 C',
+      bass: [0, null, null, 0, null, null, 0, null, 12, null, null, 0, null, null, 7, null],
+      arp: [0, null, 2, null, 4, null, 6, null, 5, null, 3, null, 1, null, 3, null],
+      lead: { wave: 'square', cut: 2200, q: 1 }, hookVoice: 'bell',
+      hook: 'D6:4 A5:4 F5:4 A5:4 | A5:4 F5:4 D5:4 F5:4 | C6:4 A5:4 E5:4 A5:4 | Bb5:8 A5:8',
+      melody: 'A4:6 G4:2 F4:4 D4:4 | E4:6 F4:2 G4:8 | A4:4 C5:4 A4:4 G4:4 | F4:8 E4:4 D4:4 | G4:4 Bb4:4 D5:6 C5:2 | C5:4 A4:4 E5:8 | F5:6 E5:2 D5:4 A4:4 | C5:12 -:4'
+    },
+    { // 3 MIDNIGHT RUN: darker and fastest in E minor, a flat-II verse and a dominant B7 turnaround
+      name: 'MIDNIGHT RUN', level: 2, bpm: 128, verse: 'Em F Em D', chorus: 'C D Em Em Am C B7 B7',
+      bass: [0, null, 0, 0, 0, null, 0, 0, 0, null, 0, 0, 12, null, 0, 0],
+      drive: [0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 12, 0, 7, 0],
+      arp: [0, 3, 2, 3, 1, 3, 2, 3, 0, 3, 2, 3, 1, 3, 2, 4],
+      lead: { wave: 'sawtooth', cut: 2000, q: 6 }, hookVoice: 'stab',
+      hook: 'E4:2 -:2 E4:2 G4:2 -:2 F#4:2 E4:4 | F4:2 -:2 F4:2 A4:2 -:2 C5:2 A4:4 | E4:2 -:2 E4:2 G4:2 -:2 F#4:2 E4:4 | D4:2 -:2 D4:2 F#4:2 -:2 A4:2 F#4:4',
+      melody: 'E5:4 D5:2 C5:2 B4:8 | D5:4 B4:2 A4:2 F#4:8 | G4:4 F#4:2 E4:2 B4:8 | E5:6 D5:2 B4:8 | E5:4 C5:4 A4:4 E5:4 | G5:6 E5:2 C5:8 | D#5:4 F#5:4 B5:8 | A5:4 F#5:4 D#5:4 B4:4'
+    },
+    { // 4 ULTRAVIOLET: euphoric synth-pop in F# minor, brass lead, C#7 lifting back to the top
+      name: 'ULTRAVIOLET', level: 3, bpm: 126, verse: 'F#m D A E', chorus: 'D E C#m F#m D E C#7 C#7',
+      bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 7, null, 12, null],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0],
+      arp: [0, 1, 2, 4, 2, 1, 3, 5, 0, 1, 2, 4, 5, 4, 3, 2],
+      lead: { wave: 'sawtooth', cut: 2800, q: 1, brass: true }, hookVoice: 'bell',
+      hook: 'F#6:2 -:2 C#6:2 -:2 A5:2 -:2 C#6:4 | D6:2 -:2 A5:2 -:2 F#5:2 -:2 A5:4 | E6:2 -:2 C#6:2 -:2 A5:2 -:2 C#6:4 | G#6:2 -:2 E6:2 -:2 B5:2 -:2 G#5:4',
+      melody: 'D5:4 C#5:2 A4:2 F#4:8 | G#4:4 A4:2 B4:2 E5:8 | C#5:6 B4:2 A4:4 G#4:4 | F#4:12 -:4 | F#5:4 E5:2 D5:2 F#5:8 | G#5:4 F#5:2 E5:2 G#5:8 | E#5:4 G#5:4 C#6:8 | B5:4 G#5:4 E#5:4 C#5:4'
+    },
+    // ---- more for the sunset pool ----
+    { // PALM DRIVE: sunny major-key outrun in D, I V vi IV
+      name: 'PALM DRIVE', level: 0, bpm: 122, verse: 'D A Bm G', chorus: 'G A F#m Bm G A D A',
+      bass: [0, null, 0, 12, null, 0, 12, null, 0, null, 0, 12, null, 0, 12, null],
+      drive: [0, 0, 12, 12, 0, 0, 12, 12, 0, 0, 12, 12, 0, 0, 7, 7],
+      arp: [0, 2, 4, 2, 1, 3, 5, 3, 0, 2, 4, 2, 1, 3, 5, 6],
+      lead: { wave: 'sawtooth', cut: 3600, q: 1 }, hookVoice: 'bell',
+      hook: 'F#5:2 -:2 A5:2 -:2 D6:4 A5:4 | E5:2 -:2 A5:2 -:2 C#6:4 A5:4 | D5:2 -:2 F#5:2 -:2 B5:4 F#5:4 | D5:2 -:2 G5:2 -:2 B5:2 A5:2 G5:4',
+      melody: 'B4:4 D5:4 G5:6 F#5:2 | E5:4 C#5:4 A4:8 | A4:4 C#5:4 F#5:6 E5:2 | D5:12 -:4 | B4:4 D5:4 G5:4 B5:4 | A5:6 G5:2 E5:8 | F#5:4 E5:2 D5:2 A4:8 | C#5:4 E5:4 A5:4 E5:4'
+    },
+    { // COASTLINE: city pop in C, a falling Fmaj7 Em7 Dm7 C verse over a funky octave bass
+      name: 'COASTLINE', level: 0, bpm: 120, verse: 'Fmaj7 Em7 Dm7 C', chorus: 'Fmaj7 G Em7 Am Dm7 G C C',
+      bass: [0, null, 12, 0, null, 12, 0, null, 0, null, 12, 0, null, 7, 12, null],
+      arp: [0, null, 1, 2, null, 3, 2, 1, 0, null, 1, 2, null, 4, 3, 2],
+      lead: { wave: 'square', cut: 2600, q: 2, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'E5:2 C5:2 A4:2 C5:2 E5:4 F5:4 | D5:2 B4:2 G4:2 B4:2 D5:4 E5:4 | C5:2 A4:2 F4:2 A4:2 C5:4 D5:4 | G4:2 C5:2 E5:2 G5:2 E5:4 -:4',
+      melody: 'A4:2 C5:2 E5:4 E5:2 F5:2 E5:4 | D5:4 B4:4 G4:8 | G4:2 B4:2 D5:4 E5:4 D5:4 | C5:6 B4:2 A4:8 | F5:4 E5:2 D5:2 A4:4 C5:4 | B4:4 D5:4 G5:8 | E5:6 D5:2 C5:4 G4:4 | C5:12 -:4'
+    },
+    // ---- more for the dusk pool ----
+    { // AFTERGLOW: soft dreamwave in Eb with major sevenths and a triangle lead
+      name: 'AFTERGLOW', level: 1, bpm: 116, verse: 'Ebmaj7 Bb Cm7 Abmaj7', chorus: 'Abmaj7 Bb Gm7 Cm7 Abmaj7 Bb Ebmaj7 Bbsus4',
+      bass: [0, null, 0, null, 0, null, 0, 12, 0, null, 0, null, 0, null, 7, null],
+      arp: [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3],
+      lead: { wave: 'triangle', cut: 3200, q: 1 }, hookVoice: 'bell',
+      hook: 'D6:4 Bb5:4 G5:4 Bb5:4 | D6:4 Bb5:4 F5:4 Bb5:4 | Eb6:4 C6:4 G5:4 C6:4 | G5:8 Eb5:8',
+      melody: 'C5:4 Eb5:4 G5:6 F5:2 | F5:4 D5:4 Bb4:8 | D5:4 F5:4 G5:8 | Eb5:12 -:4 | Ab4:4 C5:4 Eb5:4 G5:4 | F5:6 Eb5:2 D5:8 | Eb5:4 G5:4 Bb5:4 G5:4 | F5:8 Eb5:8'
+    },
+    { // MIRAGE: E dorian (the Em7 to A vamp) on an electro break beat
+      name: 'MIRAGE', level: 1, bpm: 120, drums: 'break', verse: 'Em7 A Em7 A', chorus: 'Cmaj7 D Bm7 Em7 Cmaj7 D A A',
+      bass: [0, null, 0, null, null, 0, null, 12, null, 0, null, 0, null, null, 7, null],
+      arp: [0, null, 2, null, 4, null, 2, null, 1, null, 3, null, 5, null, 3, null],
+      lead: { wave: 'square', cut: 3000, q: 4, vol: 0.85 }, hookVoice: 'pluck',
+      hook: 'B4:2 D5:2 E5:4 G5:2 E5:2 D5:4 | C#5:2 E5:2 A5:4 E5:4 C#5:4 | G5:2 E5:2 D5:4 B4:4 D5:4 | E5:4 C#5:4 A4:8',
+      melody: 'E5:4 G5:4 B5:6 A5:2 | A5:4 F#5:4 D5:8 | F#5:4 D5:4 B4:6 A4:2 | B4:12 -:4 | C5:4 E5:4 G5:4 B5:4 | A5:6 G5:2 F#5:8 | E5:4 C#5:4 A4:4 C#5:4 | E5:12 -:4'
+    },
+    // ---- more for the midnight pool: the dark ones ----
+    { // BLACKOUT: darksynth in C, phrygian (the Db) with a harmonic-minor G7, gallop bass, distorted lead
+      name: 'BLACKOUT', level: 2, bpm: 132, verse: 'Cm Db Cm Bbm', chorus: 'Ab Bbm Cm Cm Ab Bbm G7 G7',
+      bass: [0, null, 0, 0, 0, null, 0, 0, 0, null, 0, 0, 0, null, 0, 0],
+      drive: [0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 7, 0],
+      arp: [0, 1, 2, 1, 0, 1, 2, 3, 0, 1, 2, 1, 0, 1, 2, 4],
+      lead: { wave: 'sawtooth', cut: 2600, q: 3, dist: 6 }, hookVoice: 'stab',
+      hook: 'C4:2 -:2 C4:2 Eb4:2 -:2 G4:2 C5:4 | Db4:2 -:2 Db4:2 F4:2 -:2 Ab4:2 Db5:4 | C4:2 -:2 C4:2 Eb4:2 -:2 G4:2 Eb4:4 | Bb3:2 -:2 Bb3:2 Db4:2 -:2 F4:2 Db4:4',
+      melody: 'C5:4 Eb5:4 Ab5:6 G5:2 | F5:4 Db5:4 Bb4:8 | C5:4 Eb5:4 G5:4 Eb5:4 | C5:12 -:4 | Eb5:4 Ab5:4 C6:6 Bb5:2 | Bb5:4 F5:4 Db5:8 | B4:4 D5:4 F5:4 G5:4 | F5:4 D5:4 B4:4 G4:4'
+    },
+    { // DEADLOCK: heavy half-time in F minor, the snare on 3 over a nonstop 16th bass, a gritty lead
+      name: 'DEADLOCK', level: 2, bpm: 140, drums: 'half', verse: 'Fm Fm Db C', chorus: 'Db Eb Fm Fm Db Eb C C',
+      bass: [0, null, 0, 0, null, 0, 0, null, 0, null, 0, 0, null, 0, 12, null],
+      drive: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      arp: [0, null, 1, null, 2, null, 1, null, 0, null, 1, null, 2, null, 3, null],
+      lead: { wave: 'sawtooth', cut: 2200, q: 6, dist: 3 }, hookVoice: 'stab',
+      hook: 'F4:4 -:4 Ab4:2 C5:2 F5:4 | Eb5:2 C5:2 Ab4:4 -:4 F4:4 | Db5:4 -:4 F4:2 Ab4:2 Db5:4 | C5:4 -:4 E4:2 G4:2 C5:4',
+      melody: 'Ab4:8 F5:8 | G5:8 Eb5:4 Bb4:4 | C5:8 Ab4:4 F4:4 | F4:16 | Db5:4 F5:4 Ab5:8 | G5:8 Bb5:8 | C6:8 G5:4 E5:4 | E5:8 G5:4 C5:4'
+    },
+    { // PHANTOM: cold G minor on the electro break, a looping arp, bells over a D7 that never resolves
+      name: 'PHANTOM', level: 2, bpm: 124, drums: 'break', verse: 'Gm Cm D7 Gm', chorus: 'Eb F Dm Gm Eb F D D',
+      bass: [0, null, 0, null, null, 12, null, 0, null, 0, null, null, 12, null, 0, null],
+      drive: [0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 0, 0],
+      arp: [0, 2, 1, 2, 0, 2, 1, 2, 0, 2, 1, 2, 3, 2, 1, 2],
+      lead: { wave: 'square', cut: 2000, q: 5, vol: 0.75 }, hookVoice: 'bell',
+      hook: 'D6:4 Bb5:4 G5:4 D5:4 | Eb6:4 C6:4 G5:4 Eb5:4 | F#5:4 A5:4 C6:4 A5:4 | G5:8 D5:8',
+      melody: 'G4:4 Bb4:4 Eb5:6 D5:2 | C5:4 A4:4 F4:8 | F4:4 A4:4 D5:6 C5:2 | Bb4:12 -:4 | Bb5:4 G5:4 Eb5:8 | F5:4 A5:4 C6:8 | A5:6 F#5:2 D5:8 | A4:4 D5:4 F#5:8'
+    },
+    // ---- more for the ultraviolet pool ----
+    { // LASER LOVE: bright synth-pop in E, vi IV I V, a square brass lead
+      name: 'LASER LOVE', level: 3, bpm: 128, verse: 'C#m A E B', chorus: 'A B G#m C#m F#m B E E',
+      bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 12, 0, 12],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0],
+      arp: [0, 2, 4, 6, 4, 2, 0, 2, 1, 3, 5, 3, 1, 3, 5, 6],
+      lead: { wave: 'square', cut: 3800, q: 1, brass: true, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'G#5:2 E5:2 C#5:2 E5:2 G#5:4 C#6:4 | A5:2 E5:2 C#5:2 E5:2 A5:4 C#6:4 | G#5:2 E5:2 B4:2 E5:2 G#5:4 B5:4 | F#5:2 D#5:2 B4:2 D#5:2 F#5:4 B5:4',
+      melody: 'C#5:4 E5:4 A5:6 G#5:2 | F#5:4 D#5:4 B4:8 | B4:4 D#5:4 G#5:6 F#5:2 | E5:12 -:4 | C#5:4 F#5:4 A5:6 G#5:2 | D#5:4 F#5:4 B5:8 | G#5:6 F#5:2 E5:8 | B4:4 E5:4 G#5:8'
+    },
+    { // HYPERDRIVE: fast electro in B minor, with a major F# at the end of each phrase
+      name: 'HYPERDRIVE', level: 3, bpm: 134, drums: 'break', verse: 'Bm G A F#', chorus: 'G A Bm Bm G A F# F#',
+      bass: [0, 0, null, 0, 12, null, 0, null, 0, 0, null, 0, 12, null, 7, null],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 12],
+      arp: [0, 1, 2, 3, 4, 5, 4, 3, 0, 1, 2, 3, 4, 5, 6, 5],
+      lead: { wave: 'sawtooth', cut: 3000, q: 4 }, hookVoice: 'stab',
+      hook: 'B4:2 -:2 D5:2 F#5:2 -:2 D5:2 B4:4 | B4:2 -:2 D5:2 G5:2 -:2 D5:2 B4:4 | A4:2 -:2 C#5:2 E5:2 -:2 C#5:2 A4:4 | A#4:2 -:2 C#5:2 F#5:2 -:2 C#5:2 A#4:4',
+      melody: 'D5:4 B4:2 D5:2 G5:8 | E5:4 C#5:2 E5:2 A5:8 | F#5:6 E5:2 D5:8 | B4:12 -:4 | G5:4 F#5:2 G5:2 B5:8 | A5:4 G5:2 A5:2 C#6:8 | A#5:6 C#6:2 F#5:8 | C#6:4 A#5:4 F#5:4 C#5:4'
+    },
+    { // VENDETTA: darkwave in C# minor, i VI iv V, a resonant square lead and a 3-against-4 arp
+      name: 'VENDETTA', level: 3, bpm: 130, verse: 'C#m A F#m G#', chorus: 'A B C#m C#m F#m G# C#m G#',
+      bass: [0, null, 12, 0, 0, null, 12, 0, 0, null, 12, 0, 0, null, 7, 0],
+      drive: [0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12],
+      arp: [0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 2, 1, 0],
+      lead: { wave: 'square', cut: 1800, q: 9, vol: 0.62 }, hookVoice: 'bell',
+      hook: 'E6:4 C#6:4 G#5:4 C#6:4 | E6:4 C#6:4 A5:4 C#6:4 | F#6:4 C#6:4 A5:4 C#6:4 | D#6:4 B#5:4 G#5:8',
+      melody: 'E5:4 C#5:4 A4:6 B4:2 | D#5:4 F#5:4 B5:8 | G#5:6 E5:2 C#5:8 | C#5:12 -:4 | A5:4 F#5:4 C#5:6 D#5:2 | D#5:4 B#4:4 G#4:8 | E5:4 G#5:4 C#6:8 | B#5:4 G#5:4 D#5:4 B#4:4'
+    }
+  ].map(makeSong);
+
+  // The form. Intro: pads and arp with the filter opening, kick and bass from bar 3. Verse: the
+  // band plus the hook. Chorus: the lead, 16th hats and claps. Breakdown: no drums, the first half
+  // of the melody played soft, then a two-bar riser and snare roll. Final chorus: lead doubled.
+  const SECTIONS = {
+    I: { bars: 4, prog: 'v', pad: 900 }, A: { bars: 8, prog: 'v', pad: 1800 }, B: { bars: 8, prog: 'c', pad: 3000 },
+    D: { bars: 4, prog: 'c', pad: 1400 }, E: { bars: 8, prog: 'c', pad: 3400 }
+  };
+  const FORM = ['I', 'A', 'B', 'D', 'E'], LOOP = 1;
+
+  /* ---------- graph ---------- */
+  // t1 left out = runs until the page closes. Never pass a huge stop time instead: Firefox refuses
+  // any time past 2^23 s (about 97 days) with a RangeError (IsTimeValid in its WebAudioUtils.h).
+  const osc = (type, fr, t0, t1) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr; o.start(t0); if (t1 !== undefined) o.stop(t1); return o; };
+  const filter = (type, fr, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = fr; b.Q.value = q; return b; };
+  const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
+  const noiseSrc = (t0, t1) => { const n = ctx.createBufferSource(); n.buffer = noise; n.loop = true; n.start(t0, Math.random() * 0.8); n.stop(t1); return n; };
+  // stereo impulse response: shape(x) gives the envelope over 0..1 of its length
+  function impulse(secs, shape) {
+    const len = Math.floor(ctx.sampleRate * secs), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * shape(i / len); }
+    const cv = ctx.createConvolver(); cv.buffer = ir; return cv;
+  }
+  // a voice's dry signal into a bus, plus sends to the hall, the gated room and the echo
+  function out(node, bus, dry, r = 0, g = 0, d = 0) {
+    [[bus, dry], [rev, r], [gate, g], [dly, d]].forEach(([to, v]) => { if (v) { const s = gain(v); node.connect(s); s.connect(to); } });
+  }
+  function init(c) {
+    ctx = c || new (window.AudioContext || window.webkitAudioContext)();
+    master = gain(muted ? 0 : VOL);
     const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
     master.connect(comp); comp.connect(ctx.destination);
-    const len = ctx.sampleRate * 2.2, ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
-    rev = ctx.createConvolver(); rev.buffer = ir;
-    const rg = ctx.createGain(); rg.gain.value = 0.4; rev.connect(rg); rg.connect(master);
-    dly = ctx.createDelay(1); dly.delayTime.value = S * 3;
-    const fb = ctx.createGain(); fb.gain.value = 0.38; const dg = ctx.createGain(); dg.gain.value = 0.35;
-    dly.connect(fb); fb.connect(dly); dly.connect(dg); dg.connect(master);
+    music = gain(1); muffle = filter('lowpass', 20000); music.connect(muffle); muffle.connect(master);
+    duck = gain(1); sweep = filter('lowpass', 20000); duck.connect(sweep); sweep.connect(music);
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    // hall: 2.4 s tail with a short pre-delay
+    rev = impulse(2.4, x => x < 0.006 ? 0 : Math.pow(1 - x, 2.8)); const rg = gain(0.45), rhp = filter('highpass', 300);
+    rev.connect(rhp); rhp.connect(rg); rg.connect(music);   // no low end in the tail, or it muddies the bass
+    // gated room: dense and nearly flat for 240 ms, then cut off, the way a noise gate on a
+    // reverb return cuts it (AMS later sold this as its 'Non Linear' preset)
+    gate = impulse(0.25, x => x < 0.02 ? x / 0.02 : x > 0.95 ? (1 - x) / 0.05 : 0.85 - 0.25 * x); const gg = gain(0.5); gate.connect(gg); gg.connect(music);
+    // ping-pong echo, dotted eighths, repeats darkened by a lowpass
+    dly = gain(1); const mg = ctx.createChannelMerger(2), dl = ctx.createDelay(2), dr = ctx.createDelay(2), lp = filter('lowpass', 3200), fb = gain(0.42);
+    dly.connect(dl); dl.connect(mg, 0, 0); dl.connect(lp); lp.connect(dr); dr.connect(mg, 0, 1); dr.connect(fb); fb.connect(dl);
+    const dg = gain(0.4); mg.connect(dg); dg.connect(music); dly.l = dl; dly.r = dr;
+    // stereo chorus for the pads: two short delays swept in opposite directions by one slow LFO
+    // (highpassed first: the bass owns everything under about 200 Hz). The dry path is wired before
+    // the modulated one, so the pads still sound if anything in the chorus fails.
+    chorus = filter('highpass', 200); const dry = gain(0.6); chorus.connect(dry); dry.connect(duck);
+    const cm = ctx.createChannelMerger(2), lfo = osc('sine', 0.55, 0);
+    [0, 1].forEach(ch => { const d = ctx.createDelay(0.05), dep = gain(ch ? -0.0022 : 0.0022); d.delayTime.value = 0.0075;
+      lfo.connect(dep); dep.connect(d.delayTime); chorus.connect(d); d.connect(cm, 0, ch); });
+    cm.connect(duck);
   }
-  function out(node, dry, r, d) {
-    const g = ctx.createGain(); g.gain.value = dry; node.connect(g); g.connect(master);
-    if (r) { const s = ctx.createGain(); s.gain.value = r; node.connect(s); s.connect(rev); }
-    if (d) { const s = ctx.createGain(); s.gain.value = d; node.connect(s); s.connect(dly); }
-  }
+
+  /* ---------- drums ---------- */
   function env(g, t, peak, a, dec) {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a);
     g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
   }
-  function kick(t) {
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
-    env(g, t, 0.9, 0.003, 0.32); o.connect(g); out(g, 1);
-    o.start(t); o.stop(t + 0.4);
+  function kick(t, v) {
+    const o = osc('sine', 170, t, t + 0.45), g = gain(0);
+    o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.12);
+    env(g, t, 0.85 * v, 0.002, 0.38); o.connect(g); out(g, music, 1);
+    const n = noiseSrc(t, t + 0.03), hp = filter('highpass', 2500), cg = gain(0);
+    env(cg, t, 0.22 * v, 0.001, 0.012); n.connect(hp); hp.connect(cg); out(cg, music, 1);
+    // sidechain: the synth bus dips under every kick and swells back before the next one
+    const d = duck.gain; d.cancelScheduledValues(t); d.setValueAtTime(1, t); d.linearRampToValueAtTime(0.3, t + 0.012); d.setTargetAtTime(1, t + 0.05, 0.09);
   }
-  function snare(t) {
-    const n = ctx.createBufferSource(); n.buffer = noise;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = 0.7;
-    const g = ctx.createGain(); env(g, t, 0.45, 0.002, 0.2);
-    n.connect(bp); bp.connect(g); out(g, 0.8, 0.9);
-    const o = ctx.createOscillator(), og = ctx.createGain(); o.type = 'triangle'; o.frequency.value = 190;
-    env(og, t, 0.25, 0.002, 0.09); o.connect(og); out(og, 1, 0.4);
-    n.start(t); n.stop(t + 0.3); o.start(t); o.stop(t + 0.15);
+  function snare(t, v, room = 0.9) {
+    const n = noiseSrc(t, t + 0.3), hp = filter('highpass', 700), bp = filter('bandpass', 1900, 0.8), g = gain(0);
+    env(g, t, 0.5 * v, 0.001, 0.17); n.connect(hp); hp.connect(bp); bp.connect(g); out(g, music, 0.8, 0.08, room);
+    const o = osc('triangle', 190, t, t + 0.15), og = gain(0);
+    o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
+    env(og, t, 0.3 * v, 0.001, 0.08); o.connect(og); out(og, music, 1, 0, room * 0.6);
   }
-  function hat(t, open) {
-    const n = ctx.createBufferSource(); n.buffer = noise;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7500;
-    const g = ctx.createGain(); env(g, t, open ? 0.12 : 0.08, 0.002, open ? 0.2 : 0.04);
-    n.connect(hp); hp.connect(g); out(g, 1, 0.1);
-    n.start(t); n.stop(t + 0.3);
+  function clap(t, v) {
+    const n = noiseSrc(t, t + 0.25), bp = filter('bandpass', 1300, 1.2), g = gain(0);
+    // three quick bursts then a short tail, like hands that do not quite land together
+    g.gain.setValueAtTime(0.0001, t);
+    [0, 0.011, 0.022].forEach(o => { g.gain.setValueAtTime(0.32 * v, t + o); g.gain.exponentialRampToValueAtTime(0.03, t + o + 0.009); });
+    g.gain.setValueAtTime(0.25 * v, t + 0.033); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    n.connect(bp); bp.connect(g); out(g, music, 0.6, 0.05, 0.7);
   }
-  function bass(t, m) {
-    const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-    o.type = 'sawtooth'; o.frequency.value = f(m);
-    lp.type = 'lowpass'; lp.Q.value = 6; lp.frequency.setValueAtTime(1300, t); lp.frequency.exponentialRampToValueAtTime(220, t + 0.14);
-    env(g, t, 0.26, 0.004, 0.16); o.connect(lp); lp.connect(g); out(g, 1);
-    o.start(t); o.stop(t + 0.22);
+  function hat(t, v, open) {
+    const n = noiseSrc(t, t + 0.3), hp = filter('highpass', 6500), g = gain(0);
+    env(g, t, 0.13 * v, 0.001, open ? 0.22 : 0.035); n.connect(hp); hp.connect(g); out(g, music, 1, 0.04);
   }
-  function pad(t, notes, dur) {
-    const lp = ctx.createBiquadFilter(), g = ctx.createGain();
-    lp.type = 'lowpass'; lp.frequency.value = 950;
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.5);
-    g.gain.setValueAtTime(0.05, t + dur - 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.4);
-    lp.connect(g); out(g, 1, 0.6);
-    notes.forEach(m => [-9, 9].forEach(c => {
-      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f(m); o.detune.value = c;
-      o.connect(lp); o.start(t); o.stop(t + dur + 0.5);
-    }));
+  function tom(t, p, v) {
+    const o = osc('sine', p * 1.8, t, t + 0.4), g = gain(0);
+    o.frequency.setValueAtTime(p * 1.8, t); o.frequency.exponentialRampToValueAtTime(p, t + 0.18);
+    env(g, t, 0.55 * v, 0.002, 0.3); o.connect(g); out(g, music, 0.9, 0.05, 0.8);
   }
-  function arp(t, m) {
-    const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-    o.type = 'square'; o.frequency.value = f(m);
-    lp.type = 'lowpass'; lp.frequency.value = 2600;
-    env(g, t, 0.045, 0.003, 0.12); o.connect(lp); lp.connect(g); out(g, 1, 0.2, 0.7);
-    o.start(t); o.stop(t + 0.18);
+  function crash(t) {
+    const n = noiseSrc(t, t + 2.1), hp = filter('highpass', 4500), g = gain(0);
+    env(g, t, 0.13, 0.002, 1.9); n.connect(hp); hp.connect(g); out(g, music, 1, 0.25);
   }
-  function play(i, t) {
-    const s = i % 16, bar = Math.floor(i / 16) % 4;
-    if (s === 0 && bar === 0) prog = wantProg;
-    const [root, q] = PROGS[prog][bar];
-    const tones = [0, q === 'm' ? 3 : 4, 7, 12, 15];
-    if (s % 4 === 0) { kick(t); beats.push([t, s === 0 ? 1 : 0.6]); if (beats.length > 8) beats.shift(); }
-    if (s === 4 || s === 12) snare(t);
-    if (s % 2 === 0) hat(t, s === 14);
-    if (s % 2 === 0) bass(t, root + (s % 4 === 2 ? 12 : 0));
-    if (s === 0) pad(t, [root + 24, root + 24 + tones[1], root + 24 + 7], S * 16);
-    arp(t, root + 36 + tones[ARP[s] % tones.length]);
+  // filtered noise that climbs into the next section
+  function riser(t, dur) {
+    const n = noiseSrc(t, t + dur + 0.05), bp = filter('bandpass', 250, 3), g = gain(0);
+    bp.frequency.setValueAtTime(250, t); bp.frequency.exponentialRampToValueAtTime(7000, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.14, t + dur - 0.02); g.gain.linearRampToValueAtTime(0, t + dur);
+    n.connect(bp); bp.connect(g); out(g, music, 1, 0.4);
   }
-  function tick() { while (next < ctx.currentTime + 0.12) { play(step, next); next += S; step = (step + 1) % 64; } }
+
+  /* ---------- synths ---------- */
+  function bass(t, m, dur, v, open) {
+    const lp = filter('lowpass', 1000, 4), g = gain(0);
+    [['sawtooth', -5], ['square', 5]].forEach(([w, c]) => { const o = osc(w, f(m), t, t + dur + 0.15); o.detune.value = c; o.connect(lp); });
+    lp.frequency.setValueAtTime(260 + 1700 * v * open, t); lp.frequency.exponentialRampToValueAtTime(150, t + 0.16);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.14 * v, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.085 * v, t + 0.09); g.gain.setTargetAtTime(0.0001, t + dur, 0.025);
+    lp.connect(g); out(g, duck, 1);
+  }
+  function pad(t, ms, dur, cut) {
+    const lp = filter('lowpass', cut, 0.8), g = gain(0);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.045, t + 0.35);
+    g.gain.setValueAtTime(0.045, t + dur - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.6);
+    lp.connect(g); out(g, chorus, 1, 0.5);
+    ms.forEach(m => [-9, 9].forEach(c => { const o = osc('sawtooth', f(m), t, t + dur + 0.7); o.detune.value = c; o.connect(lp); }));
+  }
+  function arp(t, m, v, cut) {
+    const o = osc('square', f(m), t, t + 0.2), lp = filter('lowpass', cut, 3), g = gain(0);
+    env(g, t, 0.062 * v, 0.002, 0.13); o.connect(lp); lp.connect(g); out(g, duck, 1, 0.15, 0, 0.55);
+  }
+  // two-operator FM: a sine modulator at 3.5 times the pitch gives the glassy, inharmonic DX-style bell
+  function bell(t, m, dur, v) {
+    const c = osc('sine', f(m), t, t + 1.7), md = osc('sine', f(m) * 3.5, t, t + 1.7), mg = gain(0), g = gain(0);
+    mg.gain.setValueAtTime(f(m) * 2.2, t); mg.gain.exponentialRampToValueAtTime(f(m) * 0.15, t + 0.7);
+    md.connect(mg); mg.connect(c.frequency);
+    env(g, t, 0.095 * v, 0.002, 1.4); c.connect(g); out(g, duck, 0.9, 0.35, 0, 0.4);
+  }
+  function stab(t, m, dur, v) {
+    const lp = filter('lowpass', 2400, 3), g = gain(0);
+    [-12, 12].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value = c; o.connect(lp); });
+    lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.22);
+    env(g, t, 0.09 * v, 0.003, 0.26); lp.connect(g); out(g, duck, 1, 0.25, 0, 0.3);
+  }
+  // soft clipping, tanh shaped and normalised so a bigger k only adds grit, not level
+  const curves = {};
+  const shaper = k => { const w = ctx.createWaveShaper(); w.oversample = '2x';
+    w.curve = curves[k] || (curves[k] = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh(k * (i / 511.5 - 1)) / Math.tanh(k))); return w; };
+  // lead: two detuned oscillators, vibrato that fades in after the attack, a short glide when
+  // one note runs straight into the next, and on the brass patch a filter that blooms open.
+  // dist drives it into a waveshaper and a cabinet-like lowpass, for a guitar-ish lead.
+  function lead(t, m, dur, v, L, from) {
+    const lp = filter('lowpass', L.cut, L.q), g = gain(0), vib = osc('sine', 5.6, t, t + dur + 0.4), vg = gain(0);
+    vg.gain.setValueAtTime(0, t + 0.2); vg.gain.linearRampToValueAtTime(f(m) * 0.006, t + 0.5); vib.connect(vg);
+    [-7, 7].forEach(c => {
+      const o = osc(L.wave, f(m), t, t + dur + 0.4); o.detune.value = c; vg.connect(o.frequency); o.connect(lp);
+      if (from) { o.frequency.setValueAtTime(f(from), t); o.frequency.exponentialRampToValueAtTime(f(m), t + 0.06); }
+    });
+    if (L.brass) { lp.frequency.setValueAtTime(L.cut * 0.2, t); lp.frequency.exponentialRampToValueAtTime(L.cut, t + 0.14); lp.frequency.exponentialRampToValueAtTime(L.cut * 0.55, t + 0.6); }
+    const pk = 0.09 * v * (L.vol || 1);   // vol trims a patch that reads louder than the rest (square leads)
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(pk, t + 0.015);
+    g.gain.setValueAtTime(pk, t + dur - 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.25);
+    if (L.dist) { const ws = shaper(L.dist), cab = filter('lowpass', 3200, 0.7); lp.connect(ws); ws.connect(cab); cab.connect(g); }
+    else lp.connect(g);
+    out(g, music, 1, 0.35, 0, 0.3);
+  }
+  // pluck: a bright saw that snaps shut, for hooks that should bounce rather than ring
+  function pluck(t, m, dur, v) {
+    const lp = filter('lowpass', 4200, 4), g = gain(0);
+    [-8, 8].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value = c; o.connect(lp); });
+    lp.frequency.setValueAtTime(4200, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.2);
+    env(g, t, 0.08 * v, 0.002, 0.28); lp.connect(g); out(g, duck, 1, 0.2, 0, 0.45);
+  }
+
+  /* ---------- sequencer ---------- */
+  // pads sit between A3 and G#4 (the bass has the root); the bass between A1 and G#2;
+  // arpeggios run over two octaves up from the root between A3 and G#4
+  const low = (pc, base) => base + (pc - base % 12 + 24) % 12;
+  const voicing = c => c.iv.map(i => low((c.pc + i) % 12, 57));
+  const arpTones = c => { const b = low(c.pc, 57); return c.iv.concat(c.iv.map(i => i + 12), [24]).map(i => b + i); };
+
+  function play(t) {
+    if (s16 === 0 && (want !== song || !steps)) {   // the first step, or a level change landing on the bar line
+      if (steps) crash(t);
+      song = want; sec = 0; bar = 0; lastLead = null;
+      const S = 60 / SONGS[song].bpm / 4; dly.l.delayTime.setValueAtTime(S * 3, t); dly.r.delayTime.setValueAtTime(S * 3, t);
+    }
+    const SG = SONGS[song], id = FORM[sec], X = SECTIONS[id], S = 60 / SG.bpm / 4, s = s16, q = s % 4 === 0;
+    const last = bar === X.bars - 1, prog = SG.prog[X.prog], c = cur = prog[bar % prog.length];
+    const leaving = want !== song && s >= 8, band = id === 'A' || id === 'B' || id === 'E', big = id === 'B' || id === 'E';
+    let kicked = false;
+
+    // drums
+    if (leaving) snare(t, 0.35 + 0.65 * (s - 8) / 7, 0.6);   // roll into the next song
+    else {
+      const fill = band && last && s >= 12;
+      const DR = DRUMS[SG.drums || 'four'];
+      if (DR.kick.includes(s) && !fill && (band || (id === 'I' && bar >= 2) || (id === 'D' && bar === 0 && s === 0))) { kick(t, q ? 1 : 0.85); kicked = true; }
+      if (s === 0 && bar === 0 && id !== 'I') crash(t);
+      if (band && !fill && DR.snare.includes(s)) { snare(t, 1); if (big) clap(t, 0.9); }
+      if (band && !last && bar % 4 === 3 && s >= 14) snare(t, 0.4, 0.4);   // pickup at the end of each four-bar phrase
+      if (fill) id === 'A' ? snare(t, 0.5 + 0.15 * (s - 12)) : tom(t, [196, 165, 131, 98][s - 12], 1);
+      if (band && !fill) {
+        if (big) hat(t, s % 2 ? 0.55 : 1, s % 4 === 2);
+        else if (s % 2 === 0 || intensity >= 1) hat(t, s % 2 ? 0.5 : s % 4 ? 1 : 0.7, s === 14 && bar % 2 === 1);
+      }
+      if (id === 'I' && bar >= 2 && s % 4 === 2) hat(t, 0.6, false);
+      if (id === 'I' && last && s >= 8) snare(t, 0.3 + 0.08 * (s - 8), 0.5);
+      if (id === 'D' && bar === X.bars - 2 && s >= 8 && s % 2 === 0) snare(t, 0.35, 0.5);
+      if (id === 'D' && last) snare(t, 0.3 + 0.045 * s, 0.6);
+      if (s === 0 && ((id === 'A' || id === 'I') && last)) riser(t, S * 16);
+      if (s === 0 && id === 'D' && bar === X.bars - 2) riser(t, S * 32);
+    }
+    // the visuals pulse on every beat, hardest on a kick on the downbeat
+    if (q || kicked) { beats.push([t, kicked ? (s === 0 ? 1 : 0.6) : 0.3]); if (beats.length > 8) beats.shift(); }
+
+    // filter sweeps: the intro opens up over four bars; the breakdown closes, then reopens with the riser
+    if (s === 0 && bar === 0) {
+      const sw = sweep.frequency; sw.cancelScheduledValues(t);
+      if (id === 'I') { sw.setValueAtTime(350, t); sw.exponentialRampToValueAtTime(16000, t + S * 64); }
+      else if (id === 'D') { sw.setValueAtTime(16000, t); sw.exponentialRampToValueAtTime(1200, t + S * 8); sw.setValueAtTime(1200, t + S * 32); sw.exponentialRampToValueAtTime(16000, t + S * 64); }
+      else sw.setValueAtTime(16000, t);
+    }
+
+    // bass: the song's figure (the rolling drive line in the choruses), open in the choruses, dark
+    // under the intro, a single held root in the breakdown
+    const fig = big && SG.drive ? SG.drive : SG.bass, bp = fig[s];
+    if (bp !== null && (band || (id === 'I' && bar >= 2)) && !leaving) {
+      let gap = 1; while (gap < 3 && fig[(s + gap) % 16] === null) gap++;
+      bass(t, low(c.pc, 33) + bp, gap * S * 0.85, s % 4 === 0 ? 1 : s % 2 ? 0.65 : 0.8, id === 'I' ? 0.25 : big ? 1 : 0.7);
+    }
+    if (id === 'D' && bar === 0 && s === 0) bass(t, low(c.pc, 33), S * 16, 0.8, 0.2);
+
+    // pads: one chord per bar
+    if (s === 0) pad(t, voicing(c), S * 16, X.pad);
+
+    // arpeggio, doubled an octave up once the combo is going
+    const ai = SG.arp[s];
+    if (ai !== null && !(id === 'D' && last)) {
+      const tones = arpTones(c), m = tones[ai % tones.length], cut = id === 'D' ? 1800 : big ? 4800 : 3200;
+      arp(t, m, q ? 1 : 0.75, cut);
+      if (band && intensity >= 2) arp(t, m + 12, 0.45, cut);
+    }
+
+    // verse hook, lead melody in the choruses (and soft in the breakdown)
+    const at = e => e.find(n => n[0] === s && n[1] !== null);
+    if (id === 'A') {
+      const e = at(SG.hookT[bar % SG.hookT.length]);
+      if (e) ({ bell, stab, pluck })[SG.hookVoice](t, e[1], e[2] * S, 0.85);
+      if (e && intensity >= 3) bell(t, e[1] + 12, e[2] * S, 0.3);
+    }
+    if (id === 'B' || id === 'E' || id === 'D') {
+      const e = at(SG.melodyT[bar % SG.melodyT.length]);
+      if (e) {
+        const from = lastLead && Math.abs(lastLead.end - t) < 0.01 ? lastLead.m : null, d = e[2] * S;
+        lead(t, e[1], d, id === 'D' ? 0.55 : 1, SG.lead, from);
+        const oct = SG.lead.dist ? -12 : 12;
+        if (id === 'E' || (id === 'B' && intensity >= 3)) lead(t, e[1] + oct, d, 0.4, SG.lead, from && from + oct);
+        lastLead = { m: e[1], end: t + d };
+      }
+    }
+  }
+  function advance() {
+    steps++;
+    if (++s16 < 16) return; s16 = 0;
+    if (++bar < SECTIONS[FORM[sec]].bars) return; bar = 0;
+    sec = sec + 1 < FORM.length ? sec + 1 : LOOP;
+  }
+  // One failing step is skipped, not retried: before, an exception left `next` where it was, so every
+  // tick threw on the same step and the music went silent while sound effects carried on. If the
+  // timer fell behind (a throttled tab), jump ahead instead of firing a burst of late notes.
+  function tick() {
+    if (next < ctx.currentTime - 0.25) next = ctx.currentTime + 0.05;
+    while (next < ctx.currentTime + 0.12) {
+      try { play(next); } catch (e) { fail(e); }
+      next += 60 / SONGS[song].bpm / 4; advance();
+    }
+  }
+
+  function effect(kind) {
+    const t = ctx.currentTime;
+    if (kind === 'hit') {
+      const n = noiseSrc(t, t + 0.5), lp = filter('lowpass', 2400), g = gain(0);
+      lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(150, t + 0.45);
+      env(g, t, 0.5, 0.003, 0.45); n.connect(lp); lp.connect(g); out(g, master, 1, 0.3);
+      const o = osc('sine', 120, t, t + 0.35), og = gain(0);
+      o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.3);
+      env(og, t, 0.6, 0.003, 0.3); o.connect(og); out(og, master, 1);
+      // the band goes muffled for a moment, as if the knock rattled the speakers
+      const mf = muffle.frequency; mf.cancelScheduledValues(t); mf.setValueAtTime(20000, t);
+      mf.exponentialRampToValueAtTime(450, t + 0.05); mf.setTargetAtTime(20000, t + 0.35, 0.25);
+    } else if (kind === 'skid') {
+      const n = noiseSrc(t, t + 0.4), bp = filter('bandpass', 3200, 4), g = gain(0);
+      bp.frequency.setValueAtTime(3200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.3);
+      env(g, t, 0.07, 0.02, 0.3); n.connect(bp); bp.connect(g); out(g, master, 1, 0.15);
+    } else {
+      // the pickup blip arpeggiates whatever chord the band is playing, so it is always in key
+      const c = cur || chord('Am'), b = low(c.pc, 72);
+      c.iv.slice(0, 3).map(i => b + i).concat(b + 12).forEach((m, i) => {
+        const o = osc('square', f(m), t + i * 0.045, t + i * 0.045 + 0.15), g = gain(0);
+        env(g, t + i * 0.045, 0.05, 0.003, 0.1); o.connect(g); out(g, master, 1, 0.2, 0, 0.4);
+      });
+    }
+  }
 
   return {
     start() {
-      try { if (!ctx) init(); ctx.resume(); } catch (e) { return; }
+      try { if (!ctx) init(); } catch (e) { fail(e); }
+      if (!ctx) return;
+      held = false; wake();
       if (!timer) { next = ctx.currentTime + 0.06; timer = setInterval(tick, 25); }
     },
-    pause() { if (ctx) ctx.suspend(); },
-    resume() { if (ctx && timer) ctx.resume(); },
-    setTrack(n) { wantProg = n % PROGS.length; },
+    // On a phone the tap that starts the game arrives as a touchstart, which browsers do not count
+    // as a gesture that may start audio (the touchend is), so the context can come up suspended.
+    // The scene calls this on every touchend, pointerup, click and keydown to wake it.
+    unlock() { if (ctx && !held && ctx.state !== 'running') wake(); },
+    pause() { held = true; if (ctx) ctx.suspend(); },
+    resume() { held = false; if (ctx && timer) wake(); },
+    // one line for the ?debug readout
+    get info() {
+      return (ctx ? `audio ${ctx.state}${held ? ' (paused)' : ''}  ${ctx.sampleRate} Hz  step ${steps}  ${SONGS[song].name}` : 'audio not started') +
+        (muted ? '  MUTED' : '') + '\n' + (lastErr ? lastErr.slice(0, 140) : 'no audio errors');
+    },
+    // the next song starts at the next bar line, after a snare roll
+    setTrack(n) { want = n % SONGS.length; },
+    // the next song for a level theme (0 to 3): each theme shuffles its own pool and deals it out
+    // like a bag, so a song only comes round again once the rest of its pool has played, and never
+    // twice in a row across a reshuffle
+    pick(theme) {
+      let b = bags[theme];
+      if (!b || !b.length) {
+        b = bags[theme] = SONGS.map((S, i) => S.level === theme ? i : -1).filter(i => i >= 0);
+        for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+        if (b.length > 1 && b[b.length - 1] === dealt[theme]) [b[0], b[b.length - 1]] = [b[b.length - 1], b[0]];
+      }
+      return dealt[theme] = b.pop();
+    },
+    get title() { return SONGS[want].name; },
+    get songs() { return SONGS.map(S => ({ name: S.name, level: S.level, bpm: S.bpm })); },   // for the tests
+    // layers that follow the combo: 1 = sixteenth hats in the verse, 2 = arpeggio doubled an
+    // octave up, 3 = lead doubled in the first chorus too and a high bell over the verse hook
+    setIntensity(n) { intensity = Math.max(0, Math.min(3, n)); },
     get muted() { return muted; },
-    // seconds since the last kick that has actually sounded, and its accent (bar downbeat = 1)
+    get bpm() { return SONGS[song].bpm; },
+    // seconds since the last beat that has actually sounded, and its accent (kick on the bar downbeat = 1)
     beat() {
       if (!ctx || ctx.state !== 'running') return null;
       const now = ctx.currentTime; let best = null;
@@ -193,32 +606,23 @@ const Music = (() => {
     },
     sfx(kind) {
       if (!ctx || muted) return;
-      const t = ctx.currentTime;
-      if (kind === 'hit') {
-        const n = ctx.createBufferSource(); n.buffer = noise;
-        const lp = ctx.createBiquadFilter(); lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(150, t + 0.45);
-        const g = ctx.createGain(); env(g, t, 0.5, 0.003, 0.45);
-        n.connect(lp); lp.connect(g); out(g, 1, 0.3); n.start(t); n.stop(t + 0.5);
-        const o = ctx.createOscillator(), og = ctx.createGain();
-        o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.3);
-        env(og, t, 0.6, 0.003, 0.3); o.connect(og); out(og, 1); o.start(t); o.stop(t + 0.35);
-      } else if (kind === 'skid') {
-        const n = ctx.createBufferSource(); n.buffer = noise;
-        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 4;
-        bp.frequency.setValueAtTime(3200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.3);
-        const g = ctx.createGain(); env(g, t, 0.07, 0.02, 0.3);
-        n.connect(bp); bp.connect(g); out(g, 1, 0.15); n.start(t); n.stop(t + 0.4);
-      } else {
-        [84, 88, 91, 96].forEach((m, i) => {
-          const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = f(m);
-          env(g, t + i * 0.045, 0.05, 0.003, 0.1); o.connect(g); out(g, 1, 0.2, 0.4);
-          o.start(t + i * 0.045); o.stop(t + i * 0.045 + 0.15);
-        });
-      }
+      try { effect(kind); } catch (e) { fail(e); }
+    },
+    // test only: render a song's whole form (intro to the end of the final chorus) offline,
+    // with the combo layers at the given intensity. Replaces the live graph.
+    async render(n, level = 0, sr = 22050) {
+      const SG = SONGS[n % SONGS.length], bars = FORM.reduce((a, k) => a + SECTIONS[k].bars, 0);
+      const secs = bars * 240 / SG.bpm + 3, off = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
+      init(off); song = want = n % SONGS.length; sec = bar = s16 = steps = 0; intensity = level; lastLead = null; beats.length = 0;
+      master.gain.value = VOL; next = 0.05;
+      const S = 60 / SG.bpm / 4;
+      for (let k = 0; k < bars * 16; k++) { play(next); next += S; advance(); }
+      return { buffer: await off.startRendering(), bars, bpm: SG.bpm };
     }
   };
 })();
+
+window.__music = Music;   // test handle (tests/music.cjs)
 
 /* ------------------------------ art ------------------------------
    All art is drawn with the 2D canvas API into Phaser textures,
@@ -447,8 +851,10 @@ function renderCar(c, w, h, spec, model, yaw, camX) {
     (fc.edges || []).forEach(([i, j, col]) => { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round';
       c.beginPath(); c.moveTo(scr[i][0], scr[i][1]); c.lineTo(scr[j][0], scr[j][1]); c.stroke(); });
   });
-  // where the exhaust pipes landed, relative to the sprite's bottom centre (its origin in the scene)
-  return [-1, 1].map(sd => { const [x, y] = proj(rot([sd * spec.w / 2 * 0.6, 14, -1.1])); return [x - w / 2, y - h]; });
+  // where the exhaust pipes and the outer rear lights landed, relative to the sprite's bottom centre
+  // (its origin in the scene)
+  const at = q => { const [x, y] = proj(rot(q)); return [x - w / 2, y - h]; };
+  return { pipes: [-1, 1].map(sd => at([sd * spec.w / 2 * 0.6, 14, -1.1])), lamps: [-1, 1].map(sd => at([sd * (spec.w / 2 - 30), 37, -1.1])) };
 }
 
 const CAR_BASE = { w: 176, len: 420, deck: 58, roof: 94, rs: 70, rt: 150, ft: 240, fb: 290, nose: 30, cb: 0.66, ct: 0.6, rim: '#6ff0ff', rim2: '#ff4fd8' };
@@ -463,6 +869,7 @@ const TRAFFIC = {
 const YAW = [-0.3, -0.15, 0, 0.15, 0.3];   // about 17 and 9 degrees each way
 const VIEW = { L: 90, C: 0, R: -90 };      // camera offset: car in left lane shows its right flank
 const PIPES = {};                          // player frame key -> exhaust pipe offsets, filled by makeArt
+const LAMPS = {};                          // traffic frame key -> left and right tail light offsets
 
 /* ---------- palms ----------
    Drawn as a tree on the left of the road and flipped for the right, so the sunlit side of the trunk
@@ -543,6 +950,26 @@ function drawFrond(c, cx, cy, f, leaf, lit, rim) {
   poly(c, [...spine, ...fringe.slice().reverse()], leaf);
   poly(c, [...spine, ...band.slice().reverse()], lit);
   c.save(); c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 5; c.lineWidth = 2.4; c.lineJoin = 'round'; c.lineCap = 'round'; line(c, spine.slice(0, N)); c.restore();
+}
+
+// roadworks arrow board on a small trailer: a dot-matrix arrow pointing to the open lane, lit or dark
+function drawBoard(c, w, h, dir, lit) {
+  c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 62, 7, 0, 0, Math.PI * 2); c.fill();
+  c.fillStyle = '#1a1024'; c.fillRect(w / 2 - 5, 70, 10, h - 96); c.fillRect(20, h - 32, w - 40, 12);   // mast and trailer bed
+  c.fillStyle = '#ff7b00'; c.fillRect(20, h - 32, w - 40, 4);
+  [42, w - 42].forEach(x => { c.fillStyle = '#0a0612'; c.beginPath(); c.arc(x, h - 16, 11, 0, Math.PI * 2); c.fill(); });
+  c.fillStyle = '#0c0614'; rr(c, 8, 6, w - 16, 70, 6); c.fill();
+  c.strokeStyle = '#4a3a5a'; c.lineWidth = 3; rr(c, 8, 6, w - 16, 70, 6); c.stroke();
+  const px = u => dir > 0 ? 8 + u * (w - 16) : w - 8 - u * (w - 16), py = v => 6 + v * 70;
+  c.beginPath();
+  [[0.08, 0.37], [0.55, 0.37], [0.55, 0.12], [0.92, 0.5], [0.55, 0.88], [0.55, 0.63], [0.08, 0.63]].forEach(([u, v], k) => k ? c.lineTo(px(u), py(v)) : c.moveTo(px(u), py(v)));
+  c.closePath();
+  const dots = [];
+  for (let y = 13; y < 74; y += 10) for (let x = 17; x < w - 12; x += 10) dots.push([x, y, c.isPointInPath(x, y)]);
+  c.save();
+  if (lit) { c.shadowColor = '#ffb000'; c.shadowBlur = 10; }
+  dots.forEach(([x, y, on]) => { c.fillStyle = on ? (lit ? '#ffc23a' : '#3a2408') : '#1c1222'; c.beginPath(); c.arc(x, y, on ? 4.2 : 2.4, 0, Math.PI * 2); c.fill(); });
+  c.restore();
 }
 
 function makeArt(scene) {
@@ -701,9 +1128,9 @@ function makeArt(scene) {
   });
 
   const pm = buildCar(PLAYER);
-  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => { PIPES['pc' + k + v] = renderCar(c, w, h, PLAYER, pm, -yw, cx); })));
+  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => { PIPES['pc' + k + v] = renderCar(c, w, h, PLAYER, pm, -yw, cx).pipes; })));
   Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => renderCar(c, w, h, spec, m, 0, cx * 1.3), true)); });
+    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
   // shooting star, chrome logo, CRT scanlines and vignette
   tex(scene, 'streak', 120, 6, (c, w, h) => { const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, '#ffffff'); c.fillStyle = g; c.fillRect(0, 1, w, 4); });
   tex(scene, 'logo', 540, 290, (c, w, h) => {
@@ -751,6 +1178,9 @@ function makeArt(scene) {
     c.save(); c.fillStyle = '#ffb400'; c.shadowColor = '#ffb400'; c.shadowBlur = 18;
     c.beginPath(); c.arc(w / 2, 20, 9, 0, Math.PI * 2); c.fill(); c.restore();
   }, true);
+  // arrow board frames: lit and dark for each direction, flashed by the scene
+  [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
+    tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
   tex(scene, 'tape', 96, 66, (c, w, h) => {
     c.save(); c.shadowColor = '#00f0ff'; c.shadowBlur = 14; c.strokeStyle = '#00f0ff'; c.lineWidth = 3;
     c.fillStyle = 'rgba(0,240,255,0.14)'; rr(c, 6, 6, w - 12, h - 12, 7); c.fill(); c.stroke(); c.restore();
@@ -771,7 +1201,7 @@ class Drive extends Phaser.Scene {
     this.best = Math.max(store.get('nh_best', 0), boot.data.best || 0);
     this.state = 'title';          // title | play | paused
     this.level = 0; this.theme = LEVELS[0];
-    this.dist = 0; this.levelDist = 0; this.nextSpawn = 14;
+    this.dist = 0; this.levelDist = 0; this.nextSpawn = 14; this.worksEnd = 0;
     this.nextPalm = [0, 1.3]; this.nextBush = [0, 0.6]; this.nextLamp = 3;   // scenery schedules, [left, right]
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.carX = 0; this.lane = 1; this.objs = []; this.palms = [];
@@ -822,12 +1252,14 @@ class Drive extends Phaser.Scene {
     this.logo = this.add.image(CX, 190, 'logo').setDepth(2000);
     this.tweens.add({ targets: this.logo, y: 182, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
     this.subT = this.txt(CX, 520, 'TAP TO DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
-    this.helpT = this.txt(CX, 610, 'TAP LEFT OR RIGHT TO STEER\nARROWS OR A D ON KEYBOARD\nDODGE CARS AND CONES\nGRAB TAPES FOR COMBOS', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(14);
+    this.helpT = this.txt(CX, 610, 'TAP OR SWIPE TO STEER\nARROWS OR A D ON KEYBOARD\nDODGE CARS AND CONES\nGRAB TAPES FOR COMBOS', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(14);
     this.bestT = this.txt(CX, 730, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
     this.refreshBest();
     this.tweens.add({ targets: this.subT, alpha: 0.35, duration: 800, yoyo: true, repeat: -1 });
 
     this.banner = this.txt(CX, 300, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
+    // with fourteen songs, the name of the one starting (so it can be asked about)
+    this.trackT = this.txt(CX, 384, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5).setAlpha(0);
   }
   toggleCrt(keep) {
     if (!keep) { this.crtOn = !this.crtOn; store.set('nh_crt', this.crtOn); }
@@ -845,12 +1277,35 @@ class Drive extends Phaser.Scene {
 
   /* ---------- input ---------- */
   bindInput() {
+    // Steering: a swipe steers one lane as soon as the finger has moved SWIPE world px sideways;
+    // a tap on the left or right half steers that way when the finger lifts. Taps wait for the lift
+    // so a swipe that starts on the wrong half does not first jerk the car the other way.
     this.input.on('pointerdown', p => {
       if (this.state === 'title') return this.startRun();
       if (this.state === 'paused') return this.resume();
       if (p.worldY < 120 && p.worldX > W - 260) return;
-      this.steer(p.worldX < W / 2 ? -1 : 1);
+      this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false };
     });
+    this.input.on('pointermove', p => {
+      const t = this.touch;
+      if (!t || t.swiped || t.id !== p.id || this.state !== 'play') return;
+      const dx = p.worldX - t.x, dy = p.worldY - t.y;
+      if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy)) { t.swiped = true; this.steer(Math.sign(dx)); }
+    });
+    this.input.on('pointerup', p => {
+      const t = this.touch; this.touch = null;
+      if (!t || t.swiped || t.id !== p.id || this.state !== 'play') return;
+      if (Math.hypot(p.worldX - t.x, p.worldY - t.y) >= SWIPE) return;   // an up or down drag is neither
+      this.steer(t.x < W / 2 ? -1 : 1);
+    });
+    this.input.on('pointerupoutside', () => { this.touch = null; });
+    // wake the audio on the events browsers accept as a gesture (see Music.unlock)
+    ['touchend', 'pointerup', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, () => Music.unlock(), { capture: true, passive: true }));
+    // ?debug in the address shows the audio state at the bottom of the screen, for checking on a phone
+    if (/debug/.test(location.search)) {
+      const dbg = this.txt(16, H - 60, '', 16, '#9fffb0', '#003a1a').setOrigin(0, 1).setDepth(2100).setAlign('left').setWordWrapWidth(W - 32).setLineSpacing(6);
+      this.time.addEvent({ delay: 400, loop: true, callback: () => dbg.setText(Music.info) });
+    }
     this.input.keyboard.on('keydown', e => {
       const k = e.code;
       if (this.state === 'title') { if (/Space|Enter|Arrow|Key[AD]/.test(k)) this.startRun(); return; }
@@ -882,7 +1337,7 @@ class Drive extends Phaser.Scene {
 
   /* ---------- run flow ---------- */
   startRun() {
-    this.hideOverlay(); Music.start();
+    this.hideOverlay(); Music.start(); Music.setIntensity(0);
     this.objs.forEach(o => o.spr.destroy()); this.objs = [];
     this.state = 'play'; this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12;
@@ -910,9 +1365,10 @@ class Drive extends Phaser.Scene {
       this.palms.forEach(p => p.spr.setTexture(p.kind + i));
       this.stars = L.stars;
       this.lvlT.setText('LEVEL ' + (n + 1) + '  ' + L.name);
-      Music.setTrack(L.track);
+      Music.setTrack(Music.pick(i));
       this.banner.setText('LEVEL ' + (n + 1) + '\n' + L.name).setAlpha(0);
-      this.tweens.add({ targets: this.banner, alpha: 1, duration: 500, hold: 1400, yoyo: true });
+      this.trackT.setText('NOW PLAYING  ' + Music.title).setAlpha(0);
+      this.tweens.add({ targets: [this.banner, this.trackT], alpha: 1, duration: 500, hold: 1400, yoyo: true });
     };
     if (instant) return apply();
     this.nextSpawn = this.dist + 16;   // short breather between levels
@@ -927,35 +1383,120 @@ class Drive extends Phaser.Scene {
     // outline copies and the body on top (see makeArt's hazard outlines), kept in step by dress()
     const ol = OUTLINE_AT.map(() => this.add.image(0, 0, key).setOrigin(0.5, 1));
     spr.once(Phaser.GameObjects.Events.DESTROY, () => ol.forEach(m => m.destroy()));
-    const o = { spr, ol, X, z, type, base, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
+    // li: lane index (-1 if X is not a lane centre); c: closing speed as a share of road speed
+    const o = { spr, ol, X, z, type, base, li: LANES.indexOf(X), c: 1, dy: 0, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
     this.objs.push(o); this.place(o); return o;
   }
+  // traffic drives away from the camera, so it closes at only c of road speed. fx draws its tail light
+  // trails and turn signal on top of it.
+  addCar(name, li, z, c) {
+    const o = this.addObj('t_' + name + 'C', LANES[li], z, 'hazard', 0.98);
+    o.car = name; o.c = c; o.fx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
+    o.spr.once(Phaser.GameObjects.Events.DESTROY, () => o.fx.destroy());
+    this.place(o); return o;
+  }
+  // Each hazard picks its type first and then the first lane that fits() it, so the mix of cones, cars
+  // and barriers stays the same even though cars block their lane for anything spawned behind them.
   spawnRow() {
-    const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2]);
-    const two = Math.random() < Math.min(0.38, 0.06 + this.level * 0.08);
-    const n = two ? 2 : 1;
+    if (this.dist > this.worksEnd && this.levelDist > 40 && Math.random() < 0.06 + Math.min(this.level, 4) * 0.01 && this.spawnWorks()) return;
+    const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2]), used = [];
+    const n = Math.random() < Math.min(0.38, 0.06 + this.level * 0.08) ? 2 : 1;
     for (let k = 0; k < n; k++) {
-      const r = Math.random();
-      if (r < 0.42) this.addObj('cone', LANES[lanes[k]], ZFAR, 'hazard', 1.2);
-      else if (r < 0.85) { const name = Phaser.Utils.Array.GetRandom(Object.keys(TRAFFIC)); this.addObj('t_' + name + 'C', LANES[lanes[k]], ZFAR, 'hazard', 0.98).car = name; }
-      else this.addObj('barrier', LANES[lanes[k]], ZFAR, 'hazard', 1.1);
+      const r = Math.random(), car = r >= 0.42 && r < 0.85, c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
+      const li = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR, c, null, true));
+      if (li === undefined) continue;
+      used.push(li);
+      if (car) this.addCar(Phaser.Utils.Array.GetRandom(Object.keys(TRAFFIC)), li, ZFAR, c);
+      else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1);
     }
-    if (Math.random() < 0.5) this.addObj('tape', LANES[lanes[2]], ZFAR + 3, 'tape', 1.15);
+    const tl = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR + 3, 1, null, false));
+    if (tl !== undefined && Math.random() < 0.5) this.addObj('tape', LANES[tl], ZFAR + 3, 'tape', 1.15);
+  }
+  // Roadworks: one lane closed for a stretch of 15 to 23 units, an arrow board pointing to the open side
+  // and then a line of cones down the lane. Usually a side lane, as on a real road. Every piece must
+  // fit(), so a closure never meets a car in its lane and never leaves the other two lanes both blocked;
+  // rows that spawn while it is on screen get one hazard at most for the same reason.
+  spawnWorks() {
+    const sides = Phaser.Utils.Array.Shuffle([0, 2]), order = Math.random() < 0.75 ? sides.concat(1) : [1].concat(sides);
+    const zs = [ZFAR], n = Phaser.Math.Between(9, 14);
+    for (let k = 0; k < n; k++) zs.push(ZFAR + 1.4 + k * 1.6);
+    const li = order.find(l => zs.every(z => this.fits(l, z, 1, null, true)));
+    if (li === undefined) return false;
+    const dir = li === 0 ? 1 : li === 2 ? -1 : (Math.random() < 0.5 ? 1 : -1);
+    this.addObj(dir > 0 ? 'arrowR' : 'arrowL', LANES[li], ZFAR, 'hazard', 1.5).works = dir;
+    zs.slice(1).forEach(z => this.addObj('cone', LANES[li], z, 'hazard', 1.2));
+    this.worksEnd = this.dist + zs[zs.length - 1] - ZFAR + 60;   // the next closure comes no sooner than this
+    return true;
+  }
+  // Would something in lane li at depth z, closing at c of road speed, stay clear of what is already on
+  // the road? Every depth falls linearly with distance driven, so checking the gap now and when the
+  // first of the pair reaches the player is enough. Refused: coming within GAP of anything in the same
+  // lane, or passing through it (a car driving into a cone ahead of it), and, for hazards, all three
+  // lanes reaching the player within WALL of each other.
+  fits(li, z, c, self, hazard) {
+    const arr = (z - ZCAR) / c, lanes = new Set([li]);
+    for (const o of this.objs) {
+      if (o === self || o.knocked || o.done || o.li < 0) continue;
+      const oa = (o.z - ZCAR) / o.c;
+      if (o.li === li || (o.lc && o.lc.li === li)) {
+        const g0 = z - o.z, g1 = g0 - (c - o.c) * Math.min(arr, oa);
+        if (Math.abs(g0) < GAP || Math.abs(g1) < GAP || g0 * g1 < 0) return false;
+      }
+      if (hazard && o.type === 'hazard' && Math.abs(oa - arr) < WALL) lanes.add(o.li);
+    }
+    return lanes.size < 3;
+  }
+  // at most once per car, only out in the distance, and only into a lane that fits(), so a car never
+  // cuts in close to the player. The move is driven by depth, not time (see update), so fits() can
+  // predict it.
+  changeLane(o) {
+    const to = o.li === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1;
+    if (!this.fits(to, o.z, o.c, o, true)) return;
+    o.lc = { li: o.li, x0: o.X, z0: o.z, dir: Math.sign(to - o.li) }; o.li = to; o.moved = true;
   }
   place(o) {
     const s = 1 / o.z;
     // close traffic in a side lane is seen from an angle, like OutRun
     if (o.car) { const v = o.z > 6 ? 'C' : o.X < -50 ? 'L' : o.X > 50 ? 'R' : 'C', key = 't_' + o.car + v;
       if (o.spr.texture.key !== key) o.spr.setTexture(key); }
+    // the arrow board flashes: lit for two beats of 250 ms, dark for one
+    if (o.works) { const key = 'arrow' + (o.works > 0 ? 'R' : 'L') + (Math.floor(this.time.now / 250) % 3 === 2 ? 'o' : '');
+      if (o.spr.texture.key !== key) o.spr.setTexture(key); }
     // lift and kx belong to the hit and pickup tweens; the tweens never touch x/y directly
     // because this runs after them every frame and would overwrite them
+    // cars ride on their suspension: an uneven bob of a pixel or two
+    o.dy = o.car && !o.knocked ? (1 + 3 * s) * (0.5 + 0.5 * Math.sin(o.bob * 2.2 + Math.sin(o.bob * 0.7) * 2)) : 0;
     o.spr.x = CX + (o.X + o.kx) * s;
-    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift;
+    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift - o.dy;
     if (!o.knocked) {
       o.spr.setScale(o.base * s).setDepth(1000 - o.z * 10);
       o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
     }
     this.dress(o);
+    if (o.fx) this.carFx(o, s);
+  }
+  // Red tail light trails streaming back toward the camera, the long-exposure look of synthwave art and
+  // the plainest sign a car is moving. They run along the lane at light height and fade out over the
+  // last 40% of the car's depth, which keeps their length on screen about the same at any distance.
+  // Each is a wide dim red glow under a narrow hot core. While changing lanes, the light on that side
+  // blinks amber.
+  carFx(o, s) {
+    const g = o.fx.clear();
+    if (o.knocked) return;
+    const lamps = LAMPS[o.spr.texture.key], a = o.spr.alpha, b = o.base, L = 0.4 * o.z, N = 8;
+    g.setDepth(o.spr.depth + 0.004);
+    lamps.forEach(([lx, ly]) => {
+      const pt = z => [CX + (o.X + lx * b) / z, HY + (D + ly * b) / z - o.dy];
+      for (let j = 0; j < N; j++) {
+        const z0 = o.z - L * j / N, [x0, y0] = pt(z0), [x1, y1] = pt(o.z - L * (j + 1) / N), f = a * Math.pow(1 - j / N, 1.3);
+        g.lineStyle(Math.max(4, 18 / z0), 0xff2a3c, f * 0.35).lineBetween(x0, y0, x1, y1);
+        g.lineStyle(Math.max(2, 6 / z0), 0xff8a96, f * 0.9).lineBetween(x0, y0, x1, y1);
+      }
+    });
+    if (o.lc && Math.floor(this.time.now / 200) % 2) {
+      const [lx, ly] = lamps[o.lc.dir > 0 ? 1 : 0];
+      g.fillStyle(0xffa000, a).fillRect(o.spr.x + lx * b * s - 3, o.spr.y + ly * b * s - 3, 6, 6);
+    }
   }
   // the outline is two world px (one canvas px) whatever the sprite's scale, so it reads at any distance
   dress(o) {
@@ -1012,12 +1553,15 @@ class Drive extends Phaser.Scene {
 
   /* ---------- collisions ---------- */
   hit(o) {
-    if (this.invuln > 0) return;
-    this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1;
-    this.cameras.main.shake(200, 0.009);
-    Music.sfx('hit');
+    if (this.invuln <= 0) {
+      this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1; Music.setIntensity(0);
+      this.cameras.main.shake(200, 0.009);
+      Music.sfx('hit');
+    }
     // the car shoves what it hits ahead of it, so the object stops closing in (see update)
-    // and is thrown up and out to the side while it spins and fades
+    // and is thrown up and out to the side while it spins and fades. While the car is still
+    // blinking from a hit it bowls things aside like this with no penalty, rather than passing
+    // through them (a closure's cones go down one after another).
     this.knock(o, this.car.depth - 0.5);
     const side = o.X >= this.carX ? 1 : -1, car = !!o.car;
     this.tweens.add({ targets: o, lift: car ? 30 : 170, kx: side * (car ? 150 : 120), duration: 520, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
@@ -1029,7 +1573,7 @@ class Drive extends Phaser.Scene {
     o.spr.setDepth(depth);
   }
   collect(o) {
-    this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / 4));
+    this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / 4)); Music.setIntensity(this.mult - 1);
     const pts = 100 * this.mult; this.score += pts;
     Music.sfx('tape');
     this.knock(o, this.car.depth + 0.5);
@@ -1101,8 +1645,15 @@ class Drive extends Phaser.Scene {
     }
 
     this.objs = this.objs.filter(o => {
-      if (!o.knocked) o.z -= speed * dt;
+      if (!o.knocked) o.z -= speed * dt * o.c;
       o.bob += dt * 5;
+      if (o.car && !o.knocked) {
+        if (o.lc) {
+          const t = Math.min(1, (o.lc.z0 - o.z) / LCZ);
+          o.X = o.lc.x0 + (LANES[o.li] - o.lc.x0) * t * t * (3 - 2 * t);
+          if (t >= 1) o.lc = null;
+        } else if (playing && !o.moved && o.z > 15 && o.z < ZFAR - 1 && Math.random() < dt * 0.7) this.changeLane(o);
+      }
       if (!o.done && o.z <= ZCAR + 0.08) {
         o.done = true;
         if (Math.abs(o.X - this.carX) < 140 && playing) o.type === 'tape' ? this.collect(o) : this.hit(o);
@@ -1117,9 +1668,9 @@ class Drive extends Phaser.Scene {
     this.car.x = CX + this.carX * SCAR;
     const pv = this.carX < -60 ? 'L' : this.carX > 60 ? 'R' : 'C', pk = 'pc' + this.yawI + pv;
     if (this.car.texture.key !== pk) this.car.setTexture(pk); this.car.y = CAR_Y + bounce;
-        // beat pulse from the music clock (falls back to 100 BPM if audio is off or not started)
+    // beat pulse from the music clock (falls back to the song's tempo if audio is off or not started)
     const bt = Music.muted ? null : Music.beat();
-    const ph = bt ? bt[0] : (time / 1000) % 0.6, acc = bt ? bt[1] : 0.6;
+    const ph = bt ? bt[0] : (time / 1000) % (60 / Music.bpm), acc = bt ? bt[1] : 0.6;
     this.pulse = Math.exp(-ph * 7) * acc;
     this.glow.setAlpha(0.75 + 0.25 * this.pulse);
     this.orb.setScale(this.orbBase * (1 + 0.012 * this.pulse));

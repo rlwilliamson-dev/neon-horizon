@@ -151,3 +151,163 @@ The key light runs along the road-facing side of the trunk and the midribs of th
 2. A hazard colour nothing else uses. Cones are orange and barriers red and white, the same warm range as the sun, its reflection and now the palms' key light. Combined with the dark outlines from pass 2, a colour reserved for hazards would make them the first thing the eye finds.
 3. Ramp-based level palettes. Define each level as a warm ramp and a cool ramp the way Outrunner 16 does, darkest steps plum and navy rather than black, and map `pixelize` to it (pass 2, proposal 5).
 4. Give hues roles per level. On level 2 the grid, edges, mountain rims and windows are all the same cyan, and on level 4 the edges, rims and glow are all the same pink. One hue for the road and its opposite for the sky and city would separate the planes.
+
+# Pass 4: what other games put on the road
+
+Collected 2026-12-18 after Ryan asked what obstacles games like this use. Neon Horizon's limits shape what transfers: three lanes, steering by tapping left or right, no jump or duck, no game over (a hit costs speed and the combo). I read the Road Fighter and Lotus Wikipedia articles and Neon Drive's Steam page myself; everything else comes from search summaries of the linked pages and is marked as such.
+
+## Arcade road games
+
+- **Road Fighter** (Konami, 1984) gives each traffic colour its own behaviour. Yellow cars drive straight and come in numbers. Red cars change lane once, to get in your way. Blue cars change lanes in varying ways and try to hit you. Trucks drive straight and destroy you outright. Patches of oil make you spin out, and if you don't correct the spin you hit the barrier and lose fuel. Fuel is refilled by touching a special multicoloured car, so one kind of traffic is a pickup.
+  Source: https://en.wikipedia.org/wiki/Road_Fighter
+- **OutRun** (Sega, 1986): crashing into traffic or scenery costs time, not lives, close to our no-game-over rule. The challenge comes from the road: curves, crests and dips hide the traffic until late. Traffic only ever drives your way, the number of lanes changes between stages, and trucks are the main obstacle because they are much slower than you. In the desert the road itself is hard to see under drifted sand. (Search summaries of Wikipedia, Giant Bomb and Sega Retro.)
+  Sources: https://en.wikipedia.org/wiki/Out_Run, https://giantbomb.com/wiki/Games/OutRun
+- **Lotus Esprit Turbo Challenge** (Magnetic Fields for Gremlin Graphics, 1990): the hazards depend on the scenery the track runs through: slippery road on the winter courses, road blocks, slippery puddles and wooden logs. For **Lotus Turbo Challenge 2**, search summaries list rain, lightning, fog, snow, commuter traffic, tunnels, bridges and level crossings, with each stage built round one theme such as forest, night, motorway, fog or snow.
+  Source: https://en.wikipedia.org/wiki/Lotus_(video_game_series)
+- **Spy Hunter** (arcade, 1983): oil slicks and smoke screens are weapons you drop behind you, and the enemy cars try to run you off the road. Combat, so little transfers. (Search summary.)
+  Source: https://en.wikipedia.org/wiki/Spy_Hunter
+- **Cruis'n USA** (arcade, 1994): cows and deer on the road that burst into chunks when hit; the Nintendo 64 port took them out. (Search summary of a fan data-mining wiki, so less certain.)
+  Source: https://datacrystal.tcrf.net/wiki/Cruis%27n_USA_(Nintendo_64)/Notes
+- **OutRun 2** (2003) turned cones into a goal. In Heart Attack mode the passenger asks for stunts along the route: pass a number of cars in a stretch, drift, keep to marked lanes, knock over cones, don't hit anything. One challenge has you run over blue cones while avoiding yellow ones. (Search summaries of GameSpot, GamesRadar and Wikipedia.)
+  Sources: https://en.wikipedia.org/wiki/OutRun_2, https://www.gamespot.com/reviews/outrun2-review/1900-6111602/
+
+## Synthwave and music games
+
+- **Neon Drive** (Fraoula, 2016): lane-switching dodging with "roadblocks" and "dead-ends" tuned to each level's music, plus exploding enemy spaceships and perspective changes mid-level. The store page says it tests "reaction time and short-term memory", which is the developer's own pitch. Reviewers in search summaries found it very hard and said some obstacles can't be recognised in time on a first run. Memorisation is the opposite of what a casual game wants.
+  Source: https://store.steampowered.com/app/433910
+- **Audiosurf** (2008): blocks laid out by the song on a three-lane track. Coloured blocks are collected and matched; in the Mono modes, grey blocks are to be avoided and coloured ones are worth more the longer you go without hitting a grey. (Search summary.)
+  Source: https://en.wikipedia.org/wiki/Audiosurf
+- **Horizon Chase Turbo** (2018): traffic is the hazard reviewers complain about most; fuel cans sit at fixed points on the lap and you drive into them; weather (rain, snow) and dirt roads change the handling. (Search summaries of reviews.)
+  Source: https://gamingtrend.com/reviews/racing-at-breakneck-speeds-horizon-chase-turbo-review/
+- **Slipstream** (ansdor, 2018): traffic dodging against a clock and rivals, with drafting behind cars to slingshot past. (Search summaries; none went into detail.)
+  Source: https://store.steampowered.com/app/732810/Slipstream/
+
+## Casual lane runners and mobile traffic games
+
+- **Subway Surfers**: moving trains, poles, tunnel walls and barriers; barriers are cleared by jumping over or rolling under, which needs inputs we don't have. Moving trains are the part that carries over: hazards that close faster than the ground. (Search summary of Wikipedia.)
+  Source: https://en.wikipedia.org/wiki/Subway_Surfers
+- **Traffic Racer** (Skgames): a Two-Way mode where driving on the oncoming side pays extra, and bonus points for overtaking closely at over 100 km/h. Traffic becomes something to use, not just avoid. (App Store listing, from a search summary.)
+  Source: https://apps.apple.com/app/id547101139
+- General runner design advice in search results: telegraph before the player commits, make the warning as strong as the consequence, and never trade readability for difficulty.
+  Source: https://www.gamedeveloper.com/game-platforms/designing-for-difficulty-readability-in-arpgs
+
+## What fits Neon Horizon
+
+The useful split is by the decision a hazard asks for, since we only have lane changes. Right now there is one decision: get out of this lane before that thing arrives. Cones, barriers and cars differ only in looks and in how fast they close.
+
+1. Roadworks. A lane closed for a stretch by a line of cones, with a flashing amber arrow board at the start (Lotus road blocks, Cruis'n construction). New decision: commit to a lane for a while. Very readable, reuses the cone art, and `fits()` can treat it as one long object. Applied 2026-12-18: every piece of the closure has to pass `fits()`, which keeps it fair without a special case.
+2. Traffic with personalities, after Road Fighter. A slow truck: big, easy to see, closes slowly, blocks its lane for a long time. A "cutter" that signals and moves into the player's lane far ahead, which is the existing lane change aimed instead of random. Both stay fair through `fits()`.
+3. A slick that skids instead of crashing (Road Fighter oil, Lotus puddles). A rainbow neon puddle that throws the car into a short fishtail with steering held for half a second, no speed loss. It gives us a second, milder kind of hit, and the drift frames and smoke already exist. The lane after it must be kept clear for the lockout, which `fits()` can do.
+4. Close-pass bonus (Traffic Racer). Points for passing a car in the next lane at speed, shown as a popup like the tape score. Turns traffic into an opportunity and suits the combo multiplier.
+5. One themed hazard per level (Lotus's scenery hazards, pass 2 proposal 6). Tumbleweed rolling across the lanes on Sunset Strip would be our first hazard that moves sideways, which is a timing decision rather than a lane one.
+6. Beat-synced rows, kept rare (Neon Drive, Audiosurf; already on the roadmap). A pattern of cones landing on the bar downbeat every so often, never a memory test.
+
+Left out on purpose: anything needing jump or duck; fog or crests that hide hazards (readability came first in pass 2); instant-fail hazards like Road Fighter's trucks; oncoming traffic, which closes at road speed plus its own and is too fast for a game meant to be played while waiting around, though a late looped level could try it.
+
+# Pass 5: synthwave music
+
+2026-12-18. Ryan: "right now it's a bit bland", and he wanted better songs that loop and change. The old engine played one 4-bar loop per level at 100 BPM. Only the chord progression changed between levels; the drums, bass rhythm, arpeggio and sounds were the same everywhere, and nothing ever happened inside a loop. A loop that never develops is what makes background music read as bland, so most of this pass is about arrangement, not sounds.
+
+## What the genre is built from
+
+- **Tempo.** Wikipedia gives common synthwave tempos as 80 to 118 BPM, with more upbeat tracks at 128 to 140. Production guides in search results disagree a little: one says a lot of tracks sit around 100 to 110, another puts the sweet spot at 108 to 118, and they tie the faster end to the darker styles. Native Instruments' walkthrough starts at "an unhurried 100 BPM". This pass ran 96 (Neon Dusk, the dreamy one), 104, 108 and 112 (Midnight Run, the dark one); pass 6 raised them to 118 to 128.
+  Sources: https://en.wikipedia.org/wiki/Synthwave, https://www.native-instruments.com/blogs/blog/synthwave
+- **Subgenres.** Wikipedia names dreamwave, darksynth and scifiwave, and describes darksynth as a move away from the bright "Miami Vice vibes" toward John Carpenter and Goblin horror scores. Search results describe outrun as the bright, driving branch (Kavinsky, Mitch Murder) and dreamwave as slower and softer. The four songs take one flavour each so the levels sound different, not just transposed.
+- **Drums.** The Native Instruments track is the standard pattern: kick on every beat, snare on 2 and 4, 16th hats with the hats on 2 and 4 removed so the snare has room, and one quiet 32nd hat just before beat 3 to give the rigid pattern a little funk. Its fill is two toms on 16ths over the last two beats with a crash on the next downbeat.
+- **Gated reverb.** The 80s snare. Sound on Sound's account: during Peter Gabriel's third album, with Steve Lillywhite producing and Hugh Padgham engineering, the AMS reverb returns happened to be patched through noise gates, and the reverb was heard being cut off short. Phil Collins played on that album and took the sound to "In The Air Tonight", which is why he usually gets the credit. AMS then sold it as the "Non Linear" preset. To recreate it: a medium room reverb into a gate with instant attack and release, triggered from the drum rather than the reverb. We skip the gate and make the impulse response itself: dense and nearly flat for 240 ms, then cut. That is what the gate's output looks like, and it costs nothing at run time. (One tutorial in search results suggests a 150 to 250 ms gate; that is one person's starting point, not a standard.)
+  Source: https://www.soundonsound.com/sound-advice/q-how-do-set-gated-reverb
+- **Bass and the pump.** The Native Instruments bass plays every other 8th, syncopated against the kick, under a 16th "driving synth" that leaves out the notes on the first beat of each bar. Every non-drum track then goes through a compressor keyed from the drums, which is the breathing, pumping sound of the genre. We do the pump directly: each kick dips the synth bus to 30% and lets it swell back.
+- **Harmony.** Minor keys with chords borrowed from the relative major. eMastered's list of progressions from real tracks includes The Midnight's "Crystalline" (Fm, Dbmaj7, Eb, Dbmaj7: i VI VII VI with major sevenths, which it calls "the backbone of a great melodic synthwave track") and Droid Bishop's "Through the Night", which opens on a flat II for a darker, noir feel. Native Instruments' article on minor progressions analyses i VI III VII as Am F C G, our old level 1 loop (from a search summary). The new songs use i VI III VII (Sunset Strip, Ultraviolet), the Crystalline loop (Neon Dusk), and a flat-II verse (Midnight Run). Each chorus ends on a major V or dominant 7 (E, C#7, B7) borrowed from harmonic minor, so the chorus pulls back to the tonic each time round.
+  Sources: https://emastered.com/blog/synthwave-chord-progressions, https://www.native-instruments.com/blogs/blog/minor-chord-progressions
+- **Sounds.** Detuned saw pads with chorus, a square or saw arpeggio through an echo, and a lead on top. The Juno-60 and Juno-106 chorus comes up again and again. The chorus is a bucket-brigade delay swept by a slow LFO; a secondhand forum claim puts the Juno's chips at 0.64 to 12.8 ms. Sound on Sound's general chorus guidance says a fraction of 1 Hz gives a gentle chorus. We use two 7.5 ms delays swept in opposite directions at 0.55 Hz, one per stereo side. I did not find verified Juno LFO rates; ours were picked to sound like the effect, not measured from one.
+  Sources: https://electricdruid.net/investigations-into-what-a-bbd-chorus-unit-really-does/, https://www.eventideaudio.com/?p=154482 (the forum claim), https://www.soundonsound.com/techniques/more-creative-synthesis-delays
+- **Arrangement.** This is the part we lacked. The Native Instruments track starts with beats and atmosphere, then brings in a new part every 4 bars (rhythm synth bar 5, sweep bar 9, wind bar 13), the driving synth and bass at bar 17, strings at 25, then drops parts out at 33 and 41. Arrangement guides in search results describe the usual shape: intro, verse, chorus, a stripped-back breakdown that keeps a thin arpeggio going, then a final chorus with extra energy. Sections are usually 8 bars, sometimes 4 or 16.
+  Source: https://www.native-instruments.com/blogs/blog/synthwave
+
+## How games make music change
+
+- Wikipedia's adaptive music article names two techniques. Vertical orchestration adds and removes layers of one continuous piece, which suits small changes in intensity; Dead Space 2 mixes four layers by a "fear" level. Horizontal re-sequencing moves between pieces: a crossfade, a change that waits for the current phrase to end ("phrase branching"), or a short bridge written to join the two. LucasArts' iMUSE (first used in Monkey Island 2, 1991) synced music to game events. Sound Shapes builds its music out of what the player collects, and Rez delays sound effects so they land in time with the music.
+  Source: https://en.wikipedia.org/wiki/Adaptive_music
+- OutRun (1986): Hiroshi Kawaguchi's soundtrack ("Magical Sound Shower", "Passing Breeze", "Splash Wave") is chosen on the car radio before the drive. The arcade board's sound was a YM2151 FM chip plus Sega PCM; the summaries did not say which parts each one played. (Search summaries of Wikipedia and VGMRips.)
+  Sources: https://en.wikipedia.org/wiki/Out_Run, https://vgmrips.net/packs/topic/22
+
+## What we built
+
+Four songs, one per level, all still synthesized at run time:
+
+| Level | Song style | BPM | Key | Verse | Chorus |
+|---|---|---|---|---|---|
+| 1 SUNSET STRIP | bright outrun | 124 | A minor | Am F C G | F G Em Am F G C E |
+| 2 NEON DUSK | dreamwave, square lead | 118 | D minor | Dm Bbmaj7 C Bbmaj7 | Bbmaj7 C Am7 Dm Gm7 Am7 Bbmaj7 C |
+| 3 MIDNIGHT RUN | darker, galloping bass, saw stabs | 128 | E minor | Em F Em D | C D Em Em Am C B7 B7 |
+| 4 ULTRAVIOLET | synth-pop, brass lead | 126 | F# minor | F#m D A E | D E C#m F#m D E C#7 C#7 |
+
+Each song runs intro (4 bars), verse (8), chorus (8), breakdown (4), final chorus (8), then loops to the verse. That's 32 bars, 63 to 68 seconds at the pass 6 tempos in the table (69 to 80 at this pass's), about one level. Per the research:
+
+- Layers come in by section. The intro opens a lowpass over four bars and brings in the kick halfway. The verse adds the band and a bell hook. The chorus adds the lead melody, claps and off-beat open hats. The breakdown drops the drums and plays the first half of the melody softly, then a riser and snare roll bring the final chorus in, with the lead doubled an octave up.
+- Gated reverb on the snare, claps and toms; a crash on each section's first beat; a snare or tom fill on its last; a pickup at the end of every 4-bar phrase.
+- Sidechain pump on the synth bus, Juno-style chorus on the pads, ping-pong dotted-eighth echo on the arpeggio, bells and lead.
+- Horizontal re-sequencing for levels, with phrase branching: a level change waits for the bar line, the half bar before it becomes a snare roll, and the new song starts from its intro.
+- Vertical layers for the combo: 16th hats at x2, the arpeggio doubled at x3, the lead doubled and a high bell over the hook at x4 and x5. A hit resets them and muffles the band for half a second.
+- After Rez, the tape pickup blip plays the chord the band is on, so it is always in key. It is not delayed to the beat: waiting for the next 16th (up to about 140 ms) would make pickups feel laggy, which is worse than being slightly off the grid.
+
+How it was checked: `tests/music.cjs` renders each song offline. It writes WAVs and a spectrogram sheet, and prints each section's loudness and the energy in five bands. The first renders were dark: in the verses, the 2 to 6 kHz band sat about 22 dB under 120 to 500 Hz. Most of that came from the bass and the pad's doubled root. Fixes: the pad root doubling was removed, the pads and hall reverb highpassed, the bass taken down 3 dB, and the melodic parts and hats brought up. The choruses now carry 5 to 8 dB more energy from 2 to 6 kHz than the verses, which is the lift a chorus should have. All of this was judged from numbers and pictures, not by ear. How it sounds is Ryan's call.
+
+## Proposals (not applied)
+
+1. A second pass through the form that differs from the first, for runs that stay on one level past about 80 seconds: the hook up an octave, a different arpeggio, or a key change up a tone for the final chorus.
+2. A music volume slider, already on the roadmap as part of a settings screen.
+3. Speed in the mix: open the hats' filter a little with speed, so the music feels faster when the car is.
+4. A per-level bonus stinger when the multiplier hits x5, written in each song's key.
+
+# Pass 6: tempo, from Ryan's reference mix
+
+2026-12-18. Ryan liked the songs but wanted them faster, to match the game. His reference was a YouTube mix, "ELYSIUM | 80's Synthwave Music // Synthpop Chillwave - Cyberpunk Electro Arcade Mix" on the ThePrimeThanatos channel, 82 minutes long. The description credits Retröxx and the New Electric Wave and Retrowave Touch labels. There is no tracklist or chapter list, so exactly which tracks it plays is unknown; "Elysium" itself is a Retröxx track.
+
+I could not listen to it, so this pass works from tempo data, not from the sound:
+
+- SongBPM, which uses Spotify's analysis, lists Retröxx at: Elysium 126 BPM (key A), Ascension 130 (A), Face Your Demons 125 (D), Midnight Chase 125 (C), Terra 104 (A), Recall 90 (G), Intro 85 (D), Strike Hard 161 (F), A Deathless Song 165 (F#). The driving tracks sit at 125 to 130. Tempo detectors often read double the felt tempo, so the 161 and 165 may be that or may be real (A Deathless Song is a Parkway Drive cover); I left them out.
+- On Bandcamp, Retröxx tag their albums synthwave, metalwave and shredwave, and their records have guitars on them: the heavy end of the genre.
+- Our songs ran 96 to 112, the slow end of the ranges in pass 5.
+
+What changed:
+
+| Song | Was | Now |
+|---|---|---|
+| 1 SUNSET STRIP | 104 | 124 |
+| 2 NEON DUSK | 96 | 118 |
+| 3 MIDNIGHT RUN | 112 | 128 |
+| 4 ULTRAVIOLET | 108 | 126 |
+
+Neon Dusk stays the slowest, for contrast. At these tempos a song lasts 63 to 68 seconds, so the whole form, final chorus included, now plays inside one level (about 70 seconds); before, most songs were still going when the level changed. The choruses of songs 1, 3 and 4 also get a rolling 16th-note bass (`drive` in `SONGS`), the constant bass that faster outrun sits on, so the sidechain pump breathes on every kick. Neon Dusk keeps its 3-3-2 figure. Section loudness and band balance moved by less than 1 dB between the renders before and after, and peaks stay under 0.81.
+
+Ideas from the reference not tried yet:
+
+1. A distorted, guitar-like voice (a saw through a waveshaper) for Midnight Run's chorus, or a palm-muted chug doubling the drive bass, in the metalwave direction.
+2. Tie the hat filter or the combo layers to speed (pass 5, proposal 3), so the music climbs with the car.
+
+Sources: https://www.youtube.com/watch?v=yKS3R5Kf4Pk, https://songbpm.com/@retroxx, https://retroxxwave.bandcamp.com/album/face-your-demons, https://retroxxwave.bandcamp.com/album/crystal-ep
+
+# Pass 7: fourteen songs
+
+2026-12-18. Ryan: add ten more songs for variety, and make a few darker. No new research; this pass applies what passes 5 and 6 found.
+
+Variety here means more than new chords. Four songs that differ only in progression still share one drum pattern, one lead sound and one hook voice, and after a few levels they blur together. So the new songs also differ in:
+
+- **Drum feel.** Two new feels beside four on the floor: half time (snare on beat 3, kick on 1 and the "and" of 3), which reads as heavy while the 16th bass keeps it fast, and an electro break (the kick skips beat 2 and lands on the off-beats).
+- **Lead sound.** A distorted lead: the two detuned saws go through a tanh waveshaper and a lowpass at 3.2 kHz standing in for a guitar cabinet. It is the nearest a synth gets to the metalwave guitars on the Retröxx records in pass 6. Also a triangle lead for the softest song, and resonant square leads.
+- **Hook voice.** A pluck (two saws with a filter that snaps shut) beside the FM bell and the saw stab.
+- **Harmony.** Major keys for the bright songs (D, E), city-pop major sevenths for Coastline, E dorian for Mirage, and for the dark ones the usual tools for darkness in minor keys: a flat second (Blackout's Db over C minor, the phrygian sound), the major V of harmonic minor (G7 in C minor, C in F minor), and a dominant seventh left hanging (Phantom's D7).
+
+Each level theme now deals from a pool, so the mood still follows the scene:
+
+| Level | Pool |
+|---|---|
+| 1 Sunset Strip | Sunset Strip, Palm Drive (D major), Coastline (city pop) |
+| 2 Neon Dusk | Neon Dusk, Afterglow (dreamy, Eb major), Mirage (E dorian, break beat) |
+| 3 Midnight Run | Midnight Run, Blackout (darksynth, 132), Deadlock (half time, 140), Phantom (cold, break beat) |
+| 4 Ultraviolet | Ultraviolet, Laser Love (synth-pop, E major), Hyperdrive (electro, 134), Vendetta (darkwave) |
+
+A shuffle bag per pool means a run hears every song in a pool before any repeats, and never the same song twice in a row. Tempos run 116 to 140.
+
+How it was checked: every song is validated as the page loads (bar lengths, chord names, step counts). A script listed every melody and hook note outside its chord; in the new songs those are all passing notes, short neighbour notes, or one seventh, while the stronger off-chord notes are the held sixths, sevenths and ninths in the original four. Renders: no clipping (peaks 0.59 to 0.80), verses between -18.4 and -19.3 dB. Four choruses with square leads came out 1 to 2 dB louder than the rest, because a square wave puts more energy between 500 Hz and 2 kHz, so those leads got a `vol` trim and every chorus now sits between -17.0 and -18.0 dB. All fourteen also render in Firefox. As before, none of this says whether the songs are good; that is Ryan's call.

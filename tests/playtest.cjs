@@ -9,7 +9,7 @@
 //   2. starts a run and drifts both ways,
 //   3. jumps through all four levels,
 //   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
-//   5. freezes a lineup of every hazard type at several depths,
+//   5. freezes a lineup of every hazard type at several depths, then a roadworks closure,
 //   6. dumps every car sprite frame and the scenery to sheets,
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
@@ -85,13 +85,25 @@ function serve() {
     const s = window.__game.scene.keys.drive;
     s.objs.forEach(o => o.spr.destroy()); s.objs = [];
     [['cone', 0, 4, 'hazard', 1.2], ['cone', 0, 9, 'hazard', 1.2], ['cone', 0, 16, 'hazard', 1.2], ['cone', 0, 25, 'hazard', 1.2],
-     ['t_rossoC', -220, 5, 'hazard', 0.98], ['t_yellowC', -220, 12, 'hazard', 0.98], ['t_nightC', -220, 21, 'hazard', 0.98],
      ['barrier', 220, 6, 'hazard', 1.1], ['barrier', 220, 14, 'hazard', 1.1], ['tape', 220, 10, 'tape', 1.15], ['tape', 0, 6.5, 'tape', 1.15]]
-      .forEach(([k, X, z, t, b]) => { const o = s.addObj(k, X, z, t, b); if (k[0] === 't' && k[1] === '_') o.car = k.slice(2, -1); s.place(o); });
+      .forEach(([k, X, z, t, b]) => s.addObj(k, X, z, t, b));
+    s.addCar('rosso', 0, 3, 0.6); s.addCar('night', 0, 21, 0.6);
+    // one car halfway through a lane change, turn signal lit
+    const y = s.addCar('yellow', 0, 12, 0.6); y.lc = { li: 0, x0: -220, z0: 14, dir: 1 }; y.li = 1; y.X = -110;
+    const now = s.time.now; s.time.now = 200; s.place(y); s.time.now = now;
     window.__game.scene.pause('drive');
   });
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(SHOTS, '8-hazards.png') });
+
+  // a roadworks closure pulled up close, so the arrow board and the line of cones are in view
+  await page.evaluate(() => {
+    const s = window.__game.scene.keys.drive;
+    s.objs.forEach(o => o.spr.destroy()); s.objs = [];
+    s.spawnWorks(); s.objs.forEach(o => { o.z -= 24; s.place(o); });
+  });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, '9-roadworks.png') });
   await page.evaluate(() => { window.__game.scene.resume('drive'); });
 
   // every car frame on one sheet: player yaw x view, then traffic views
