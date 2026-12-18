@@ -9,7 +9,8 @@
 //   2. starts a run and drifts both ways,
 //   3. jumps through all four levels,
 //   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
-//   5. dumps every car sprite frame to one sheet,
+//   5. freezes a lineup of every hazard type at several depths,
+//   6. dumps every car sprite frame and the scenery to sheets,
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
 
@@ -79,6 +80,20 @@ function serve() {
     await page.waitForTimeout(1800);
   }
 
+  // every hazard type at several depths, scene frozen, to check how early each one reads
+  await page.evaluate(() => {
+    const s = window.__game.scene.keys.drive;
+    s.objs.forEach(o => o.spr.destroy()); s.objs = [];
+    [['cone', 0, 4, 'hazard', 1.2], ['cone', 0, 9, 'hazard', 1.2], ['cone', 0, 16, 'hazard', 1.2], ['cone', 0, 25, 'hazard', 1.2],
+     ['t_rossoC', -220, 5, 'hazard', 0.98], ['t_yellowC', -220, 12, 'hazard', 0.98], ['t_nightC', -220, 21, 'hazard', 0.98],
+     ['barrier', 220, 6, 'hazard', 1.1], ['barrier', 220, 14, 'hazard', 1.1], ['tape', 220, 10, 'tape', 1.15], ['tape', 0, 6.5, 'tape', 1.15]]
+      .forEach(([k, X, z, t, b]) => { const o = s.addObj(k, X, z, t, b); if (k[0] === 't' && k[1] === '_') o.car = k.slice(2, -1); s.place(o); });
+    window.__game.scene.pause('drive');
+  });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(SHOTS, '8-hazards.png') });
+  await page.evaluate(() => { window.__game.scene.resume('drive'); });
+
   // every car frame on one sheet: player yaw x view, then traffic views
   const sheet = await page.evaluate(() => {
     const T = window.__game.textures, keys = [];
@@ -91,6 +106,21 @@ function serve() {
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-sprites.png'), Buffer.from(sheet.split(',')[1], 'base64'));
+
+  // scenery: one row per level, the four palm shapes on that level's ground, then its mountain ranges
+  const scenery = await page.evaluate(() => {
+    const T = window.__game.textures, pw = 320, ph = 340, mh = 190, cv = document.createElement('canvas');
+    cv.width = pw * 4 + 540; cv.height = ph * 4;
+    const c = cv.getContext('2d');
+    for (let i = 0; i < 4; i++) {
+      c.fillStyle = '#0b0017'; c.fillRect(0, i * ph, cv.width, ph);
+      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(T.get(k + i).getSourceImage(), j * pw, i * ph));
+      c.drawImage(T.get('sky' + i).getSourceImage(), 0, 340 - 260, 540, 260, pw * 4, i * ph, 540, 260);
+      c.drawImage(T.get('mtn' + i).getSourceImage(), pw * 4, i * ph + 260 - mh);
+    }
+    return cv.toDataURL();
+  });
+  fs.writeFileSync(path.join(SHOTS, 'scenery.png'), Buffer.from(scenery.split(',')[1], 'base64'));
 
   const info = await page.evaluate(() => {
     const s = window.__game.scene.keys.drive;

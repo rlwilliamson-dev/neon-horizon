@@ -40,22 +40,26 @@ const LEVELS = [
     sky: [[0, '#12002b'], [0.45, '#5b0a6b'], [0.78, '#ff2a6d'], [1, '#ffb35c']],
     orb: ['#fff27a', '#ff8a3d', '#ff2a6d'], stars: 0.15,
     grid: 0xff2bd6, edge: 0xff2bd6, dash: 0x9ff6ff, ground: 0x0b0017, road: 0x1a1d3d,
-    mtn: '#2d3f86', mtnEdge: '#7fe3ff', city: '#1a0430', win: ['#ff71ce', '#ffd166'], rim: '#ff71ce', glow: '#ff2a6d' },
+    mtn: '#2d3f86', mtnEdge: '#7fe3ff', city: '#1a0430', win: ['#ff71ce', '#ffd166'], rim: '#ff71ce', glow: '#ff2a6d',
+    plant: { leaf: ['#082b2a', '#0f6b5a', '#27b08a'], bark: ['#2a1222', '#7a3a4a'], key: '#ffb35c', rim: '#7ff6ff' } },
   { name: 'NEON DUSK', kind: 'sun', track: 1,
     sky: [[0, '#07012a'], [0.4, '#2d0b59'], [0.75, '#c2185b'], [1, '#ff6f3c']],
     orb: ['#ffd36e', '#ff5e3a', '#c2185b'], stars: 0.4,
     grid: 0x00e5ff, edge: 0x00e5ff, dash: 0xff71ce, ground: 0x060014, road: 0x151838,
-    mtn: '#21307a', mtnEdge: '#00e5ff', city: '#12052a', win: ['#00e5ff', '#ff71ce'], rim: '#00e5ff', glow: '#ff5e3a' },
+    mtn: '#21307a', mtnEdge: '#00e5ff', city: '#12052a', win: ['#00e5ff', '#ff71ce'], rim: '#00e5ff', glow: '#ff5e3a',
+    plant: { leaf: ['#2e0a3e', '#86268e', '#d84ab4'], bark: ['#1c0c22', '#6a2e4e'], key: '#ffc46e', rim: '#00e5ff' } },
   { name: 'MIDNIGHT RUN', kind: 'moon', track: 2,
     sky: [[0, '#01000a'], [0.5, '#070225'], [0.85, '#1a0b4a'], [1, '#3b1a78']],
     orb: ['#ffffff', '#cfd2ff', '#8f8cff'], stars: 1,
     grid: 0x00f0ff, edge: 0x00f0ff, dash: 0xb967ff, ground: 0x02000a, road: 0x0d1030,
-    mtn: '#0b0630', mtnEdge: '#b967ff', city: '#08051c', win: ['#00f0ff', '#b967ff', '#fffb96'], rim: '#b967ff', glow: '#6a4cff' },
+    mtn: '#0b0630', mtnEdge: '#b967ff', city: '#08051c', win: ['#00f0ff', '#b967ff', '#fffb96'], rim: '#b967ff', glow: '#6a4cff',
+    plant: { leaf: ['#080a24', '#1e2560', '#4a55b8'], bark: ['#0e0a20', '#34306a'], key: '#e8eaff', rim: '#ff71ce' } },
   { name: 'ULTRAVIOLET', kind: 'sun', track: 3,
     sky: [[0, '#0d0020'], [0.45, '#2b0057'], [0.78, '#7a00b8'], [1, '#ff4fd8']],
     orb: ['#ffd1ff', '#ff4fd8', '#7a00ff'], stars: 0.6,
     grid: 0xb967ff, edge: 0xff4fd8, dash: 0x00f0ff, ground: 0x07000f, road: 0x1a1240,
-    mtn: '#22004a', mtnEdge: '#ff4fd8', city: '#14002b', win: ['#ff4fd8', '#00f0ff'], rim: '#ff4fd8', glow: '#ff4fd8' }
+    mtn: '#22004a', mtnEdge: '#ff4fd8', city: '#14002b', win: ['#ff4fd8', '#00f0ff'], rim: '#ff4fd8', glow: '#ff4fd8',
+    plant: { leaf: ['#06281a', '#0f6a3c', '#2fb866'], bark: ['#200a24', '#6a2a5a'], key: '#ffd1ff', rim: '#00f0ff' } }
 ];
 
 /* ------------------------------ storage ------------------------------ */
@@ -221,10 +225,47 @@ const Music = (() => {
    so there are no image files. Swap these for real sprites later. */
 function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
-function tex(scene, key, w, h, draw) {
+function tex(scene, key, w, h, draw, outline) {
   const t = scene.textures.createCanvas(key, w, h); const c = t.getContext();
-  draw(c, w, h); pixelize(t); t.refresh();
+  draw(c, w, h);
+  const m = outline && solidMask(t.canvas);
+  pixelize(t); t.refresh();
   t.setFilter(Phaser.Textures.FilterMode.NEAREST);
+  if (m) outlineTex(scene, key, t.canvas, m);
+}
+
+/* ---------- hazard outlines ----------
+   An outline baked into a texture shrinks with the sprite and is gone by mid-distance, so hazards
+   are outlined at draw time instead (see Drive.dress): four copies of a dark silhouette one canvas
+   pixel out on each side, then the body again on top so its glow halo sits under the outline.
+   solidMask reads the smooth alpha before pixelize, at pixelize's resolution, and keeps only pixels
+   that pixelize is sure to leave opaque (it can drop anything under 0.923), which leaves out glows
+   and ground shadows. Holes are filled so the outline only runs round the outside. */
+const OUTLINE = '#05000c', OUTLINE_AT = [[-2, 0], [2, 0], [0, -2], [0, 2], [0, 0]];   // last entry is the body
+function solidMask(src) {
+  const sw = Math.ceil(src.width / 2), sh = Math.ceil(src.height / 2);
+  const sm = document.createElement('canvas'); sm.width = sw; sm.height = sh;
+  const sc = sm.getContext('2d'); sc.drawImage(src, 0, 0, sw, sh);
+  const d = sc.getImageData(0, 0, sw, sh).data, m = new Uint8Array(sw * sh), out = new Uint8Array(sw * sh), q = [];
+  for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] >= 240 ? 1 : 0;
+  const seed = i => { if (!m[i] && !out[i]) { out[i] = 1; q.push(i); } };
+  for (let x = 0; x < sw; x++) { seed(x); seed((sh - 1) * sw + x); }
+  for (let y = 0; y < sh; y++) { seed(y * sw); seed(y * sw + sw - 1); }
+  while (q.length) { const i = q.pop(), x = i % sw; if (x > 0) seed(i - 1); if (x < sw - 1) seed(i + 1); if (i >= sw) seed(i - sw); if (i < m.length - sw) seed(i + sw); }
+  for (let i = 0; i < m.length; i++) m[i] = out[i] ? 0 : 1;
+  return { m, sw };
+}
+function outlineTex(scene, key, src, { m, sw }) {
+  const w = src.width, h = src.height;
+  const sil = scene.textures.createCanvas(key + '_s', w, h), sc = sil.getContext();
+  sc.fillStyle = OUTLINE;
+  for (let i = 0; i < m.length; i++) if (m[i]) sc.fillRect(i % sw * 2, Math.floor(i / sw) * 2, 2, 2);
+  const body = scene.textures.createCanvas(key + '_b', w, h), bc = body.getContext();
+  bc.drawImage(src, 0, 0);
+  const id = bc.getImageData(0, 0, w, h), d = id.data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!m[(y >> 1) * sw + (x >> 1)]) d[(y * w + x) * 4 + 3] = 0;
+  bc.putImageData(id, 0, 0);
+  [sil, body].forEach(t => { t.refresh(); t.setFilter(Phaser.Textures.FilterMode.NEAREST); });
 }
 
 /* ---------- 16-bit post-process ----------
@@ -247,11 +288,18 @@ function pixelize(t, f = 2) {
   const c = t.getContext(); c.clearRect(0, 0, w, h); c.imageSmoothingEnabled = false; c.drawImage(sm, 0, 0, sw * f, sh * f);
 }
 
-/* ---------- colour helper ---------- */
+/* ---------- colour helpers ---------- */
 function shade(hex, f) {
   const n = parseInt(hex.slice(1), 16), m = v => Math.max(0, Math.min(255, Math.round(f < 1 ? v * f : v + (255 - v) * (f - 1))));
   return 'rgb(' + m(n >> 16 & 255) + ',' + m(n >> 8 & 255) + ',' + m(n & 255) + ')';
 }
+// accepts '#rrggbb' or the 'rgb(...)' strings shade() and mix() return
+function rgb(col) {
+  if (col[0] === '#') { const n = parseInt(col.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+  return col.match(/\d+/g).slice(0, 3).map(Number);
+}
+function mix(a, b, t) { const p = rgb(a), q = rgb(b); return 'rgb(' + p.map((v, k) => Math.round(v + (q[k] - v) * t)).join(',') + ')'; }
+function rgba(col, a) { return 'rgba(' + rgb(col).join(',') + ',' + a + ')'; }
 
 /* ---------- cars: low-poly 3D models pre-rendered to sprites ----------
    This is how many 16-bit-style racers get consistent views from every angle:
@@ -416,6 +464,87 @@ const YAW = [-0.3, -0.15, 0, 0.15, 0.3];   // about 17 and 9 degrees each way
 const VIEW = { L: 90, C: 0, R: -90 };      // camera offset: car in left lane shows its right flank
 const PIPES = {};                          // player frame key -> exhaust pipe offsets, filled by makeArt
 
+/* ---------- palms ----------
+   Drawn as a tree on the left of the road and flipped for the right, so the sunlit side of the trunk
+   always faces the road. Colours come from the level's plant palette (see LEVELS). lean > 0 leans toward the road. h is trunk height, bend is how far
+   up the trunk the lean starts (low = upright then curving over at the top), tw trunk width,
+   n fronds of length len that sag by droop. D is tall and thin with a small crown over a skirt of
+   dead fronds, after the street palms of Los Angeles. */
+const PALMS = [
+  { k: 'palmA', h: 245, lean: 24, bend: 0.3, tw: 16, n: 10, len: 104, droop: 60 },
+  { k: 'palmB', h: 205, lean: 46, bend: 0.05, tw: 17, n: 9, len: 98, droop: 66 },
+  { k: 'palmC', h: 140, lean: -20, bend: 0.5, tw: 20, n: 9, len: 92, droop: 58 },
+  { k: 'palmD', h: 280, lean: 10, bend: 0.6, tw: 11, n: 9, len: 62, droop: 36, skirt: true }
+];
+function poly(c, pts, col) { c.fillStyle = col; c.beginPath(); pts.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.fill(); }
+function line(c, pts) { c.beginPath(); pts.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); }
+// quadratic bezier from (ax, ay) through control (qx, qy) to (bx, by): point and unit tangent at t
+function bez(ax, ay, qx, qy, bx, by) {
+  const at = t => [(1 - t) * (1 - t) * ax + 2 * (1 - t) * t * qx + t * t * bx, (1 - t) * (1 - t) * ay + 2 * (1 - t) * t * qy + t * t * by];
+  return t => { const [x, y] = at(t), [x1, y1] = at(Math.max(0, t - 0.02)), [x2, y2] = at(Math.min(1, t + 0.02)), l = Math.hypot(x2 - x1, y2 - y1) || 1;
+    return [x, y, (x2 - x1) / l, (y2 - y1) / l]; };
+}
+function drawPalm(c, w, h, L, p, r) {
+  const bx = w / 2, by = h - 2, cx = bx + p.lean, cy = by - p.h;
+  const { leaf, bark, key, rim } = L.plant, ringC = shade(bark[0], 0.5);
+  // trunk: tapered with a flared foot and ringed bark. Two lights, as in most synthwave art: the warm sun
+  // catches the side toward the road (lit strip and a key-light edge) and the cool sky rims the far side.
+  const tr = bez(bx, by, bx + p.lean * p.bend, by - p.h * 0.5, cx, cy), N = 30, left = [], right = [], lit = [];
+  for (let s = 0; s <= N; s++) {
+    const t = s / N, [x, y, tx, ty] = tr(t), nx = -ty, ny = tx;
+    const half = p.tw / 2 * (1 - 0.4 * t) + Math.max(0, 0.1 - t) * p.tw * 3;
+    left.push([x - nx * half, y - ny * half]); right.push([x + nx * half, y + ny * half]); lit.push([x + nx * half * 0.1, y + ny * half * 0.1]);
+  }
+  poly(c, [...left, ...right.slice().reverse()], bark[0]);
+  poly(c, [...lit, ...right.slice().reverse()], bark[1]);
+  c.strokeStyle = ringC; c.lineWidth = 4;
+  for (let s = 2; s < N - 1; s += 2) line(c, [left[s], right[s]]);
+  c.save(); c.strokeStyle = key; c.shadowColor = key; c.shadowBlur = 6; c.lineWidth = 2.6; line(c, right.slice(0, N - 1));
+  c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 4; c.lineWidth = 2.2; c.globalAlpha = 0.7; line(c, left.slice(4, N - 1)); c.restore();
+  // dead fronds hanging under the crown, with a ragged hem
+  if (p.skirt) {
+    const sk = [[cx - 12, cy + 2], [cx + 12, cy + 2], [cx + 10, cy + 38]];
+    for (let x = cx + 10; x > cx - 10; x -= 5) sk.push([x - 2.5, cy + 30 + r() * 4], [x - 5, cy + 38 + r() * 6]);
+    poly(c, sk, ringC);
+    c.strokeStyle = bark[1]; c.lineWidth = 3; for (let x = cx - 7; x < cx + 9; x += 6) line(c, [[x, cy + 6], [x - 1, cy + 32]]);
+  }
+  // fronds fan from just left of horizontal, over the top, to just right of it. The upright ones sit at
+  // the back of the crown, darker and rimmed by the cool sky; the side ones are longer, sag more, and
+  // catch the warm sun along the midrib.
+  const fronds = [];
+  for (let k = 0; k < p.n; k++) {
+    const a = (-200 + 220 * (k + 0.5) / p.n + (r() - 0.5) * 28) * Math.PI / 180, side = Math.abs(Math.cos(a));
+    fronds.push({ a, side, len: p.len * (0.7 + 0.4 * side) * (0.85 + r() * 0.3), droop: p.droop * (0.3 + side) * (0.8 + r() * 0.4) });
+  }
+  fronds.sort((f, g) => f.side - g.side);
+  fronds.forEach((f, k) => {
+    const back = k < p.n / 3;
+    if (k === Math.ceil(p.n / 3)) {   // coconuts hang between the back and front fronds
+      [[-6, 7], [6, 9], [0, 13]].forEach(([dx, dy]) => { c.fillStyle = bark[0]; c.beginPath(); c.arc(cx + dx, cy + dy, 6, 0, Math.PI * 2); c.fill(); });
+    }
+    drawFrond(c, cx, cy, f, back ? leaf[0] : leaf[1], back ? leaf[1] : leaf[2], back ? rim : key);
+  });
+  c.fillStyle = bark[0]; c.beginPath(); c.ellipse(cx, cy + 2, 7, 5, 0, 0, Math.PI * 2); c.fill();   // where the fronds meet
+}
+// one pinnate frond seen from the side: the midrib arches out and sags under its weight, and the
+// leaflets hang below it as a ragged fringe angled toward the tip, so the midrib is the frond's top
+// edge and carries the highlight. A lighter band next to the midrib is the lit upper face.
+function drawFrond(c, cx, cy, f, leaf, lit, rim) {
+  const dx = Math.cos(f.a), dy = Math.sin(f.a), sg = dx >= 0 ? 1 : -1, wd = f.len * 0.28;
+  const sp = bez(cx, cy, cx + dx * f.len * 0.5, cy + dy * f.len * 0.5 - f.droop * 0.45, cx + dx * f.len, cy + dy * f.len + f.droop);
+  const N = 16, spine = [], fringe = [], band = [];
+  for (let s = 0; s <= N; s++) {
+    const t = s / N, [x, y, tx, ty] = sp(t), nx = sg * ty, ny = -sg * tx;    // (nx, ny) points to the upper side
+    const l = wd * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.92)) * (s % 2 ? 1 : 0.6);
+    spine.push([x, y]);
+    fringe.push([x - nx * l + tx * l * 0.6, y - ny * l + ty * l * 0.6]);
+    band.push([x - nx * l * 0.4 + tx * l * 0.25, y - ny * l * 0.4 + ty * l * 0.25]);
+  }
+  poly(c, [...spine, ...fringe.slice().reverse()], leaf);
+  poly(c, [...spine, ...band.slice().reverse()], lit);
+  c.save(); c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 5; c.lineWidth = 2.4; c.lineJoin = 'round'; c.lineCap = 'round'; line(c, spine.slice(0, N)); c.restore();
+}
+
 function makeArt(scene) {
   LEVELS.forEach((L, i) => {
     const r = rng(1000 + i * 77);
@@ -460,18 +589,54 @@ function makeArt(scene) {
         [[-40, -20, 22], [30, 25, 16], [10, -55, 10], [-15, 50, 13], [55, -20, 9]].forEach(([x, y, s]) => { c.beginPath(); c.arc(cx + x, cy + y, s, 0, Math.PI * 2); c.fill(); });
       }
     });
-    // wireframe mountains
+    // mountain ranges. The ridgelines come from midpoint displacement: start from a few random heights,
+    // then keep adding a jittered midpoint between neighbours with the jitter shrinking each pass, so big
+    // masses carry smaller peaks and notches. (The old version alternated high and low points, which read
+    // as a row of pyramids.) Three layers follow atmospheric perspective: the far range is lighter and
+    // nearer the sky colour, the near ones darker. On each main peak, the face turned toward the sun in
+    // the middle of the screen is lit, bounded by a jagged spur running down from the summit, the way
+    // 16-bit backgrounds split a mountain into a light side and a shadow side. A haze band of the
+    // horizon glow sits along each base and a neon rim runs along each ridge.
     tex(scene, 'mtn' + i, W, 190, (c, w, h) => {
-      const ridge = (amp, seg, col, alpha) => {
-        const pts = [[0, h]]; for (let k = 0; k <= seg; k++) pts.push([k * w / seg, h - amp * (0.35 + r() * 0.65) * (k % 2 ? 1 : 0.55)]);
-        pts.push([w, h]);
-        c.fillStyle = col; c.beginPath(); pts.forEach(([x, y], j) => j ? c.lineTo(x, y) : c.moveTo(x, y)); c.fill();
-        c.save(); c.globalAlpha = alpha; c.strokeStyle = L.mtnEdge; c.lineWidth = 1;
-        for (let k = 1; k < pts.length - 1; k++) { c.beginPath(); c.moveTo(pts[k][0], pts[k][1]); c.lineTo(pts[k][0] + (r() - 0.5) * 30, h); c.stroke(); }
-        c.lineWidth = 2; c.shadowColor = L.mtnEdge; c.shadowBlur = 10; c.globalAlpha = Math.min(1, alpha * 2.5);
-        c.beginPath(); pts.slice(1, -1).forEach(([x, y], j) => j ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.restore();
+      const SEG = 64, sky = L.sky[L.sky.length - 1][1];
+      const range = (amp, base, rough, col, lit, rimA, edge) => {
+        let hs = [r(), r(), r(), r(), r()], jit = 0.7;
+        while (hs.length <= SEG) {
+          const nx = []; for (let k = 0; k < hs.length - 1; k++) nx.push(hs[k], (hs[k] + hs[k + 1]) / 2 + (r() - 0.5) * jit);
+          nx.push(hs[hs.length - 1]); hs = nx; jit *= rough;
+        }
+        const lo = Math.min(...hs), hi = Math.max(...hs);
+        // the power sharpens summits and flattens valleys; taller toward the screen edges, lower behind the city and sun
+        const pts = hs.map((v, k) => { const x = k * w / SEG, e = 0.4 + 0.6 * Math.pow(Math.abs(x / w * 2 - 1), edge);
+          return [x, h - base - amp * e * Math.pow((v - lo) / (hi - lo), 1.5)]; });
+        const outline = () => { c.beginPath(); c.moveTo(0, h); pts.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w, h); c.closePath(); };
+        outline(); c.fillStyle = col; c.fill();
+        c.save(); outline(); c.clip(); c.fillStyle = lit;
+        for (let k = 3; k < SEG - 2; k++) {
+          const [px, py] = pts[k];
+          if ([-3, -2, -1, 1, 2, 3].some(d => pts[k + d][1] < py)) continue;      // only the main peaks
+          const dir = px < w / 2 ? 1 : -1;
+          // walk down the sun side of the ridge, over small bumps, to the valley floor
+          let j = k, v = k;
+          while (j + dir >= 0 && j + dir <= SEG && pts[j + dir][1] > pts[v][1] - 4) { j += dir; if (pts[j][1] > pts[v][1]) v = j; }
+          if (pts[v][1] - py < 10) continue;
+          const [vx, vy] = pts[v], sx = px + (vx - px) * 0.25, sy = py + (h - py) * 0.85;
+          c.beginPath(); c.moveTo(px, py);
+          for (let m = k + dir; m !== v + dir; m += dir) c.lineTo(pts[m][0], pts[m][1]);
+          c.lineTo(vx + (sx - vx) * 0.2, vy + (h - vy) * 0.6); c.lineTo(sx, sy);
+          for (let m = 1; m <= 5; m++) { const t = 1 - m / 6; c.lineTo(px + (sx - px) * t + (r() - 0.5) * 10, py + (sy - py) * t); }
+          c.closePath(); c.fill();
+        }
+        const g = c.createLinearGradient(0, h - base - amp * 0.45, 0, h);
+        g.addColorStop(0, rgba(L.glow, 0)); g.addColorStop(1, rgba(L.glow, 0.35));
+        c.fillStyle = g; c.fillRect(0, 0, w, h); c.restore();
+        c.save(); c.globalAlpha = rimA; c.strokeStyle = L.mtnEdge; c.shadowColor = L.mtnEdge; c.shadowBlur = 8; c.lineWidth = 2.5; c.lineJoin = 'round';
+        c.beginPath(); pts.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.restore();
       };
-      ridge(185, 7, L.mtn, 0.3); ridge(120, 11, L.city, 0.3); ridge(55, 17, '#0c0620', 0.35);
+      const farC = mix(L.mtn, sky, 0.18), midC = shade(L.mtn, 0.72), near = shade(L.mtn, 0.4);
+      range(178, 16, 0.64, farC, mix(farC, L.mtnEdge, 0.38), 0.35, 0.8);
+      range(118, 4, 0.66, midC, mix(midC, L.mtnEdge, 0.33), 0.55, 1.2);
+      range(48, 0, 0.68, near, mix(near, L.mtnEdge, 0.25), 0.75, 1.6);
     });
     // city skyline
     tex(scene, 'city' + i, W, 200, (c, w, h) => {
@@ -490,40 +655,27 @@ function makeArt(scene) {
         x += bw + 1 + r() * 4;
       }
     });
-    // palm tree silhouette with neon rim
-    // palm tree: lit trunk and fronds in the level's neon tone, so it reads against the dark ground
-    tex(scene, 'palm' + i, 160, 320, (c, w, h) => {
-      const tx = 86, ty = 70;
-      const g = c.createLinearGradient(w / 2 - 9, 0, w / 2 + 9, 0);
-      g.addColorStop(0, shade(L.rim, 0.22)); g.addColorStop(0.45, shade(L.rim, 0.55)); g.addColorStop(1, shade(L.rim, 0.3));
-      c.fillStyle = g;
-      c.beginPath(); c.moveTo(w / 2 - 10, h); c.quadraticCurveTo(w / 2 - 4, 170, tx - 4, ty); c.lineTo(tx + 4, ty);
-      c.quadraticCurveTo(w / 2 + 8, 170, w / 2 + 10, h); c.closePath(); c.fill();
-      c.save(); c.clip(); c.fillStyle = shade(L.rim, 0.15); for (let y = ty + 8; y < h; y += 11) c.fillRect(0, y, w, 3); c.restore();
-      const fronds = [[-70, 30], [-62, 60], [-30, 72], [70, 32], [64, 64], [30, 76], [-8, -36], [40, -20], [-44, -14]];
-      c.lineCap = 'round';
-      const drawF = () => fronds.forEach(([dx, dy]) => { c.beginPath(); c.moveTo(tx, ty); c.quadraticCurveTo(tx + dx * 0.5, ty + Math.min(dy, 0) - 26, tx + dx, ty + dy); c.stroke(); });
-      c.strokeStyle = shade(L.rim, 0.32); c.lineWidth = 12; drawF();
-      c.save(); c.translate(0, -2); c.strokeStyle = shade(L.rim, 0.6); c.lineWidth = 5; drawF(); c.restore();
-      c.save(); c.translate(1, -4); c.strokeStyle = L.rim; c.shadowColor = L.rim; c.shadowBlur = 8; c.lineWidth = 2.6; drawF(); c.restore();
-      c.fillStyle = shade(L.rim, 0.25); [[-6, 6], [6, 8], [0, 12]].forEach(([dx, dy]) => { c.beginPath(); c.arc(tx + dx, ty + dy, 6, 0, Math.PI * 2); c.fill(); });
-    });
-    // desert scrub, lit on top
+    // palms: four shapes per level (see PALMS and drawPalm)
+    PALMS.forEach(p => tex(scene, p.k + i, 320, 340, (c, w, h) => drawPalm(c, w, h, L, p, r)));
+    // desert scrub in the same plant palette as the palms, lit on top
     tex(scene, 'bush' + i, 130, 64, (c, w, h) => {
-      const blobs = []; for (let k = 0; k < 9; k++) blobs.push([18 + r() * (w - 36), h - 8 - r() * 26, 8 + r() * 14]);
-      c.fillStyle = shade(L.rim, 0.22); blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill(); });
+      const P = L.plant, blobs = []; for (let k = 0; k < 9; k++) blobs.push([18 + r() * (w - 36), h - 8 - r() * 26, 8 + r() * 14]);
+      c.fillStyle = P.leaf[0]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill(); });
       c.fillRect(8, h - 14, w - 16, 14);
-      c.fillStyle = shade(L.rim, 0.45); blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x - 1, y - s * 0.35, s * 0.6, 0, Math.PI * 2); c.fill(); });
-      c.save(); c.strokeStyle = L.rim; c.shadowColor = L.rim; c.shadowBlur = 6; c.lineWidth = 2.4;
+      c.fillStyle = P.leaf[1]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x - 1, y - s * 0.35, s * 0.6, 0, Math.PI * 2); c.fill(); });
+      c.save(); c.strokeStyle = P.leaf[2]; c.shadowColor = P.leaf[2]; c.shadowBlur = 6; c.lineWidth = 2.4;
       blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, Math.PI * 1.15, Math.PI * 1.75); c.stroke(); }); c.restore();
     });
-    // wet-road reflection of the sun or moon
-    tex(scene, 'refl' + i, 200, 440, (c, w, h) => {
-      const g = c.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, L.orb[1]); g.addColorStop(0.35, L.orb[2]); g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = g;
-      let y = 0, band = 3;
-      while (y < h) { const half = (w / 2) * (0.25 + 0.75 * (1 - y / h)) * (0.7 + r() * 0.3); c.fillRect(w / 2 - half, y, half * 2, band); y += band + 2 + y / 30; band = Math.max(2, band - 0.1); }
+    // wet-road reflection of the sun or moon: a narrow column that fades out well before the car.
+    // It used to be a wide sheet of orange bands down most of the road, which looked like barriers
+    // and hid the cones coming out of the distance, so it has no hard edges or stripes now.
+    tex(scene, 'refl' + i, 120, 220, (c, w, h) => {
+      const column = (top, bottom, a) => {
+        const g = c.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, rgba(L.orb[1], a)); g.addColorStop(0.45, rgba(L.orb[2], a * 0.45)); g.addColorStop(1, rgba(L.orb[2], 0));
+        c.fillStyle = g; c.beginPath(); c.moveTo(w / 2 - top, 0); c.lineTo(w / 2 + top, 0); c.lineTo(w / 2 + bottom, h); c.lineTo(w / 2 - bottom, h); c.closePath(); c.fill();
+      };
+      column(30, 8, 0.5); column(9, 2, 1);
     });
     // neon streetlight (arm points right; flipped for the right side) and its pool of light
     const edgeHex = '#' + L.edge.toString(16).padStart(6, '0');
@@ -551,7 +703,7 @@ function makeArt(scene) {
   const pm = buildCar(PLAYER);
   YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => { PIPES['pc' + k + v] = renderCar(c, w, h, PLAYER, pm, -yw, cx); })));
   Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => renderCar(c, w, h, spec, m, 0, cx * 1.3))); });
+    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => renderCar(c, w, h, spec, m, 0, cx * 1.3), true)); });
   // shooting star, chrome logo, CRT scanlines and vignette
   tex(scene, 'streak', 120, 6, (c, w, h) => { const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, '#ffffff'); c.fillStyle = g; c.fillRect(0, 1, w, 4); });
   tex(scene, 'logo', 540, 290, (c, w, h) => {
@@ -589,7 +741,7 @@ function makeArt(scene) {
     c.save(); c.beginPath(); c.moveTo(w / 2 - 4, 6); c.lineTo(w / 2 + 4, 6); c.lineTo(w - 14, h - 13); c.lineTo(14, h - 13); c.closePath();
     c.shadowColor = '#ff7b00'; c.shadowBlur = 14; c.fillStyle = '#ff7b00'; c.fill(); c.clip();
     c.shadowBlur = 0; c.fillStyle = '#fff4e8'; c.fillRect(0, 32, w, 9); c.fillRect(0, 54, w, 9); c.restore();
-  });
+  }, true);
   tex(scene, 'barrier', 160, 92, (c, w, h) => {
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 72, 7, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#1a1024'; c.fillRect(20, 40, 8, h - 44); c.fillRect(w - 28, 40, 8, h - 44);
@@ -598,7 +750,7 @@ function makeArt(scene) {
     c.restore();
     c.save(); c.fillStyle = '#ffb400'; c.shadowColor = '#ffb400'; c.shadowBlur = 18;
     c.beginPath(); c.arc(w / 2, 20, 9, 0, Math.PI * 2); c.fill(); c.restore();
-  });
+  }, true);
   tex(scene, 'tape', 96, 66, (c, w, h) => {
     c.save(); c.shadowColor = '#00f0ff'; c.shadowBlur = 14; c.strokeStyle = '#00f0ff'; c.lineWidth = 3;
     c.fillStyle = 'rgba(0,240,255,0.14)'; rr(c, 6, 6, w - 12, h - 12, 7); c.fill(); c.stroke(); c.restore();
@@ -606,7 +758,7 @@ function makeArt(scene) {
     c.strokeStyle = '#fff'; c.lineWidth = 2;
     [w / 2 - 18, w / 2 + 18].forEach(x => { c.beginPath(); c.arc(x, 40, 8, 0, Math.PI * 2); c.stroke(); });
     c.strokeStyle = 'rgba(255,255,255,0.6)'; c.strokeRect(w / 2 - 11, 35, 22, 10);
-  });
+  }, true);
 }
 
 /* ------------------------------ game scene ------------------------------ */
@@ -619,7 +771,8 @@ class Drive extends Phaser.Scene {
     this.best = Math.max(store.get('nh_best', 0), boot.data.best || 0);
     this.state = 'title';          // title | play | paused
     this.level = 0; this.theme = LEVELS[0];
-    this.dist = 0; this.levelDist = 0; this.nextSpawn = 14; this.nextPalm = 0;
+    this.dist = 0; this.levelDist = 0; this.nextSpawn = 14;
+    this.nextPalm = [0, 1.3]; this.nextBush = [0, 0.6]; this.nextLamp = 3;   // scenery schedules, [left, right]
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.carX = 0; this.lane = 1; this.objs = []; this.palms = [];
 
@@ -771,7 +924,10 @@ class Drive extends Phaser.Scene {
   /* ---------- spawning ---------- */
   addObj(key, X, z, type, base) {
     const spr = this.add.image(0, 0, key).setOrigin(0.5, 1);
-    const o = { spr, X, z, type, base, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
+    // outline copies and the body on top (see makeArt's hazard outlines), kept in step by dress()
+    const ol = OUTLINE_AT.map(() => this.add.image(0, 0, key).setOrigin(0.5, 1));
+    spr.once(Phaser.GameObjects.Events.DESTROY, () => ol.forEach(m => m.destroy()));
+    const o = { spr, ol, X, z, type, base, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
     this.objs.push(o); this.place(o); return o;
   }
   spawnRow() {
@@ -795,31 +951,53 @@ class Drive extends Phaser.Scene {
     // because this runs after them every frame and would overwrite them
     o.spr.x = CX + (o.X + o.kx) * s;
     o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift;
-    if (o.knocked) return;
-    o.spr.setScale(o.base * s).setDepth(1000 - o.z * 10);
-    o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
+    if (!o.knocked) {
+      o.spr.setScale(o.base * s).setDepth(1000 - o.z * 10);
+      o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
+    }
+    this.dress(o);
+  }
+  // the outline is two world px (one canvas px) whatever the sprite's scale, so it reads at any distance
+  dress(o) {
+    const s = o.spr, key = s.texture.key;
+    o.ol.forEach((m, k) => {
+      const [dx, dy] = OUTLINE_AT[k], top = k === OUTLINE_AT.length - 1, tk = key + (top ? '_b' : '_s');
+      if (m.texture.key !== tk) m.setTexture(tk);
+      m.setPosition(s.x + dx, s.y + dy).setScale(s.scaleX, s.scaleY).setAngle(s.angle).setAlpha(s.alpha)
+        .setDepth(s.depth + (top ? 0.002 : 0.001));
+    });
   }
   updatePalms(speed, dt) {
-    const li = this.level % LEVELS.length;
-    while (this.dist + ZFAR > this.nextPalm) {
-      this.palmN = (this.palmN || 0) + 1;
-      const side = this.palmN % 2 ? 1 : -1, z = this.nextPalm - this.dist;
-      if (this.palmN % 3 !== 0) {
-        const spr = this.add.image(0, 0, 'palm' + li).setOrigin(0.5, 1).setFlipX(side > 0);
-        this.palms.push({ spr, X: side * (RW + 120 + Math.random() * 260), z, side, base: 1.4 + Math.random() * 0.5, kind: 'palm' });
+    const li = this.level % LEVELS.length, far = this.dist + ZFAR, R = Math.random;
+    // Palms come in groves of one to four with uneven gaps between them, and each side of the road
+    // keeps its own schedule so the two sides never mirror. Inside a grove the trees stagger in depth
+    // and in distance from the road, and each one is a random shape and size.
+    [-1, 1].forEach((sd, k) => {
+      while (far > this.nextPalm[k]) {
+        const z0 = this.nextPalm[k] - this.dist, q = R(), n = q < 0.4 ? 1 : q < 0.72 ? 2 : q < 0.92 ? 3 : 4, off = RW + 90 + R() * 220;
+        for (let j = 0; j < n; j++) {
+          const p = PALMS[Math.floor(R() * PALMS.length)];
+          const spr = this.add.image(0, 0, p.k + li).setOrigin(0.5, 1).setFlipX(sd > 0);
+          this.palms.push({ spr, X: sd * (off + j * (40 + R() * 90) + (R() - 0.5) * 50), z: z0 + j * (0.25 + R() * 0.6), side: sd, base: 1.2 + R() * 0.7, kind: p.k });
+        }
+        this.nextPalm[k] += n * 0.6 + 1.8 + R() * 4 + (R() < 0.12 ? 6 : 0);   // now and then a longer empty stretch
       }
-      for (let b = 0; b < 2; b++) {
-        const bs = b ? -side : side;
-        const spr = this.add.image(0, 0, 'bush' + li).setOrigin(0.5, 1).setFlipX(Math.random() < 0.5);
-        this.palms.push({ spr, X: bs * (RW + 50 + Math.random() * 420), z: z + Math.random() * 1.2, side: bs, base: 0.9 + Math.random() * 0.8, kind: 'bush' });
+      while (far > this.nextBush[k]) {
+        const spr = this.add.image(0, 0, 'bush' + li).setOrigin(0.5, 1).setFlipX(R() < 0.5);
+        this.palms.push({ spr, X: sd * (RW + 40 + R() * 440), z: this.nextBush[k] - this.dist, side: sd, base: 0.8 + R() * 0.9, kind: 'bush' });
+        this.nextBush[k] += 0.5 + R() * 1.6;
       }
-      if (this.palmN % 4 === 0) [-1, 1].forEach(sd => {
+    });
+    // streetlights stay evenly spaced: they are the one thing on this road someone planned
+    while (far > this.nextLamp) {
+      const z = this.nextLamp - this.dist;
+      [-1, 1].forEach(sd => {
         const lamp = this.add.image(0, 0, 'lamp' + li).setOrigin(0.2, 1).setFlipX(sd > 0);
         this.palms.push({ spr: lamp, X: sd * (RW + 40), z, side: sd, base: 1.3, kind: 'lamp' });
         const pool = this.add.image(0, 0, 'pool' + li).setBlendMode(Phaser.BlendModes.ADD);
         this.palms.push({ spr: pool, X: sd * (RW - 60), z, side: sd, base: 2, kind: 'pool', flat: true });
       });
-      this.nextPalm += 1.5;
+      this.nextLamp += 6;
     }
     this.palms = this.palms.filter(p => {
       p.z -= speed * dt;
@@ -879,10 +1057,10 @@ class Drive extends Phaser.Scene {
     // road surface
     g.fillStyle(t.road, 0.94);
     g.fillPoints([{ x: CX - RW * sF, y: yF }, { x: CX + RW * sF, y: yF }, { x: CX + RW * 1.4, y: HY + D * 1.4 }, { x: CX - RW * 1.4, y: HY + D * 1.4 }], true);
-    // sun reflection glowing down the middle of the road
-    [[60, 0.05], [26, 0.08], [8, 0.14]].forEach(([w, a]) => {
+    // faint glow down the middle of the road under the reflection
+    [[26, 0.05], [8, 0.08]].forEach(([w, a]) => {
       g.fillStyle(t.dash, a);
-      g.fillTriangle(CX - w * sF, yF, CX + w * sF, yF, CX, HY + D * 0.45);
+      g.fillTriangle(CX - w * sF, yF, CX + w * sF, yF, CX, HY + D * 0.3);
     });
     // neon edges (wide faint pass, then a bright core)
     [[12 + 8 * pu, 0.16 + 0.14 * pu], [5, 0.35], [2.5, 1]].forEach(([w, a]) => {
@@ -945,7 +1123,7 @@ class Drive extends Phaser.Scene {
     this.pulse = Math.exp(-ph * 7) * acc;
     this.glow.setAlpha(0.75 + 0.25 * this.pulse);
     this.orb.setScale(this.orbBase * (1 + 0.012 * this.pulse));
-    this.refl.setAlpha(0.5 + 0.25 * this.pulse).setScale(1 + Math.sin(time / 180) * 0.04, 1);
+    this.refl.setAlpha(0.3 + 0.12 * this.pulse).setScale(1 + Math.sin(time / 180) * 0.04, 1);
     if (time > this.nextStar && (this.theme.stars || 0) >= 0.4) {
       this.nextStar = time + 3500 + Math.random() * 5000;
       const st = this.add.image(40 + Math.random() * 300, 30 + Math.random() * 140, 'streak').setDepth(0.5).setAngle(18).setOrigin(1, 0.5);
