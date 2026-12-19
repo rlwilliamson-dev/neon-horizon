@@ -242,7 +242,7 @@ const store = {
    combo multiplier adds layers on top, and a hit muffles the band for a moment. */
 const Music = (() => {
   const beats = [], VOL = 0.5, f = m => 440 * Math.pow(2, (m - 69) / 12);
-  let ctx, master, music, muffle, duck, sweep, chorus, ebus, rev, gate, dly, noise, strips, timer = null, next = 0;
+  let ctx, master, music, muffle, duck, sweep, chorus, ebus, rev, gate, dly, noise, strips, dbus, kit, jc, timer = null, next = 0;
   let muted = store.get('nh_muted', false), song = 0, want = 0, sec = 0, bar = 0, s16 = 0, steps = 0;
   let intensity = 0, cur = null, lastLead = null, held = false, lastErr = '';
   // between songs: fin = an ending asked for ('big' or 'soft'), idle = the vamp is playing,
@@ -918,7 +918,10 @@ const Music = (() => {
   /* ---------- graph ---------- */
   // t1 left out = runs until the page closes. Never pass a huge stop time instead: Firefox refuses
   // any time past 2^23 s (about 97 days) with a RangeError (IsTimeValid in its WebAudioUtils.h).
-  const osc = (type, fr, t0, t1) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr; o.start(t0); if (t1 !== undefined) o.stop(t1); return o; };
+  // Every oscillator starts up to DRIFT cents off, a new amount each note, the way analog
+  // oscillators wander. Callers add their own detune on top (+=).
+  const DRIFT = 4;
+  const osc = (type, fr, t0, t1) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = fr; o.detune.value = DRIFT * (Math.random() * 2 - 1); o.start(t0); if (t1 !== undefined) o.stop(t1); return o; };
   const filter = (type, fr, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = fr; b.Q.value = q; return b; };
   const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const noiseSrc = (t0, t1) => { const n = ctx.createBufferSource(); n.buffer = noise; n.loop = true; n.start(t0, Math.random() * 0.8); n.stop(t1); return n; };
@@ -934,7 +937,7 @@ const Music = (() => {
   // once, sends included: 'band' (the song), 'end' (the last chord and the vamp) and 'fx' (sound
   // effects, never faded). The end group skips the pump and the sweep: it goes to ebus instead.
   function out(node, bus, dry, r = 0, g = 0, d = 0) {
-    if (grp === 'end' && (bus === duck || bus === chorus)) bus = ebus;
+    if (grp === 'end' && (bus === duck || bus === chorus || bus === jc)) bus = ebus;
     let m = strips.get(bus); if (!m) strips.set(bus, m = new Map());
     const k = [grp, dry, r, g, d].join(' ');
     let s = m.get(k);
@@ -956,14 +959,45 @@ const Music = (() => {
     master = gain(muted ? 0 : VOL);
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
-    master.connect(comp); comp.connect(ctx.destination);
-    music = gain(1); muffle = filter('lowpass', 20000); music.connect(muffle); muffle.connect(master);
-    duck = gain(1); sweep = filter('lowpass', 20000); duck.connect(sweep); sweep.connect(music);
+    // a limiter after the compressor catches what the tape stages let through
+    const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -3; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.08;
+    master.connect(comp); comp.connect(lim); lim.connect(ctx.destination);
+    // The whole mix goes to tape: a 6 ms delay whose time is swung by two slow sines that never line
+    // up (wow, 0.18% of pitch at peak together) and a faster one (flutter, 0.03%), then the top end
+    // rolled off, then a light soft clip. Everything moves together, so nothing goes out of tune.
+    music = gain(1); muffle = filter('lowpass', 20000);
+    const wow = ctx.createDelay(0.05), top = filter('lowpass', 11000, 0.5), mt = tape(1.4, 1); wow.delayTime.value = 0.006;
+    [[0.55, 0.00126], [0.23, 0.00054], [6.5, 0.0003]].forEach(([r, dev]) => { const l = osc('sine', r, 0), lg = gain(dev / (2 * Math.PI * r)); l.connect(lg); lg.connect(wow.delayTime); });
+    music.connect(wow); wow.connect(top); top.connect(mt.in); mt.out.connect(muffle); muffle.connect(master);
+    // the synth bus: the sidechain, then a harder tape stage, then the intro and breakdown sweep
+    duck = gain(1); sweep = filter('lowpass', 20000); const st = tape(2.5, 1); duck.connect(st.in); st.out.connect(sweep); sweep.connect(music);
+    // drum bus: the kit, plus a hard-squashed copy under it (parallel compression), into a little tape
+    dbus = gain(1); const dsum = gain(1), dsq = ctx.createDynamicsCompressor(), dwet = gain(DW), dt = tape(2, 1);
+    dsq.threshold.value = -30; dsq.knee.value = 4; dsq.ratio.value = 8; dsq.attack.value = 0.003; dsq.release.value = 0.12;
+    dbus.connect(dsum); dbus.connect(dsq); dsq.connect(dwet); dwet.connect(dsum); dsum.connect(dt.in); dt.out.connect(music);
+    kit = makeKit(ctx.sampleRate);
     ebus = gain(1); ebus.connect(music);
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    // hall: 2.4 s tail with a short pre-delay
-    rev = impulse(2.4, x => x < 0.006 ? 0 : Math.pow(1 - x, 2.8)); const rg = gain(0.45), rhp = filter('highpass', 300);
+    // hall: 3 s, darker as it decays (the noise is lowpassed from 8 kHz down to 1.2 kHz over the
+    // tail), the way a big room or a Lexicon tail loses its top first; scaled to the energy of the
+    // 2.4 s white-noise hall it replaced, so the send levels still mean the same
+    rev = (() => {
+      const sr = ctx.sampleRate, len = Math.floor(sr * 3), old = Math.floor(sr * 2.4), ir = ctx.createBuffer(2, len, sr);
+      let got = 0, want = 0;
+      for (let c = 0; c < 2; c++) {
+        const d = ir.getChannelData(c); let y = 0;
+        for (let i = 0; i < len; i++) {
+          const x = i / len, r = Math.random() * 2 - 1, fc = 8000 * Math.pow(1200 / 8000, x);
+          y += (1 - Math.exp(-2 * Math.PI * fc / sr)) * (r - y);   // a one-pole lowpass that closes as the tail goes on
+          d[i] = x < 0.005 ? 0 : y * Math.pow(1 - x, 2.6); got += d[i] * d[i];
+          if (i < old && i > old * 0.006) want += r * r * Math.pow(1 - i / old, 5.6);   // the old hall's energy
+        }
+      }
+      const k = Math.sqrt(want / got); for (let c = 0; c < 2; c++) ir.getChannelData(c).forEach((v, i, d) => { d[i] = v * k; });
+      const cv = ctx.createConvolver(); cv.buffer = ir; return cv;
+    })();
+    const rg = gain(0.45), rhp = filter('highpass', 300);
     rev.connect(rhp); rhp.connect(rg); rg.connect(music);   // no low end in the tail, or it muddies the bass
     // gated room: dense and nearly flat for 240 ms, then cut off, the way a noise gate on a
     // reverb return cuts it (AMS later sold this as its 'Non Linear' preset)
@@ -980,6 +1014,13 @@ const Music = (() => {
     [0, 1].forEach(ch => { const d = ctx.createDelay(0.05), dep = gain(ch ? -0.0022 : 0.0022); d.delayTime.value = 0.0075;
       lfo.connect(dep); dep.connect(d.delayTime); chorus.connect(d); d.connect(cm, 0, ch); });
     cm.connect(duck);
+    // Juno-style chorus for the arp, bell, stab and pluck: half dry, plus two copies 4.5 ms late,
+    // swung 1.8 ms either way by one slow triangle in opposite directions, one each side
+    jc = filter('highpass', 150); const jd = gain(0.5); jc.connect(jd); jd.connect(duck);
+    const jm = ctx.createChannelMerger(2), jl = osc('triangle', 0.5, 0);
+    [0, 1].forEach(ch => { const d = ctx.createDelay(0.05), dep = gain(ch ? -0.0018 : 0.0018), w = gain(0.65); d.delayTime.value = 0.0045;
+      jl.connect(dep); dep.connect(d.delayTime); jc.connect(d); d.connect(w); w.connect(jm, 0, ch); });
+    jm.connect(duck);
   }
 
   /* ---------- drums ---------- */
@@ -987,43 +1028,71 @@ const Music = (() => {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a);
     g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
   }
+  // levels: how far the sidechain dips the synth bus, the bass's two layers, the squashed copy on
+  // the drum bus, and each drum's playback gain (all set from renders, see docs/research.md pass 10)
+  const DUCK = 0.5, BS = { sub: 0.6, mid: 0.8 }, DW = 0.35, LV = { kick: 0.45, snare: 0.5, clap: 0.4, hat: 0.09, tom: 0.5, crash: 0.1 };
+  // The kit is synthesized once, sample by sample, when the graph is built, and every hit plays
+  // from its buffer: one source and one gain per hit. Two kits: the heavy one for the dark songs.
+  function makeKit(sr) {
+    const buf = (secs, fn) => { const d = new Float32Array(Math.ceil(secs * sr)); if (fn) fn(d); return d; };
+    const bq = (d, type, f0, Q = 0.7071) => {   // RBJ biquad over a whole array
+      const w = 2 * Math.PI * Math.min(f0, sr * 0.45) / sr, cs = Math.cos(w), al = Math.sin(w) / (2 * Q);
+      let b0, b1, b2;
+      if (type === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; } else if (type === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; } else { b0 = al; b1 = 0; b2 = -al; }
+      const a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al; let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+      for (let i = 0; i < d.length; i++) { const x = d[i], y = (b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x; y2 = y1; y1 = y; d[i] = y; }
+      return d;
+    };
+    // soft clip (asym adds even harmonics), then scale to a peak of 1
+    const drive = (d, k, asym = 0) => { let pk = 0; for (let i = 0; i < d.length; i++) { d[i] = Math.tanh(k * (d[i] + asym * d[i] * d[i])); pk = Math.max(pk, Math.abs(d[i])); } for (let i = 0; i < d.length; i++) d[i] /= pk || 1; return d; };
+    const mix = (a, b, gb) => { for (let i = 0; i < Math.min(a.length, b.length); i++) a[i] += gb * b[i]; return a; };
+    const hiss = secs => buf(secs, d => { for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; });
+    // attack a, decay tau, with an optional second, slower decay tau2 weighted w2
+    const amp = (d, a, tau, tau2 = 0, w2 = 0) => { for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] *= Math.min(1, t / a) * ((1 - w2) * Math.exp(-t / tau) + (tau2 ? w2 * Math.exp(-t / tau2) : 0)); } return d; };
+    const sweep = (secs, fq) => buf(secs, d => { let ph = 0; for (let i = 0; i < d.length; i++) { d[i] = Math.sin(ph); ph += 2 * Math.PI * fq(i / sr) / sr; } });
+    // the TR-808's six square waves, tuned so they never line up: the metal in its hats and cymbals
+    const metal = (secs, k = 1) => buf(secs, d => { const F = [205.3, 304.4, 369.6, 522.7, 540, 800].map(x => x * k);
+      for (let i = 0; i < d.length; i++) { const t = i / sr; let s = 0; for (const fr of F) s += (t * fr) % 1 < 0.5 ? 1 : -1; d[i] = s / 6; } });
+    // stored the way an LM-1 stored its drums: 8 bits at about 28 kHz, mu-law companded so the
+    // quiet tails keep some detail, then an output filter
+    const crush = d => { const hold = sr / 28000; let ph = 0, v = 0; const mu = 255, L = Math.log(1 + mu);
+      for (let i = 0; i < d.length; i++) { if (hold <= 1 || (ph -= 1) <= 0) { ph += hold; const x = Math.max(-1, Math.min(1, d[i])), c = Math.round(Math.sign(x) * Math.log(1 + mu * Math.abs(x)) / L * 127) / 127; v = Math.sign(c) * (Math.pow(1 + mu, Math.abs(c)) - 1) / mu; } d[i] = v; }
+      bq(bq(d, 'lp', 12000), 'lp', 12000); return d; };
+    const toBuf = d => { crush(d); const b = ctx.createBuffer(1, d.length, sr); b.getChannelData(0).set(d); return b; };
+    const make = heavy => {
+      // kick: a body falling from about 240 Hz to 48 in the first 50 ms (the fall is the knock), a
+      // click, and enough drive that its harmonics reach up where a phone speaker plays
+      const kick = amp(drive(mix(amp(sweep(0.6, t => 50 + 200 * Math.exp(-t / 0.032) + 20 * Math.exp(-t / 0.15)), 0.0008, 0.5),
+        amp(bq(bq(hiss(0.02), 'hp', 1500), 'lp', 5000), 0.0002, 0.003), 0.8), heavy ? 3.6 : 2.2, heavy ? 0.15 : 0.08), 0.0001, heavy ? 0.13 : 0.1);
+      // snare: two drum-head modes, tuned lower than the old 190 Hz for a fatter tone, under the wires
+      const f1 = heavy ? 160 : 178, f2 = heavy ? 268 : 292;
+      const head = mix(amp(sweep(0.5, t => f1 * (1 + 0.12 * Math.exp(-t / 0.02))), 0.0005, 0.07), amp(sweep(0.5, t => f2 * (1 + 0.1 * Math.exp(-t / 0.015))), 0.0005, 0.045), 0.55);
+      const snare = amp(drive(mix(head, amp(bq(bq(bq(hiss(0.5), 'hp', 900), 'hp', 900), 'lp', 8000), 0.0005, 0.06, heavy ? 0.25 : 0.2, 0.5), heavy ? 1.1 : 0.95), heavy ? 3.2 : 2.4), 0.0001, 0.09, heavy ? 0.22 : 0.17, 0.45);
+      // clap: four bursts that do not quite land together, then a short tail
+      const cn = bq(bq(hiss(0.35), 'bp', 1400, 1.1), 'hp', 700);
+      for (let i = 0; i < cn.length; i++) { const t = i / sr; let e = 0; [0, 0.009, 0.018, 0.027].forEach((o, k) => { if (t >= o) e = Math.max(e, (k < 3 ? 1 : 0.85) * Math.exp(-(t - o) / (k < 3 ? 0.004 : 0.09))); }); cn[i] *= e; }
+      const clap = drive(cn, 2);
+      const hat = open => { const m = mix(metal(open ? 0.7 : 0.15), hiss(open ? 0.7 : 0.15), 0.35); bq(bq(m, 'hp', 6800), 'hp', 6800); return drive(amp(m, 0.0005, open ? 0.17 : 0.02), 1.3); };
+      const tom = p => amp(drive(mix(amp(sweep(0.5, t => p * (1 + 0.55 * Math.exp(-t / 0.045))), 0.001, 0.4), amp(bq(hiss(0.05), 'lp', 2500), 0.0005, 0.008), 0.3), 1.8), 0.0001, 0.2);
+      const cr = mix(hiss(2.2), metal(2.2, 2.7), 0.6); bq(bq(cr, 'hp', 4200), 'hp', 4200);
+      const T = {}; [196, 165, 131, 98].forEach(p => { T[p] = toBuf(tom(p)); });
+      return { kick: toBuf(kick), snare: toBuf(snare), clap: toBuf(clap), chat: toBuf(hat(false)), ohat: toBuf(hat(true)), tom: T, crash: toBuf(drive(amp(cr, 0.001, 0.35, 0.9, 0.4), 1.2)) };
+    };
+    const t0 = performance.now(), k = { norm: make(false), heavy: make(true) }; k.ms = performance.now() - t0; return k;
+  }
+  const K = () => SONGS[song].lead.dist ? kit.heavy : kit.norm;
+  function hit(b, t, v, dry, r = 0, g = 0) { const s = ctx.createBufferSource(), a = gain(v); s.buffer = b; s.connect(a); out(a, dbus, dry, r, g); s.start(t); }
   function kick(t, v) {
-    const o = osc('sine', 170, t, t + 0.45), g = gain(0);
-    o.frequency.setValueAtTime(170, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.12);
-    env(g, t, 0.85 * v, 0.002, 0.38); o.connect(g); out(g, music, 1);
-    const n = noiseSrc(t, t + 0.03), hp = filter('highpass', 2500), cg = gain(0);
-    env(cg, t, 0.22 * v, 0.001, 0.012); n.connect(hp); hp.connect(cg); out(cg, music, 1);
-    // sidechain: the synth bus dips under every kick and swells back before the next one
-    const d = duck.gain; d.cancelScheduledValues(t); d.setValueAtTime(1, t); d.linearRampToValueAtTime(0.3, t + 0.012); d.setTargetAtTime(1, t + 0.05, 0.09);
+    hit(K().kick, t, LV.kick * v, 1);
+    // sidechain: the synth bus dips under every kick, once the kick's attack is through and not as
+    // deep as before, so on a phone the beat is a hit rather than a hole
+    const d = duck.gain; d.cancelScheduledValues(t); d.setValueAtTime(1, t); d.setValueAtTime(1, t + 0.01); d.linearRampToValueAtTime(DUCK, t + 0.035); d.setTargetAtTime(1, t + 0.06, 0.08);
   }
-  function snare(t, v, room = 0.9) {
-    const n = noiseSrc(t, t + 0.3), hp = filter('highpass', 700), bp = filter('bandpass', 1900, 0.8), g = gain(0);
-    env(g, t, 0.5 * v, 0.001, 0.17); n.connect(hp); hp.connect(bp); bp.connect(g); out(g, music, 0.8, 0.08, room);
-    const o = osc('triangle', 190, t, t + 0.15), og = gain(0);
-    o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(150, t + 0.08);
-    env(og, t, 0.3 * v, 0.001, 0.08); o.connect(og); out(og, music, 1, 0, room * 0.6);
-  }
-  function clap(t, v) {
-    const n = noiseSrc(t, t + 0.25), bp = filter('bandpass', 1300, 1.2), g = gain(0);
-    // three quick bursts then a short tail, like hands that do not quite land together
-    g.gain.setValueAtTime(0.0001, t);
-    [0, 0.011, 0.022].forEach(o => { g.gain.setValueAtTime(0.32 * v, t + o); g.gain.exponentialRampToValueAtTime(0.03, t + o + 0.009); });
-    g.gain.setValueAtTime(0.25 * v, t + 0.033); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-    n.connect(bp); bp.connect(g); out(g, music, 0.6, 0.05, 0.7);
-  }
-  function hat(t, v, open) {
-    const n = noiseSrc(t, t + 0.3), hp = filter('highpass', 6500), g = gain(0);
-    env(g, t, 0.13 * v, 0.001, open ? 0.22 : 0.035); n.connect(hp); hp.connect(g); out(g, music, 1, 0.04);
-  }
-  function tom(t, p, v) {
-    const o = osc('sine', p * 1.8, t, t + 0.4), g = gain(0);
-    o.frequency.setValueAtTime(p * 1.8, t); o.frequency.exponentialRampToValueAtTime(p, t + 0.18);
-    env(g, t, 0.55 * v, 0.002, 0.3); o.connect(g); out(g, music, 0.9, 0.05, 0.8);
-  }
-  function crash(t) {
-    const n = noiseSrc(t, t + 2.1), hp = filter('highpass', 4500), g = gain(0);
-    env(g, t, 0.13, 0.002, 1.9); n.connect(hp); hp.connect(g); out(g, music, 1, 0.25);
-  }
+  function snare(t, v, room = 0.9) { hit(K().snare, t, LV.snare * v, 0.8, 0.22, room); }
+  function clap(t, v) { hit(K().clap, t, LV.clap * v, 0.6, 0.14, 0.7); }
+  function hat(t, v, open) { hit(open ? K().ohat : K().chat, t, LV.hat * v, 1, 0.04); }
+  function tom(t, p, v) { hit(K().tom[p], t, LV.tom * v, 0.9, 0.05, 0.8); }
+  function crash(t) { hit(K().crash, t, LV.crash, 1, 0.25); }
   // filtered noise that climbs into the next section
   function riser(t, dur) {
     const n = noiseSrc(t, t + dur + 0.05), bp = filter('bandpass', 250, 3), g = gain(0);
@@ -1034,39 +1103,48 @@ const Music = (() => {
 
   /* ---------- synths ---------- */
   function bass(t, m, dur, v, open) {
-    const lp = filter('lowpass', 1000, 4), g = gain(0);
-    [['sawtooth', -5], ['square', 5]].forEach(([w, c]) => { const o = osc(w, f(m), t, t + dur + 0.15); o.detune.value = c; o.connect(lp); });
-    lp.frequency.setValueAtTime(260 + 1700 * v * open, t); lp.frequency.exponentialRampToValueAtTime(150, t + 0.16);
+    const g = gain(0), dark = SONGS[song].lead.dist, end = t + dur + 0.15;
+    // the sub: a sine on the note itself, for headphones and anything with a woofer
+    const sub = osc('sine', f(m), t, end), sg = gain(BS.sub); sub.connect(sg); sg.connect(g);
+    // the mid layer: detuned saws (three, a reese, in the dark songs) driven hard and kept above
+    // 150 Hz, so a phone speaker can play its harmonics and the ear fills in the note
+    const lp = filter('lowpass', 900, 2), hp = filter('highpass', 150, 0.7), ws = shaper(2.5), mg = gain(BS.mid);
+    (dark ? [-14, 0, 14] : [-6, 6]).forEach(c => { const o = osc('sawtooth', f(m), t, end); o.detune.value += c; o.connect(lp); });
+    lp.frequency.setValueAtTime(400 + 2200 * v * open, t); lp.frequency.exponentialRampToValueAtTime(dark ? 900 : 600, t + 0.25);
+    lp.connect(ws); ws.connect(hp); hp.connect(mg); mg.connect(g);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.14 * v, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.085 * v, t + 0.09); g.gain.setTargetAtTime(0.0001, t + dur, 0.025);
-    lp.connect(g); out(g, duck, 1);
+    g.gain.exponentialRampToValueAtTime(0.1 * v, t + 0.09); g.gain.setTargetAtTime(0.0001, t + dur, 0.025);
+    out(g, duck, 1);
   }
   function pad(t, ms, dur, cut) {
     const lp = filter('lowpass', cut, 0.8), g = gain(0);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.045, t + 0.35);
     g.gain.setValueAtTime(0.045, t + dur - 0.05); g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.6);
     lp.connect(g); out(g, chorus, 1, 0.5);
-    ms.forEach(m => [-9, 9].forEach(c => { const o = osc('sawtooth', f(m), t, t + dur + 0.7); o.detune.value = c; o.connect(lp); }));
+    ms.forEach(m => [-9, 9].forEach(c => { const o = osc('sawtooth', f(m), t, t + dur + 0.7); o.detune.value += c; o.connect(lp); }));
   }
   function arp(t, m, v, cut) {
     const o = osc('square', f(m), t, t + 0.2), lp = filter('lowpass', cut, 3), g = gain(0);
-    env(g, t, 0.062 * v, 0.002, 0.13); o.connect(lp); lp.connect(g); out(g, duck, 1, 0.15, 0, 0.55);
+    env(g, t, 0.062 * v, 0.002, 0.13); o.connect(lp); lp.connect(g); out(g, jc, 1, 0.15, 0, 0.55);
   }
   // two-operator FM: a sine modulator at 3.5 times the pitch gives the glassy, inharmonic DX-style bell
   function bell(t, m, dur, v) {
     const c = osc('sine', f(m), t, t + 1.7), md = osc('sine', f(m) * 3.5, t, t + 1.7), mg = gain(0), g = gain(0);
     mg.gain.setValueAtTime(f(m) * 2.2, t); mg.gain.exponentialRampToValueAtTime(f(m) * 0.15, t + 0.7);
     md.connect(mg); mg.connect(c.frequency);
-    env(g, t, 0.095 * v, 0.002, 1.4); c.connect(g); out(g, duck, 0.9, 0.35, 0, 0.4);
+    env(g, t, 0.095 * v, 0.002, 1.4); c.connect(g); out(g, jc, 0.9, 0.35, 0, 0.4);
   }
   function stab(t, m, dur, v) {
     const lp = filter('lowpass', 2400, 3), g = gain(0);
-    [-12, 12].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value = c; o.connect(lp); });
+    [-12, 12].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value += c; o.connect(lp); });
     lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.22);
-    env(g, t, 0.09 * v, 0.003, 0.26); lp.connect(g); out(g, duck, 1, 0.25, 0, 0.3);
+    env(g, t, 0.09 * v, 0.003, 0.26); lp.connect(g); out(g, jc, 1, 0.25, 0, 0.3);
   }
   // soft clipping, tanh shaped and normalised so a bigger k only adds grit, not level
   const curves = {};
+  // tape: gain into the tanh curve and back down, so quiet signals pass at unity and peaks are
+  // squeezed (k sets the curve, pre how hard it is pushed)
+  const tape = (pre, k) => { const i = gain(pre), w = shaper(k), o = gain(Math.tanh(k) / (pre * k)); i.connect(w); w.connect(o); return { in: i, out: o }; };
   const shaper = k => { const w = ctx.createWaveShaper(); w.oversample = '2x';
     w.curve = curves[k] || (curves[k] = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh(k * (i / 511.5 - 1)) / Math.tanh(k))); return w; };
   // lead: two detuned oscillators, vibrato that fades in after the attack, a short glide when
@@ -1076,7 +1154,7 @@ const Music = (() => {
     const lp = filter('lowpass', L.cut, L.q), g = gain(0), vib = osc('sine', 5.6, t, t + dur + 0.4), vg = gain(0);
     vg.gain.setValueAtTime(0, t + 0.2); vg.gain.linearRampToValueAtTime(f(m) * 0.006, t + 0.5); vib.connect(vg);
     [-7, 7].forEach(c => {
-      const o = osc(L.wave, f(m), t, t + dur + 0.4); o.detune.value = c; vg.connect(o.frequency); o.connect(lp);
+      const o = osc(L.wave, f(m), t, t + dur + 0.4); o.detune.value += c; vg.connect(o.frequency); o.connect(lp);
       if (from) { o.frequency.setValueAtTime(f(from), t); o.frequency.exponentialRampToValueAtTime(f(m), t + 0.06); }
     });
     if (L.brass) { lp.frequency.setValueAtTime(L.cut * 0.2, t); lp.frequency.exponentialRampToValueAtTime(L.cut, t + 0.14); lp.frequency.exponentialRampToValueAtTime(L.cut * 0.55, t + 0.6); }
@@ -1090,9 +1168,9 @@ const Music = (() => {
   // pluck: a bright saw that snaps shut, for hooks that should bounce rather than ring
   function pluck(t, m, dur, v) {
     const lp = filter('lowpass', 4200, 4), g = gain(0);
-    [-8, 8].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value = c; o.connect(lp); });
+    [-8, 8].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value += c; o.connect(lp); });
     lp.frequency.setValueAtTime(4200, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.2);
-    env(g, t, 0.08 * v, 0.002, 0.28); lp.connect(g); out(g, duck, 1, 0.2, 0, 0.45);
+    env(g, t, 0.08 * v, 0.002, 0.28); lp.connect(g); out(g, jc, 1, 0.2, 0, 0.45);
   }
 
   /* ---------- sequencer ---------- */
@@ -1303,6 +1381,7 @@ const Music = (() => {
     pause() { held = true; if (ctx) ctx.suspend(); },
     resume() { held = false; if (ctx && timer) wake(); },
     // one line for the ?debug readout
+    get kitMs() { return kit && kit.ms; },
     get info() {
       return (ctx ? `audio ${ctx.state}${held ? ' (paused)' : ''}  ${ctx.sampleRate} Hz  step ${steps}  ${SONGS[song].name}${idle ? ' (ended)' : ''}` : 'audio not started') +
         (muted ? '  MUTED' : '') + '\n' + (lastErr ? lastErr.slice(0, 140) : 'no audio errors');
@@ -1479,6 +1558,19 @@ function rgb(col) {
 }
 function mix(a, b, t) { const p = rgb(a), q = rgb(b); return 'rgb(' + p.map((v, k) => Math.round(v + (q[k] - v) * t)).join(',') + ')'; }
 function rgba(col, a) { return 'rgba(' + rgb(col).join(',') + ',' + a + ')'; }
+// Hue-shifted ramps (docs/research.md pass 12), as hue(). A shadow is the colour darkened and pulled toward a
+// cool violet; a light is the colour lifted and pulled toward the warm key light. Pixel artists build
+// their ramps this way rather than only changing brightness, which goes grey and flat. t runs from -1
+// (the deepest shadow) through 0 (the colour itself) to 1 (the brightest light).
+const COOL = '#2a1866', WARM = '#ffc27a';
+function hue(col, t, cool = COOL, warm = WARM) {
+  const p = rgb(col), q = rgb(t < 0 ? cool : warm), a = Math.abs(t) * 0.34;
+  return 'rgb(' + p.map((x, k) => { const y = t < 0 ? x * (1 + 0.6 * t) : x + (255 - x) * 0.42 * t; return Math.max(0, Math.min(255, Math.round(y + (q[k] - y) * a))); }).join(',') + ')';
+}
+const hex6 = n => '#' + n.toString(16).padStart(6, '0');
+// the same for 0xRRGGBB numbers, which Phaser's Graphics takes: mixI blends toward b, liftI toward white
+const mixI = (a, b, t) => [16, 8, 0].reduce((s, sh) => s | Math.round((a >> sh & 255) + ((b >> sh & 255) - (a >> sh & 255)) * t) << sh, 0);
+const liftI = (a, f) => mixI(a, 0xffffff, f);
 
 /* ---------- cars: low-poly 3D models pre-rendered to sprites ----------
    This is how many 16-bit-style racers get consistent views from every angle:
@@ -1488,15 +1580,23 @@ function rgba(col, a) { return 'rgba(' + rgb(col).join(',') + ',' + a + ')'; }
 function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
 function rgbStr(c, k) { return 'rgb(' + c.map(v => Math.max(0, Math.min(255, Math.round(v * k)))).join(',') + ')'; }
 function mixRGB(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t); }
+// rgbStr with a hue-shifted ramp (pass 12): faces turned from the light go cooler as well as darker,
+// faces turned to it go a little warmer, instead of every face being the same hue at another brightness
+const COOL_RGB = [52, 30, 120], WARM_RGB = [255, 196, 130];
+function rgbHS(c, k) {
+  const m = k < 1 ? mixRGB(c, COOL_RGB, (1 - k) * 0.42) : mixRGB(c, WARM_RGB, Math.min(0.24, (k - 1) * 0.6));
+  return rgbStr(m, k);
+}
 
 // Body is lofted through cross-sections ("stations") from rear to nose.
-// Each ring: sill, hip, shoulder, roof-left, roof-right, shoulder, hip, sill.
+// Each ring: sill, hip, shoulder, roof-left, roof-right, shoulder, hip, sill. The last two stations
+// lift the sill (yb) so the tyres show under the tail, as they do in 16-bit racers.
 function carStations(p) {
   const W = p.w / 2, L = p.len, dh = p.deck, rh = p.roof;
-  const S = (z, hb, hh, yh, hs, ym, hr, yr) => ({ z, hb, hh, yh, hs, ym, hr, yr });
+  const S = (z, hb, hh, yh, hs, ym, hr, yr, yb = 19) => ({ z, hb, hh, yh, hs, ym, hr, yr, yb });
   return [
-    S(0, W - 10, W - 2, 32, W - 14, dh - 2, (W - 14) * 0.6, dh - 2),
-    S(16, W - 4, W + 2, 34, W - 8, dh, (W - 8) * 0.6, dh),
+    S(0, W - 10, W - 2, 32, W - 14, dh - 2, (W - 14) * 0.6, dh - 2, 28),
+    S(16, W - 4, W + 2, 34, W - 8, dh, (W - 8) * 0.6, dh, 24),
     S(p.rs, W - 4, W + 2, 34, W - 9, dh, (W - 9) * p.cb, dh + 3),
     S(p.rt, W - 5, W + 1, 34, W - 10, dh - 2, (W - 10) * p.ct, rh),
     S(p.ft, W - 6, W, 33, W - 12, dh - 5, (W - 12) * p.ct, rh),
@@ -1506,10 +1606,13 @@ function carStations(p) {
   ];
 }
 function ring(st) {
-  const yb = 19;
+  const yb = st.yb;
   return [[-st.hb, yb], [-st.hh, st.yh], [-st.hs, st.ym], [-st.hr, st.yr], [st.hr, st.yr], [st.hs, st.ym], [st.hh, st.yh], [st.hb, yb]]
     .map(([x, y]) => [x, y, st.z]);
 }
+const E = v => 2 * Math.round(v / 2);   // rear details sit on even units, which land on whole pixels after pixelize
+// Where a car's exhaust tips are, for the flames: [x, y] on the tail.
+const pipeAt = p => p.pipes === 'low' ? [E(p.w * 0.17), 30] : [E(p.w * 0.275), 31];
 function buildCar(p) {
   const F = [], st = carStations(p), R = st.map(ring), W = p.w / 2;
   const face = (pts, mat, extra) => F.push(Object.assign({ pts, mat }, extra || {}));
@@ -1530,22 +1633,88 @@ function buildCar(p) {
   const tail = R[0].slice();
   face(tail, 'body', { tail: true, edges: [[1, 2, p.rim], [2, 3, p.rim], [3, 4, p.rim], [4, 5, p.rim], [5, 6, p.rim], [6, 7, p.rim2], [0, 1, p.rim2]], n: [0, 0, -1] });
   face(R[R.length - 1].slice().reverse(), 'body', { n: [0, 0, 1] });
-  // rear decals sit a hair behind the tail so they draw on top of it
+
+  /* The rear, bottom to top: a dark valance with diffuser fins and the exhaust tips, the bumper's lit
+     top edge, the light panel (lamps either side, the plate between them), the panel's top edge in
+     shadow under a lit body lip, and a badge. Each lamp has a dark housing, lens cells, a hot core
+     where the bulb is and a glint; amber indicators sit outboard and white reversing lamps inboard,
+     as on the real cars. Decals sit a hair behind the tail and stack in the order they are made. */
   const z = -0.8, back = [0, 0, -1];
   let layer = 1;
-  const quad = (x0, y0, x1, y1, mat, zz) => face([[x0, y0, zz ?? z], [x1, y0, zz ?? z], [x1, y1, zz ?? z], [x0, y1, zz ?? z]], mat, { n: back, decal: true, rear: layer++ });
-  const disc = (cx, cy, r, mat, zz) => face(Array.from({ length: 10 }, (_, i) => [cx + Math.cos(i * Math.PI / 5) * r, cy + Math.sin(i * Math.PI / 5) * r, zz ?? z]), mat, { n: back, decal: true, rear: layer++ });
-  quad(-W + 13, 25, W - 13, 48, 'panel');
-  const lw = W * 0.62;
-  if (p.lights === 'seg') { [-1, 1].forEach(sd => { const x0 = sd < 0 ? -W + 17 : W - 17 - lw; quad(x0, 30, x0 + lw, 45, 'light', z - 0.3); quad(x0, 35, x0 + lw, 36.5, 'slat', z - 0.6); quad(x0, 39, x0 + lw, 40.5, 'slat', z - 0.6); quad(x0 + 3, 42, x0 + lw - 3, 44, 'lightHot', z - 0.6); }); }
-  if (p.lights === 'grille') { quad(-W + 16, 29, W - 16, 45, 'light', z - 0.3); for (let y = 31; y < 45; y += 3) quad(-W + 16, y, W - 16, y + 1.3, 'slat', z - 0.6); }
-  if (p.lights === 'round') { [-1, 1].forEach(sd => [26, 50].forEach(o => { disc(sd * (W - o), 37, 8, 'light', z - 0.3); disc(sd * (W - o) - 2, 39, 3, 'lightHot', z - 0.6); })); }
-  if (p.lights === 'bar') { quad(-W + 16, 33, W - 16, 42, 'light', z - 0.3); quad(-W + 20, 40, W - 20, 41.5, 'lightHot', z - 0.6); }
-  quad(-15, 17, 15, 26, 'plate', z - 0.3);
-  [-1, 1].forEach(sd => disc(sd * W * 0.6, 14, 4.5, 'pipe', z - 0.3));
+  const quad = (x0, y0, x1, y1, mat) => face([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], mat, { n: back, decal: true, rear: layer++ });
+  const disc = (cx, cy, r, mat, n = 12) => face(Array.from({ length: n }, (_, i) => [cx + Math.cos(i * Math.PI * 2 / n) * r, cy + Math.sin(i * Math.PI * 2 / n) * r, z]), mat, { n: back, decal: true, rear: layer++ });
+  const both = f => [-1, 1].forEach(f);
+  const deep = p.bumper === 'deep', vt = deep ? 36 : 34, P0 = vt + 2, P1 = E(p.deck - 8);   // valance top, light panel
+  const xo = E(W - 14), xi = 18, L0 = P0 + 2, L1 = P1 - 2;                                     // lamp area per side, lens rows
+  const lowPlate = p.lights === 'bar', [px, py] = pipeAt(p);
+  quad(-E(W - 10), 28, E(W - 10), vt, 'trim');
+  if (deep) [30, 33].forEach(y => quad(-E(W - 14), y, E(W - 14), y + 1.6, 'shade'));         // a ribbed bumper
+  else if (!lowPlate) [10, 22].forEach(x => both(sd => quad(sd * x, 28, sd * (x + 2), vt - 2, 'shade')));
+  both(sd => { disc(sd * px, py, 5, 'chrome'); disc(sd * px, py, 3, 'housing'); });
+  quad(-E(W - 6), vt, E(W - 6), vt + 2, 'hi');
+  if (p.lights !== 'tall') quad(-E(W - 12), P0, E(W - 12), P1, 'panel');
+  // cells across one side's lamp area with these relative widths, numbered from the outside: [outer x,
+  // inner x] of each, with a 2-unit gap between them
+  const cells = ws => { const s = ws.reduce((a, b) => a + b, 0); let acc = 0;
+    return ws.map(wt => { const a = E(xo - acc / s * (xo - xi + 2)); acc += wt; return [a, E(xo - acc / s * (xo - xi + 2)) + 2]; }); };
+  if (p.lights === 'seg') both(sd => {
+    quad(sd * (xo + 2), L0 - 2, sd * (xi - 2), L1 + 2, 'housing');
+    cells([8, 12, 12, 12, 7]).forEach(([a, b], k) => { quad(sd * a, L0, sd * b, L1, k === 0 ? 'amberDim' : k === 4 ? 'reverse' : 'light');
+      if (k > 0 && k < 4) quad(sd * (a - 2), L0 + 4, sd * (b + 2), L0 + 6, 'lightHot');
+      if (k === 1 || k === 3) quad(sd * (a - 2), L1 - 2, sd * (a - 6), L1, 'hi'); });
+  });
+  if (p.lights === 'grille') both(sd => {
+    quad(sd * xo, L0, sd * xi, L1, 'light');
+    quad(sd * xo, L0, sd * (xo - 8), L1, 'amberDim'); quad(sd * (xi + 6), L0, sd * xi, L1, 'reverse');
+    for (let y = L0 + 2; y < L1; y += 4) quad(sd * (xo + 2), y, sd * (xi - 2), y + 2, 'housing');
+  });
+  if (p.lights === 'round') both(sd => [E(W - 24), E(W - 44)].forEach((x, k) => {
+    disc(sd * x, 43, 7.2, 'frame'); disc(sd * x, 43, 5.8, 'light');
+    disc(sd * x - sd, 44, 2.4, k ? 'reverse' : 'lightHot'); disc(sd * x - sd * 3, 46, 1.2, 'hi', 6);
+  }));
+  if (p.lights === 'bar') {
+    quad(-(xo + 2), P0 + 4, xo + 2, P1, 'housing');
+    both(sd => cells([8, 10, 10, 10, 10, 7]).forEach(([a, b], k) => { quad(sd * a, P0 + 6, sd * b, P1 - 2, k === 0 ? 'amberDim' : k === 5 ? 'reverse' : 'light');
+      if (k > 0 && k < 5) quad(sd * (a - 1), P0 + 8, sd * (b + 1), P0 + 10, 'lightHot'); }));
+    quad(-14, P0 + 6, 14, P1 - 2, 'light'); quad(-12, P0 + 8, 12, P0 + 10, 'lightHot');
+  }
+  if (p.lights === 'grid') both(sd => {   // the stainless car: a black housing with two rows of square cells
+    quad(sd * (xo + 2), P0, sd * (xi - 2), P1, 'housing');
+    cells([8, 9, 9, 9, 9, 7]).forEach(([a, b], k) => [[L0, L0 + 4], [L0 + 6, L1]].forEach(([y0, y1], r) => {
+      quad(sd * a, y0, sd * b, y1, k === 0 ? 'amberDim' : k === 5 ? 'reverse' : 'light');
+      if (r === 1 && (k === 2 || k === 4)) quad(sd * a, y1 - 2, sd * (a - 2), y1, 'hi'); }));
+  });
+  if (p.lights === 'tall') {   // vans, wagons and pickups: tall lamps up the rear corners, a tailgate between
+    const a = E(W - 6), b = E(W - 26);
+    both(sd => { quad(sd * (a + 2), P0 - 2, sd * (b - 2), P1, 'housing');
+      [[P0, P0 + 8, 'amberDim'], [P0 + 10, P0 + 16, 'reverse'], [P0 + 18, P1 - 2, 'light']].forEach(([y0, y1, m]) => quad(sd * a, y0, sd * b, y1, m));
+      quad(sd * (a - 2), P0 + 20, sd * (b + 2), P0 + 22, 'lightHot'); quad(sd * (a - 2), P1 - 6, sd * (a - 5), P1 - 3, 'hi');
+      quad(sd * (b - 6), P0, sd * (b - 4), P1 - 2, 'shade'); });
+    quad(-10, P1 - 10, 10, P1 - 6, 'chrome'); quad(-10, P1 - 6, 10, P1 - 5, 'shade');
+  }
+  // the plate: a dark surround, the plate, four characters
+  const [q0, q1] = lowPlate ? [28, vt + 4] : [P0, Math.min(P1 - 2, P0 + 14)];   // about 2:1, however tall the panel
+  quad(-16, q0, 16, q1, 'trim'); quad(-14, q0 + 2, 14, q1 - 2, 'plate');
+  [-12, -6, 2, 8].forEach(x => quad(x, q0 + 4, x + 4, q1 - 4, 'ink'));
+  // the top of the panel in shadow under a lit lip, and a badge
+  quad(-E(W - 12), P1 - 2, E(W - 12), P1, 'shade');
+  quad(-E(W - 16), P1, E(W - 16), P1 + 2, 'hi');
+  if (!p.metal) quad(-6, P1 + 2, 6, P1 + 4, 'chrome');
   // side intakes (only show when that side faces the camera)
-  [-1, 1].forEach(sd => { for (let i = 0; i < 3; i++) { const y = 24 + i * 6, x = sd * (W + 2.6);
+  if (p.slats !== false) [-1, 1].forEach(sd => { for (let i = 0; i < 3; i++) { const y = 24 + i * 6, x = sd * (W + 2.6);
     face([[x, y, p.len * 0.36], [x, y, p.len * 0.56], [x, y + 3, p.len * 0.55], [x, y + 3, p.len * 0.37]], 'slat', { n: [sd, 0, 0], decal: true }); } });
+  // bands along the flanks (a wagon's wood panels, a van's stripes): [colour, y0, y1, z0, z1], laid on
+  // the slope between the hip line and the shoulder so they sit on the body rather than float off it
+  const slope = y => W + 2.8 - 11 * (y - 34) / (p.deck - 34);
+  (p.bands || []).forEach(([col, y0, y1, z0, z1], k) => [-1, 1].forEach(sd => { const n = [sd * (p.deck - 34), 11, 0], m = Math.hypot(...n);
+    face([[sd * slope(y0), y0, z0], [sd * slope(y0), y0, z1], [sd * slope(y1), y1, z1], [sd * slope(y1), y1, z0]], 'paint', { col, n: n.map(v => v / m), decal: true, ofs: 3 + k * 0.2 }); }));
+  // a pickup's bed: a dark floor with ribs, between the rails, stepping up the deck's slight rise
+  if (p.bed) {
+    const z0 = 6, z1 = p.rs - 10, y = z => p.deck - 1.4 + 4.4 * (z - z0) / (z1 - z0) + 0.6, o = (z1 + z0) / 2 - 4, X = W - 20;
+    face([[-X, y(z0), z0], [X, y(z0), z0], [X, y(z1), z1], [-X, y(z1), z1]], 'paint', { col: '#1c1828', n: [0, 1, 0], decal: true, ofs: o });
+    [-0.6, -0.2, 0.2, 0.6].forEach(f => face([[f * X - 2, y(z0) + 0.2, z0], [f * X + 2, y(z0) + 0.2, z0], [f * X + 2, y(z1) + 0.2, z1], [f * X - 2, y(z1) + 0.2, z1]], 'paint', { col: '#3a3450', n: [0, 1, 0], decal: true, ofs: o + 0.5 }));
+    face([[-X, y(z1), z1], [X, y(z1), z1], [X, y(z1) + 10, z1 + 1], [-X, y(z1) + 10, z1 + 1]], 'paint', { col: '#2a2438', n: [0, 0, -1], decal: true, ofs: o + 1 });
+  }
   // wing
   if (p.wing) {
     const y0 = p.deck + 9;
@@ -1558,16 +1727,20 @@ function buildCar(p) {
     if (p.fins) [-1, 1].forEach(sd => { const x = sd * (W - 7);
       F.push({ pts: [[x, p.deck - 6, -1], [x, p.deck - 6, 36], [x, y0 + 10, 30], [x, y0 + 10, 0]], mat: 'body', n: [sd, 0, 0], decal: true, edges: [[2, 3, p.rim]] }); });
   }
-  // wheels: 12-sided prisms with a coloured rim on the outer face
-  const wheels = [[p.rear ?? 76, 21], [p.len - 82, 20]];
+  // wheels: 12-sided prisms with a coloured rim on the outer face. The tread is lighter than the road
+  // and carries two grooves, so the tyres read under the tail; the rear ones sit a little closer to it
+  // than the garage art's (p.rear), and are bigger, as on a mid-engined car.
+  const wheels = [[(p.rear ?? 76) - 10, 23], [p.len - 82, 21]];
   [-1, 1].forEach(sd => wheels.forEach(([wz, r]) => {
-    const xo = sd * (W + 3), xi = sd * (W - 20), seg = 12;
+    const xo2 = sd * (W + 3), xi2 = sd * (W - 24), seg = 12;
     const P = i => [Math.cos(i * Math.PI * 2 / seg) * r, Math.sin(i * Math.PI * 2 / seg) * r];
-    for (let i = 0; i < seg; i++) { const [z0, y0] = P(i), [z1, y1] = P(i + 1);
-      F.push({ pts: [[xi, r + y0, wz + z0], [xo, r + y0, wz + z0], [xo, r + y1, wz + z1], [xi, r + y1, wz + z1]], mat: 'tire' }); }
-    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo, r + yy, wz + zz]; }), mat: 'tire', n: [sd, 0, 0], wheelFace: 1 });
-    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo + sd * 0.6, r + yy * 0.58, wz + zz * 0.58]; }), mat: 'rimc', n: [sd, 0, 0], decal: true, wheelFace: 2 });
-    F.push({ pts: Array.from({ length: 6 }, (_, i) => { const a2 = i * Math.PI / 3; return [xo + sd * 1, r + Math.sin(a2) * r * 0.2, wz + Math.cos(a2) * r * 0.2]; }), mat: 'hub', n: [sd, 0, 0], decal: true, wheelFace: 3 });
+    for (let i = 0; i < seg; i++) { const [z0, y0] = P(i), [z1, y1] = P(i + 1), a = (i + 0.5) * Math.PI * 2 / seg, n = [0, Math.sin(a), Math.cos(a)];
+      F.push({ pts: [[xi2, r + y0, wz + z0], [xo2, r + y0, wz + z0], [xo2, r + y1, wz + z1], [xi2, r + y1, wz + z1]], mat: 'tread', n });
+      [0.3, 0.66].forEach(f => { const x = xi2 + (xo2 - xi2) * f, d = 1.4, k = 1.01;
+        F.push({ pts: [[x - d, r + y0 * k, wz + z0 * k], [x + d, r + y0 * k, wz + z0 * k], [x + d, r + y1 * k, wz + z1 * k], [x - d, r + y1 * k, wz + z1 * k]], mat: 'groove', n, decal: true, ofs: 0.5 }); }); }
+    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo2, r + yy, wz + zz]; }), mat: 'tire', n: [sd, 0, 0], wheelFace: 1 });
+    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo2 + sd * 0.6, r + yy * 0.58, wz + zz * 0.58]; }), mat: 'rimc', n: [sd, 0, 0], decal: true, wheelFace: 2 });
+    F.push({ pts: Array.from({ length: 6 }, (_, i) => { const a2 = i * Math.PI / 3; return [xo2 + sd * 1, r + Math.sin(a2) * r * 0.2, wz + Math.cos(a2) * r * 0.2]; }), mat: 'hub', n: [sd, 0, 0], decal: true, wheelFace: 3 });
   }));
   return F;
 }
@@ -1579,18 +1752,20 @@ function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 /* Render a car model. yaw in radians (positive = nose to the left),
    camX = camera offset to the car's right (shows the right flank). */
+const SKYC = [255, 214, 246];   // what upward faces reflect
 function renderCar(c, w, h, spec, model, yaw, camX) {
   const f = 720, D0 = 720, camH = 150, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
   const hz = h - 8 - f * camH / D0;
   const rot = q => { const zc = q[2] - piv; return [q[0] * cs - zc * sn, q[1], q[0] * sn + zc * cs + piv]; };
   const proj = q => { const Z = q[2] + D0; return [w / 2 + f * (q[0] - camX) / Z + f * camX / D0, hz + f * (camH - q[1]) / Z, Z]; };
   const cam = [camX, camH, -D0], ctr = [0, 40, piv];
-  const base = hexRGB(spec.body), low = hexRGB(spec.lower || spec.body);
-  // ground shadow
-  const W2 = spec.w / 2 + 12, sh = [[-W2, 0, -8], [W2, 0, -8], [W2 - 10, 0, spec.len + 6], [-W2 + 10, 0, spec.len + 6]].map(q => proj(rot(q)));
-  c.fillStyle = 'rgba(0,0,0,0.55)'; c.beginPath(); sh.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.fill();
+  const base = hexRGB(spec.body), low = hexRGB(spec.lower || spec.body), trl = hexRGB(spec.trailer || spec.body);
+  // ground shadow, with a darker core under the body that the tyres stand out against
+  const W2 = spec.w / 2 + 12, shadow = (x, z0, z1, a) => { const sh = [[-x, 0, z0], [x, 0, z0], [x - 10, 0, z1], [-x + 10, 0, z1]].map(q => proj(rot(q)));
+    c.fillStyle = 'rgba(0,0,0,' + a + ')'; c.beginPath(); sh.forEach(([x2, y2], i) => i ? c.lineTo(x2, y2) : c.moveTo(x2, y2)); c.fill(); };
+  shadow(W2, -8, spec.len + 6, 0.55); shadow(W2 - 22, 2, spec.len - 20, 0.5);
   const list = [];
-  const tailC = model.find(fc => fc.tail).pts.map(rot).reduce((a, q) => a + q[2], 0) / model.find(fc => fc.tail).pts.length;
+  const tailF = model.find(fc => fc.tail), tailC = tailF.pts.map(rot).reduce((a, q) => a + q[2], 0) / tailF.pts.length;
   model.forEach(fc => {
     let n = fc.n;
     if (!n) { n = cross(sub(fc.pts[1], fc.pts[0]), sub(fc.pts[fc.pts.length - 1], fc.pts[0]));
@@ -1601,43 +1776,89 @@ function renderCar(c, w, h, spec, model, yaw, camX) {
     const nr = rot([n[0], n[1], n[2] + piv]).map((v, i) => i === 2 ? v - piv : v);
     const P = fc.pts.map(rot), cen = P.reduce((s2, q) => [s2[0] + q[0], s2[1] + q[1], s2[2] + q[2]], [0, 0, 0]).map(v => v / P.length);
     if (dot(nr, sub(cam, cen)) <= 0) return;
-    list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? 3 : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1] });
+    list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1] });
   });
   list.sort((a, b) => b.depth - a.depth);
+  // a vertical gradient over a face: stops are [share of its height from the top, colour]
+  const vgrad = (scr, stops) => { const ys = scr.map(q => q[1]), g = c.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys) + 0.01);
+    stops.forEach(([t, col]) => g.addColorStop(t, col)); return g; };
+  // polished metal: bright where it faces the sky, a hard dark band where it faces the horizon, the
+  // road's glow below that (pass 11: metal reads through strong contrast bands)
+  const metal = (up, lit) => { const k = 0.85 + 0.3 * lit;
+    const col = up > 0.75 ? SKYC : up > 0.35 ? [196, 186, 230] : up > 0.05 ? [128, 120, 168] : up > -0.15 ? [44, 38, 70] : up > -0.6 ? [112, 98, 146] : [62, 52, 84];
+    return rgbStr(col, k); };
   list.forEach(({ fc, scr, lit, up }) => {
     const k = 0.42 + 0.8 * lit;
     let fill;
     switch (fc.mat) {
-      case 'body': fill = rgbStr(base, k); break;
-      case 'lower': fill = rgbStr(low, k * 0.8); break;
+      case 'body':
+        if (spec.metal) fill = rgbStr(mixRGB(base, [235, 222, 255], 0.4 * Math.max(0, up)), 0.3 + 1.0 * lit);
+        else fill = rgbHS(base, k);
+        // the tail: the sky along its top, a dark horizon band low down, the road's glow under that
+        if (fc.tail) { const kk = spec.metal ? 0.3 + 1.0 * lit : k;
+          fill = vgrad(scr, [[0, rgbHS(mixRGB(base, SKYC, 0.3), kk * 1.2)], [0.3, rgbHS(base, kk * 1.05)], [0.6, rgbHS(base, kk * 0.66)], [1, rgbHS(base, kk * 0.86)]]); }
+        break;
+      case 'lower': fill = rgbHS(low, k * 0.8); break;
       case 'glass': case 'louver': fill = rgbStr(mixRGB([18, 24, 70], [255, 113, 206], 0.45 * Math.max(0, up)), 0.9 + 0.3 * lit); break;
       case 'panel': fill = '#120720'; break;
       case 'light': fill = '#ff2a3c'; break;
-      case 'lightHot': fill = '#ff9a9a'; break;
+      case 'lightHot': fill = '#ffc4c6'; break;
+      case 'amberDim': fill = '#e0700c'; break;
+      case 'reverse': fill = '#a8a2c8'; break;
+      case 'reflector': fill = '#c0142c'; break;
+      case 'housing': fill = '#0a0510'; break;
+      case 'trim': fill = rgbHS([28, 22, 38], 0.75 + 0.6 * lit); break;
+      case 'shade': fill = 'rgba(0,0,0,0.38)'; break;
+      case 'hi': fill = 'rgba(255,238,250,0.6)'; break;
+      case 'ink': fill = '#261c3a'; break;
       case 'slat': fill = 'rgba(30,0,12,0.95)'; break;
       case 'plate': fill = '#e8e4f0'; break;
       case 'pipe': fill = '#2a2638'; break;
-      case 'tire': fill = rgbStr([34, 28, 48], 0.85 + 0.5 * lit); break;
+      case 'tire': fill = rgbHS([34, 28, 48], 0.85 + 0.5 * lit); break;
+      case 'tread': fill = rgbHS([60, 54, 76], 0.72 + 0.5 * lit); break;
+      case 'groove': fill = '#0c0910'; break;
       case 'rimc': fill = spec.wheel || '#7a5cff'; break;
       case 'hub': fill = '#2a1a5a'; break;
-      case 'trailer': fill = rgbStr(hexRGB(spec.trailer), 0.5 + 0.7 * lit); break;
+      case 'trailer': fill = rgbHS(trl, 0.5 + 0.7 * lit); break;
+      case 'trailerRib': fill = rgbHS(trl, 0.36 + 0.5 * lit); break;
+      case 'trailerHi': fill = rgbHS(trl, 0.62 + 0.8 * lit); break;
+      case 'paint': fill = rgbHS(hexRGB(fc.col), 0.6 + 0.6 * lit); break;
       case 'chrome': fill = rgbStr([196, 192, 220], 0.6 + 0.6 * lit); break;
+      case 'chromeHi': fill = rgbStr([238, 236, 255], 0.78 + 0.3 * lit); break;
+      case 'frame': fill = rgbStr([150, 146, 172], 0.5 + 0.65 * lit); break;
+      case 'steel': fill = rgbHS([66, 62, 84], 0.6 + 0.7 * lit); break;
+      case 'rubber': fill = rgbHS([24, 20, 30], 0.8 + 0.6 * lit); break;
+      case 'tank': fill = metal(up, lit); break;
+      case 'tankHead': fill = vgrad(scr, [[0, rgbStr(SKYC, 0.95)], [0.28, rgbStr([186, 176, 222], 1)], [0.5, rgbStr([120, 112, 160], 1)], [0.56, rgbStr([40, 34, 66], 1)], [0.66, rgbStr([112, 98, 146], 1)], [1, rgbStr([60, 50, 82], 1)]]); break;
       case 'stripe': fill = spec.rim2; break;
       case 'amber': fill = '#ffb000'; break;
     }
     c.beginPath(); scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath();
-    if (fc.mat === 'light' || fc.mat === 'amber') { c.save(); c.shadowColor = fill; c.shadowBlur = 14; c.fillStyle = fill; c.fill(); c.restore(); }
+    if (fc.mat === 'amber') { c.save(); c.shadowColor = fill; c.shadowBlur = 14; c.fillStyle = fill; c.fill(); c.restore(); }
     else { c.fillStyle = fill; c.fill(); }
     if (fc.mat === 'louver') { c.save(); c.clip(); c.fillStyle = 'rgba(4,2,16,0.9)'; const ys = scr.map(q => q[1]);
       for (let y = Math.min(...ys) + 3; y < Math.max(...ys); y += 5) c.fillRect(0, y, w, 2.5); c.restore(); }
+    // glass: two sky streaks across it, slanted like a reflection
+    if ((fc.mat === 'glass' || fc.mat === 'louver') && !fc.decal) {
+      const xs = scr.map(q => q[0]), ys = scr.map(q => q[1]), x0 = Math.min(...xs), bw = Math.max(...xs) - x0, y0 = Math.min(...ys), bh = Math.max(...ys) - y0;
+      if (bw > 24 && bh > 6) { c.save(); c.beginPath(); scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.clip();
+        [[0.22, 0.12, 0.24], [0.4, 0.04, 0.16]].forEach(([at, wd, a]) => { const sx = x0 + bw * at;
+          poly(c, [[sx, y0], [sx + bw * wd, y0], [sx + bw * wd - bh * 0.7, y0 + bh], [sx - bh * 0.7, y0 + bh]], 'rgba(255,236,250,' + a + ')'); });
+        c.restore(); }
+    }
     (fc.edges || []).forEach(([i, j, col]) => { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round';
       c.beginPath(); c.moveTo(scr[i][0], scr[i][1]); c.lineTo(scr[j][0], scr[j][1]); c.stroke(); });
   });
+  // bloom: the red lamps once more, added on top with a wide halo so they glow through the dither. One
+  // path for all of them, since each shadow blur costs about as much as the rest of the frame.
+  c.save(); c.globalCompositeOperation = 'lighter'; c.shadowColor = '#ff2a3c'; c.shadowBlur = 18; c.fillStyle = 'rgba(255,60,80,0.45)'; c.beginPath();
+  list.forEach(({ fc, scr }) => { if (fc.mat !== 'light') return; scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); });
+  c.fill(); c.restore();
   // where the exhaust pipes and the outer rear lights landed, relative to the sprite's bottom centre
   // (its origin in the scene)
   const at = q => { const [x, y] = proj(rot(q)); return [x - w / 2, y - h]; };
-  const [lx, ly] = spec.lamp || [spec.w / 2 - 30, 37];
-  return { pipes: [-1, 1].map(sd => at([sd * spec.w / 2 * 0.6, 14, -1.1])), lamps: [-1, 1].map(sd => at([sd * lx, ly, -1.1])) };
+  const [lx, ly] = spec.lamp || [spec.w / 2 - 30, 43], [px, py] = spec.truck ? [0, 0] : pipeAt(spec);
+  return { pipes: [-1, 1].map(sd => at([sd * px, py, -1.1])), lamps: [-1, 1].map(sd => at([sd * lx, ly, -1.1])) };
 }
 
 const CAR_BASE = { w: 176, len: 420, deck: 58, roof: 94, rs: 70, rt: 150, ft: 240, fb: 290, nose: 30, cb: 0.66, ct: 0.6, rim: '#6ff0ff', rim2: '#ff4fd8' };
@@ -1647,16 +1868,42 @@ const TRAFFIC = {
   yellow: Object.assign({}, CAR_BASE, { w: 176, roof: 84, rs: 110, rt: 170, ft: 230, fb: 270, body: '#f0c020', lower: '#8a6000', rim: '#fff6c0', rim2: '#ff9a3c', lights: 'round', wing: true, wheel: '#d0d0d8' }),
   teal:   Object.assign({}, CAR_BASE, { w: 164, len: 380, roof: 104, rs: 22, rt: 70, ft: 210, fb: 260, deck: 62, ct: 0.7, cb: 0.8, body: '#20b8b0', lower: '#0a5a5a', rim: '#b0fff4', rim2: '#00b0ff', lights: 'bar', wheel: '#c0d0d0', rear: 70 }),
   pearl:  Object.assign({}, CAR_BASE, { w: 172, roof: 90, rs: 90, rt: 160, ft: 220, fb: 260, body: '#e8e6f4', lower: '#8a86a8', rim: '#ffffff', rim2: '#b967ff', lights: 'round', wheel: '#9a96b8' }),
-  night:  Object.assign({}, CAR_BASE, { w: 180, roof: 90, body: '#3a3a52', lower: '#16161e', rim: '#ffd166', rim2: '#ff4fd8', lights: 'seg', louvers: true, wing: true, wheel: '#ffd166' })
+  night:  Object.assign({}, CAR_BASE, { w: 180, roof: 90, body: '#3a3a52', lower: '#16161e', rim: '#ffd166', rim2: '#ff4fd8', lights: 'seg', louvers: true, wing: true, wheel: '#ffd166' }),
+  // Everyday cars (pass 12), so not every car on the road is a sports coupe: OutRun's road had
+  // Beetles and Corvettes on it, and the best sellers in the US in 1985 were pickups and family
+  // cars. A notchback sedan, an estate with wood panels, a pickup with an open bed and a minivan, all
+  // with no brand. They are taller than the coupes, so they hide more of the road behind them.
+  sedan:  Object.assign({}, CAR_BASE, { w: 178, len: 430, deck: 74, roof: 108, rs: 96, rt: 150, ft: 262, fb: 312, nose: 46, cb: 0.82, ct: 0.74, body: '#8a2244', lower: '#3a0c1c', rim: '#ffc0d0', rim2: '#ff6a8a', lights: 'grille', wheel: '#c8c4d8', slats: false }),
+  wagon:  Object.assign({}, CAR_BASE, { w: 178, len: 440, deck: 70, roof: 106, rs: 24, rt: 40, ft: 272, fb: 318, nose: 44, cb: 0.86, ct: 0.82, body: '#cfae72', lower: '#5a3a1a', rim: '#ffe6b0', rim2: '#ff9a3c', lights: 'tall', wheel: '#d8d4e0', slats: false, lamp: [74, 58],
+    bands: [['#f0d8a0', 38, 41, 30, 360], ['#7a3e1c', 41, 58, 30, 360], ['#f0d8a0', 58, 61, 30, 360]] }),
+  pickup: Object.assign({}, CAR_BASE, { w: 184, len: 450, deck: 76, roof: 118, rs: 212, rt: 226, ft: 302, fb: 338, nose: 56, cb: 0.92, ct: 0.86, body: '#2a4a9a', lower: '#101a3a', rim: '#9ad0ff', rim2: '#ff4fd8', lights: 'tall', wheel: '#c0c8e0', slats: false, bed: true, lamp: [77, 60],
+    bands: [['#e8ecff', 44, 47, 20, 400]] }),
+  van:    Object.assign({}, CAR_BASE, { w: 180, len: 430, deck: 96, roof: 146, rs: 24, rt: 34, ft: 300, fb: 352, nose: 58, cb: 0.92, ct: 0.88, body: '#ece8f2', lower: '#5a5878', rim: '#c0f0ff', rim2: '#2a8aff', lights: 'tall', wheel: '#a8a4c0', slats: false, lamp: [75, 70],
+    bands: [['#2a8aff', 44, 52, 24, 400], ['#ff2a6d', 54, 58, 24, 400]] })
 };
-// Trucks: a box trailer seen from behind, with the cab ahead of it. From straight behind only the
-// doors show; the long side comes into view when a truck is close in the next lane.
+/* Trucks: a trailer seen from behind with the cab ahead of it, every kind 214 wide and 760 long, so
+   spawning and tests/traps.cjs see the same truck whatever it carries. kind picks the trailer:
+   'van' a dry van with sheet and post sides, 'reefer' smooth sides and a stainless rear frame, 'tanker'
+   an elliptical tank with a ladder on its rear head and hose tubes along it, 'box' a shipping container
+   on a skeleton chassis. The rear follows the US rules of the period (docs/research.md, pass 11): two
+   doors on hinges, lock rods with cams and handles, three red ID lamps over the doors and clearance
+   lamps at the corners, tail lamps in the sill, a rear guard and mud flaps behind the duals. In the
+   side lanes the camera sits further out than for a car, so the trailer's side, its wheels and the
+   cab's mirror and stacks show. livery is the bands along the side, [colour, height]. */
+const TRUCK_BASE = { truck: true, w: 214, len: 760, box: 270, lamp: [95, 65] };
 const TRUCKS = {
-  haulA: { w: 214, len: 760, box: 250, body: '#3a2a8a', lower: '#141020', trailer: '#d4d0ea', rim: '#00f0ff', rim2: '#ff4fd8', wheel: '#9a96b8', lamp: [82, 64] },
-  haulB: { w: 214, len: 760, box: 250, body: '#c02040', lower: '#200810', trailer: '#2e2848', rim: '#ff71ce', rim2: '#00f0ff', wheel: '#c8c4d8', lamp: [82, 64] }
+  haulA:  Object.assign({}, TRUCK_BASE, { kind: 'van', trailer: '#d8d4ec', body: '#4a32b0', lower: '#141020', rim: '#00f0ff', rim2: '#ff4fd8', wheel: '#c8c4d8',
+    livery: [['#ff2a6d', 112], ['#ff8a1a', 124], ['#ffd166', 136]] }),
+  haulB:  Object.assign({}, TRUCK_BASE, { kind: 'van', trailer: '#2e2848', body: '#c02040', lower: '#200810', rim: '#ff71ce', rim2: '#00f0ff', wheel: '#9a96b8',
+    livery: [['#00f0ff', 150]] }),
+  reefer: Object.assign({}, TRUCK_BASE, { kind: 'reefer', trailer: '#eef0f6', body: '#1aa0a8', lower: '#0a3034', rim: '#7fe8ff', rim2: '#b967ff', wheel: '#d8dce4',
+    livery: [['#4ac8ff', 94], ['#2a6aff', 104]] }),
+  tanker: Object.assign({}, TRUCK_BASE, { kind: 'tanker', trailer: '#b8b4d4', body: '#ff8a1a', lower: '#3a1a00', rim: '#ffd166', rim2: '#ff2a6d', wheel: '#e0e0ea', lamp: [95, 61] }),
+  box:    Object.assign({}, TRUCK_BASE, { kind: 'box', trailer: '#1f7f8c', body: '#e02a8a', lower: '#200818', rim: '#00f0ff', rim2: '#ffd166', wheel: '#a8a4c0', lamp: [95, 53] })
 };
+const TRUCK_VIEW = 2.2;   // side-lane camera offset for trucks, times a car's
 function buildTruck(p) {
-  const F = [], W = p.w / 2, B = p.box, y0 = 52, tz = p.len - 170;   // trailer floor height, trailer length
+  const F = [], W = p.w / 2, tz = p.len - 170, B = p.box, kind = p.kind;
   const quad = (pts, mat, n, extra) => F.push(Object.assign({ pts, mat, n }, extra || {}));
   // a box with no bottom: z0 is its back, z1 its front
   const box = (x0, x1, ya, yb, z0, z1, mat, extra = {}) => {
@@ -1666,40 +1913,141 @@ function buildTruck(p) {
     quad([[x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1]], mat, [0, 1, 0]);
     quad([[x0, ya, z1], [x0, yb, z1], [x1, yb, z1], [x1, ya, z1]], mat, [0, 0, 1]);
   };
-  box(-W, W, y0, B, 0, tz, 'trailer', { back: { tail: true, edges: [[0, 1, p.rim], [1, 2, p.rim], [2, 3, p.rim], [3, 0, p.rim]] },
-    left: { edges: [[1, 2, p.rim], [0, 3, p.rim]] }, right: { edges: [[2, 3, p.rim], [0, 1, p.rim]] } });
-  box(-W + 6, W - 6, 30, 200, tz + 14, p.len, 'body', { left: { edges: [[1, 2, p.rim2]] }, right: { edges: [[2, 3, p.rim2]] } });
-  // a neon stripe down each side of the trailer and a window in each cab door
-  [-1, 1].forEach(sd => {
-    const x = sd * (W + 0.8), xc = sd * (W - 5);
-    quad([[x, 118, 24], [x, 118, tz - 24], [x, 128, tz - 24], [x, 128, 24]], 'stripe', [sd, 0, 0], { decal: true });
-    quad([[xc, 130, tz + 70], [xc, 130, tz + 140], [xc, 186, tz + 140], [xc, 186, tz + 70]], 'glass', [sd, 0, 0], { decal: true });
-  });
-  // the doors: a seam, lock rods, a neon band, tail lights low on the corners, amber markers along the
-  // top and an underride bar below
+  const both = f => [-1, 1].forEach(f);
+  // rear decals, drawn over the trailer's back in the order they are made
   const z = -0.8, back = [0, 0, -1]; let layer = 1;
-  const rq = (x0, ya, x1, yb, mat, zz) => quad([[x0, ya, zz ?? z], [x1, ya, zz ?? z], [x1, yb, zz ?? z], [x0, yb, zz ?? z]], mat, back, { decal: true, rear: layer++ });
-  rq(-W + 8, y0 + 6, W - 8, B - 8, 'panel');
-  rq(-W + 12, y0 + 10, -3, B - 12, 'trailer', z - 0.3); rq(3, y0 + 10, W - 12, B - 12, 'trailer', z - 0.3);
-  [-W + 30, -24, 24, W - 30].forEach(x => rq(x - 2.5, y0 + 16, x + 2.5, B - 16, 'chrome', z - 0.6));
-  rq(-W + 12, y0 + 30, W - 12, y0 + 38, 'stripe', z - 0.9);
-  [-1, 1].forEach(sd => { const x = sd * (W - 24); rq(x - 16, y0 + 6, x + 16, y0 + 20, 'light', z - 1.2); });
-  [-W + 18, -14, 0, 14, W - 18].forEach(x => rq(x - 4, B - 14, x + 4, B - 8, 'amber', z - 1.2));
-  rq(-W + 20, 14, W - 20, 24, 'lower', -14);
-  rq(-16, 26, 16, 38, 'plate', -14.5);
-  // dual wheels on two trailer axles and one on the cab, as 12-sided prisms
-  [[70, 24, 52], [150, 24, 52], [p.len - 80, 24, 26]].forEach(([wz, r, dw]) => [-1, 1].forEach(sd => {
-    const xo = sd * (W - 2), xi = sd * (W - 2 - dw), seg = 12, P = i => [Math.cos(i * Math.PI * 2 / seg) * r, Math.sin(i * Math.PI * 2 / seg) * r];
+  const rq = (x0, ya, x1, yb, mat) => quad([[x0, ya, z], [x1, ya, z], [x1, yb, z], [x0, yb, z]], mat, back, { decal: true, rear: layer++ });
+  const rd = (cx, cy, r, mat, n = 12) => quad(Array.from({ length: n }, (_, i) => [cx + Math.cos(i * Math.PI * 2 / n) * r, cy + Math.sin(i * Math.PI * 2 / n) * r, z]), mat, back, { decal: true, rear: layer++ });
+  // side decals, a hair outside face x of side sd; ofs keeps them over the side and in the order made
+  let sl = 0;
+  const sq = (sd, z0, z1, ya, yb, mat, x = W, extra) => { const xx = sd * (x + 0.8);
+    quad(sd < 0 ? [[xx, ya, z0], [xx, yb, z0], [xx, yb, z1], [xx, ya, z1]] : [[xx, ya, z0], [xx, ya, z1], [xx, yb, z1], [xx, yb, z0]], mat, [sd, 0, 0], Object.assign({ decal: true, ofs: 400 + sl++ * 0.01 }, extra)); };
+  const lamp = (x, y, r, mat) => { rd(x, y, r + 1.4, 'chromeHi'); rd(x, y, r, mat); if (mat === 'light') rd(x - 1, y + 1, r * 0.4, 'lightHot'); };
+  const tailLamps = (y, plateX) => {   // two red lamps, a reversing lamp and a reflector each side, the plate on the left
+    both(sd => { lamp(sd * 95, y, 5, 'light'); lamp(sd * 79, y, 5, 'light'); lamp(sd * 63, y, 3.6, 'reverse'); rq(sd * 48, y - 4, sd * 56, y + 4, 'reflector'); });
+    rq(plateX - 13, y - 7, plateX + 13, y + 7, 'trim'); rq(plateX - 12, y - 5, plateX + 12, y + 5, 'plate');
+    [-8, -2, 4].forEach(x => rq(plateX + x, y - 3, plateX + x + 4, y + 3, 'ink'));
+  };
+  const ys = 58, y0 = 70;   // trailer: bottom of the side rail, floor
+
+  if (kind === 'tanker') {
+    // the tank: an ellipse 200 wide and 148 tall, 16 facets round, the dished head at the back
+    const a = W - 7, b = 74, yc = 150, N = 16, T = i => i * Math.PI * 2 / N - Math.PI / 2;
+    const at = (i, zz) => [Math.cos(T(i)) * a, yc + Math.sin(T(i)) * b, zz];
+    for (let i = 0; i < N; i++) { const t = (T(i) + T(i + 1)) / 2, nx = Math.cos(t) / a, ny = Math.sin(t) / b, m = Math.hypot(nx, ny);
+      quad([at(i, 8), at(i + 1, 8), at(i + 1, tz - 10), at(i, tz - 10)], 'tank', [nx / m, ny / m, 0], i === 4 ? { edges: [[0, 3, p.rim2]] } : i === 11 ? { edges: [[1, 2, p.rim2]] } : {}); }
+    const head = Array.from({ length: N }, (_, i) => at(i, 8));
+    quad(head, 'tankHead', back, { tail: true, edges: head.map((_, i) => [i, (i + 1) % N, p.rim]) });
+    quad(Array.from({ length: N }, (_, i) => at(i, 8)).map(([x, y]) => [x * 0.82, yc + (y - yc) * 0.82, -0.2]), 'tankHead', back, { decal: true, rear: layer++ });
+    rq(-50, yc + 50, 50, yc + 54, 'hi');   // the dish catches the light along its top
+    // the ladder, standing off the head
+    both(sd => { rq(sd * 20, 78, sd * 22, 222, 'shade'); rq(sd * 14, 78, sd * 18, 224, 'chromeHi'); });
+    for (let y = 92; y < 220; y += 18) { rq(-14, y + 2, 16, y + 4, 'shade'); rq(-14, y, 14, y + 3, 'chrome'); }
+    // the rear closeout under the tank, the light bar in it, and the bumper with its polished overlay
+    rq(-(W - 6), 44, W - 6, 78, 'steel'); rq(-(W - 6), 74, W - 6, 78, 'hi');
+    tailLamps(61, -30);
+    box(-(W - 10), W - 10, 16, 34, -10, -2, 'steel');
+    quad([[-(W - 12), 20, -10.4], [W - 12, 20, -10.4], [W - 12, 30, -10.4], [-(W - 12), 30, -10.4]], 'chromeHi', back, { decal: true, ofs: 1 });
+    // hose tubes along each side under the shoulder, a walkway and handrail on top, fenders over the duals
+    both(sd => { box(sd < 0 ? -W : W - 8, sd < 0 ? -(W - 8) : W, 82, 94, 24, 520, 'frame');
+      box(sd < 0 ? -W + 2 : W - 58, sd < 0 ? -(W - 58) : W - 2, 58, 62, 40, 176, 'chrome');
+      box(sd * 18 - 1.5, sd * 18 + 1.5, 236, 240, 40, 540, 'chrome');
+      for (let zz = 40; zz <= 540; zz += 100) box(sd * 18 - 1.5, sd * 18 + 1.5, 222, 238, zz, zz + 3, 'chrome'); });
+    box(-(W - 30), W - 30, 44, 76, 20, tz - 10, 'steel');   // the subframe the tank sits on
+  } else {
+    // a trailer box, or a container sitting on a chassis
+    const cb = kind === 'box' ? 64 : ys;
+    box(-W, W, cb, B, 0, tz, 'trailer', { back: { tail: true, edges: [[0, 1, p.rim], [1, 2, p.rim], [2, 3, p.rim], [3, 0, p.rim]] },
+      left: { edges: [[1, 2, p.rim], [0, 3, p.rim]] }, right: { edges: [[2, 3, p.rim], [0, 1, p.rim]] } });
+    const box2 = kind === 'box', fr = kind === 'reefer' ? 'chrome' : box2 ? 'trailerRib' : 'frame';
+    const dy0 = box2 ? 76 : 72, dy1 = B - 14;   // the doors
+    if (!box2) rq(-W, ys, W, dy0, 'frame');      // the sill under the doors
+    else rq(-W, cb, W, dy0, fr);
+    both(sd => rq(sd * (W - 12), dy0, sd * W, B, fr));   // corner posts
+    rq(-W, dy1, W, B, fr);                                 // header
+    rq(-(W - 12), dy0, W - 12, dy1, 'housing');            // the gap round the doors
+    both(sd => rq(sd * 2, dy0 + 2, sd * (W - 14), dy1 - 2, 'trailer'));
+    if (box2) both(sd => [0.3, 0.5, 0.7].forEach(t => { const y = E(dy0 + (dy1 - dy0) * t);
+      rq(sd * 6, y - 6, sd * (W - 18), y - 2, 'trailerHi'); rq(sd * 6, y, sd * (W - 18), y + 4, 'trailerRib'); }));   // corrugations
+    else both(sd => { rq(sd * 2, dy0 + 2, sd * (W - 14), dy0 + 20, kind === 'reefer' ? 'chrome' : 'frame');   // kick plates
+      rq(sd * 2, 168, sd * (W - 14), 170, 'shade'); });
+    if (kind === 'reefer') { rq(30, 190, 58, 218, 'frame'); for (let y = 194; y < 216; y += 6) rq(32, y, 56, y + 2, 'shade'); }   // vent door
+    if (box2) { [[4, 6], [7, 14]].forEach(([n, x], r) => { for (let i = 0; i < n; i++) rq(x + i * 8, dy1 - 14 - r * 10, x + i * 8 + 6, dy1 - 8 - r * 10, 'reverse'); });
+      rq(-60, 120, -36, 136, 'frame'); }                   // the owner code and number, a data plate
+    // hinges on the outer edges of the doors
+    const hinge = box2 ? [0.12, 0.38, 0.62, 0.88] : [0.08, 0.29, 0.5, 0.71, 0.92];
+    both(sd => hinge.forEach(t => { const y = E(dy0 + (dy1 - dy0) * t); rq(sd * (W - 6), y - 4, sd * (W - 22), y + 4, 'steel'); rq(sd * (W - 6), y + 2, sd * (W - 22), y + 4, 'frame'); }));
+    // lock rods with a cam at each end and a handle a third of the way up
+    const rods = box2 ? [22, 76] : [18, 78], rodM = box2 ? 'frame' : 'chromeHi';
+    both(sd => rods.forEach((x, k) => { const xx = sd * x;
+      rq(xx + 2, dy0 + 2, xx + 4, dy1 - 2, 'shade'); rq(xx - 2, dy0 + 2, xx + 2, dy1 - 2, rodM);
+      [dy0 + 2, dy1 - 12].forEach(y => rq(xx - 5, y, xx + 5, y + 10, 'steel'));
+      const hx = k ? xx - sd * 22 : xx + sd * 22; rq(xx, 110, hx, 114, rodM); rq(hx - 3, 106, hx + 3, 118, 'steel'); }));
+    if (box2) both(sd => [cb, B - 12].forEach(y => { rq(sd * (W - 12), y, sd * W, y + 12, 'steel'); rq(sd * (W - 8), y + 3, sd * (W - 4), y + 9, 'housing'); }));   // corner castings
+    // lamps: three ID lamps over the doors, a clearance lamp at each top corner
+    [-20, 0, 20].forEach(x => rq(x - 4, B - 10, x + 4, B - 4, 'light'));
+    both(sd => rq(sd * (W - 2), B - 10, sd * (W - 8), B - 4, 'light'));
+    if (box2) { rq(-W, 44, W, 62, 'steel'); rq(-W, 60, W, 62, 'hi'); tailLamps(53, -30);   // the chassis' rear bolster
+      both(sd => rq(sd * (W - 10), 60, sd * (W - 2), 64, 'frame')); }   // twistlocks
+    else tailLamps(65, -30);
+    // the side: rails, posts or ribs, the livery, marker lamps
+    both(sd => {
+      sq(sd, 0, tz, cb, box2 ? 76 : 74, fr); sq(sd, 0, tz, B - 12, B, fr);
+      if (kind === 'van') for (let zz = 24; zz < tz - 10; zz += 50) sq(sd, zz, zz + 5, 74, B - 12, 'trailerRib');
+      if (kind === 'reefer') for (let zz = 120; zz < tz - 10; zz += 120) sq(sd, zz, zz + 2, 74, B - 12, 'trailerRib');
+      if (box2) for (let zz = 6; zz < tz - 6; zz += 12) sq(sd, zz, zz + 6, 76, B - 12, 'trailerHi');
+      (p.livery || []).forEach(([col, y]) => sq(sd, 40, tz - 40, y, y + 8, 'paint', W, { col }));
+      sq(sd, 12, 20, 82, 88, 'light'); sq(sd, tz / 2, tz / 2 + 8, 82, 88, 'amber'); sq(sd, tz - 20, tz - 12, 82, 88, 'amber');
+    });
+    if (box2) both(sd => box(sd < 0 ? -(W - 24) : W - 34, sd < 0 ? -(W - 34) : W - 24, 40, 62, 0, tz, 'steel'));   // chassis rails
+    if (kind === 'reefer') box(-30, 30, 36, 58, tz - 200, tz - 140, 'chrome');   // the reefer unit's fuel tank
+    // the rear guard: a bar on two struts
+    box(-(W - 14), W - 14, 16, 28, -10, -4, 'steel');
+    quad([[-(W - 26), 18, -10.4], [-(W - 34), 18, -10.4], [-(W - 34), 26, -10.4], [-(W - 26), 26, -10.4]], 'reflector', back, { decal: true, ofs: 1 });
+    quad([[W - 34, 18, -10.4], [W - 26, 18, -10.4], [W - 26, 26, -10.4], [W - 34, 26, -10.4]], 'reflector', back, { decal: true, ofs: 1 });
+    both(sd => box(sd * 36 - 4, sd * 36 + 4, 28, box2 ? 44 : ys, -8, -2, 'steel'));
+  }
+  // mud flaps behind the rear duals, with a weight strip along the bottom and a plate
+  both(sd => { const x0 = sd * (W - 2), x1 = sd * (W - 54);
+    quad([[x0, 8, 26], [x1, 8, 26], [x1, 52, 26], [x0, 52, 26]], 'rubber', back);
+    quad([[x0, 8, 25.6], [x1, 8, 25.6], [x1, 12, 25.6], [x0, 12, 25.6]], 'chrome', back, { decal: true, ofs: 0.4 });
+    quad([[sd * 86, 28, 25.6], [sd * 72, 28, 25.6], [sd * 72, 38, 25.6], [sd * 86, 38, 25.6]], 'frame', back, { decal: true, ofs: 0.4 });
+    box(Math.min(x0, x1) - 2, Math.max(x0, x1) + 2, 52, 56, 24, 30, 'steel'); });
+  box(-(W - 54), W - 54, 24, 32, 68, 76, 'steel');    // the rear axle between the duals
+  // the landing gear near the front of the trailer
+  both(sd => { box(sd < 0 ? -(W - 18) : W - 28, sd < 0 ? -(W - 28) : W - 18, 6, kind === 'tanker' ? 44 : ys, tz - 106, tz - 96, 'steel');
+    box(sd < 0 ? -(W - 16) : W - 30, sd < 0 ? -(W - 30) : W - 16, 0, 6, tz - 110, tz - 92, 'steel'); });
+  // the cab: sleeper and cab, a hood, side windows, fuel tanks, chrome stacks behind it and west coast
+  // mirrors on the doors, which stick out past the trailer
+  const cz = tz + 22, cw = W - 8;
+  box(-cw, cw, 44, 232, cz, cz + 82, 'body', { left: { edges: [[1, 2, p.rim2]] }, right: { edges: [[2, 3, p.rim2]] } });
+  box(-(cw - 6), cw - 6, 44, 156, cz + 82, p.len, 'body', { left: { edges: [[1, 2, p.rim2]] }, right: { edges: [[2, 3, p.rim2]] } });
+  both(sd => { sq(sd, cz + 42, cz + 78, 168, 218, 'glass', cw); sq(sd, cz + 6, cz + 26, 196, 212, 'glass', cw);
+    box(sd < 0 ? -cw : cw - 28, sd < 0 ? -(cw - 28) : cw, 22, 54, cz + 20, cz + 66, 'chrome');
+    box(sd < 0 ? -(W + 10) : W + 2, sd < 0 ? -(W + 2) : W + 10, 70, 306, cz - 12, cz - 4, 'chrome');
+    box(sd < 0 ? -(W + 10) : W + 2, sd < 0 ? -(W + 2) : W + 10, 300, 306, cz - 12, cz - 4, 'steel');
+    box(sd < 0 ? -(W + 24) : W + 14, sd < 0 ? -(W + 14) : W + 24, 170, 214, cz + 84, cz + 88, 'chrome');
+    quad([[sd * (W + 15), 173, cz + 83.6], [sd * (W + 23), 173, cz + 83.6], [sd * (W + 23), 211, cz + 83.6], [sd * (W + 15), 211, cz + 83.6]], 'trim', back, { decal: true, ofs: 0.4 });
+    [176, 206].forEach(y => box(sd < 0 ? -(W + 14) : cw, sd < 0 ? -cw : W + 14, y, y + 3, cz + 85, cz + 87, 'chrome')); });
+  // wheels: duals on the trailer's tandem and the tractor's drive axles, singles at the front
+  [[72, 28, W - 2, 52], [140, 28, W - 2, 52], [tz - 48, 28, W - 6, 48], [tz + 10, 28, W - 6, 48], [p.len - 52, 28, cw - 6, 26]].forEach(([wz, r, xa, dw]) => both(sd => {
+    const xo = sd * xa, xi = sd * (xa - dw), seg = 12, P = i => [Math.cos(i * Math.PI * 2 / seg) * r, Math.sin(i * Math.PI * 2 / seg) * r];
     for (let i = 0; i < seg; i++) { const [z0, y0_] = P(i), [z1, y1] = P(i + 1), a = (i + 0.5) * Math.PI * 2 / seg;
-      F.push({ pts: [[xi, r + y0_, wz + z0], [xo, r + y0_, wz + z0], [xo, r + y1, wz + z1], [xi, r + y1, wz + z1]], mat: 'tire', n: [0, Math.sin(a), Math.cos(a)] }); }
-    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo, r + yy, wz + zz]; }), mat: 'tire', n: [sd, 0, 0], wheelFace: 1 });
-    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo + sd * 0.6, r + yy * 0.58, wz + zz * 0.58]; }), mat: 'rimc', n: [sd, 0, 0], decal: true, wheelFace: 2 });
+      F.push({ pts: [[xi, r + y0_, wz + z0], [xo, r + y0_, wz + z0], [xo, r + y1, wz + z1], [xi, r + y1, wz + z1]], mat: 'tread', n: [0, Math.sin(a), Math.cos(a)] }); }
+    const ringAt = (k, dx) => Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo + sd * dx, r + yy * k, wz + zz * k]; });
+    F.push({ pts: ringAt(1, 0), mat: 'tire', n: [sd, 0, 0], wheelFace: 1 });
+    F.push({ pts: ringAt(0.62, 0.6), mat: 'rimc', n: [sd, 0, 0], decal: true, wheelFace: 2 });
+    F.push({ pts: ringAt(0.34, 1), mat: 'chromeHi', n: [sd, 0, 0], decal: true, wheelFace: 3 });
+    F.push({ pts: ringAt(0.18, 1.4), mat: 'hub', n: [sd, 0, 0], decal: true, wheelFace: 4 });
   }));
   return F;
 }
 
-// The six cars you can drive, in the order the garage shows them. stars is the total of stars won
-// (out of 75) that unlocks each one. They differ only in looks.
+// The seven cars you can drive, in the order the garage shows them. stars is the total of stars won
+// (out of 75) that unlocks each one. They differ only in looks. STAINLESS is a brushed steel wedge with
+// gull-wing doors after the DeLorean (pass 11): louvres over the rear glass, a gridded tail lamp in a
+// black panel, a deep black bumper, slotted wheels. It has its own name and no badges, and it is never
+// traffic.
 const CARS = [
   { id: 'nightshade', name: 'NIGHTSHADE', stars: 0, spec: Object.assign({}, PLAYER, { side: 'strakes', rims: 'star' }) },
   { id: 'afterburn', name: 'AFTERBURN', stars: 5, spec: Object.assign({}, CAR_BASE, { w: 180, len: 440, roof: 86, rs: 120, rt: 185, ft: 255, fb: 300, nose: 26,
@@ -1711,15 +2059,26 @@ const CARS = [
   { id: 'glacier', name: 'GLACIER', stars: 35, spec: Object.assign({}, CAR_BASE, { w: 178, len: 430, roof: 84, rs: 100, rt: 170, ft: 250, fb: 300, nose: 24, ct: 0.56,
     body: '#7fe8ff', lower: '#1a5a8a', rim: '#ffffff', rim2: '#b967ff', lights: 'bar', louvers: true, wheel: '#ffffff', side: 'duct', rims: 'star' }) },
   { id: 'obsidian', name: 'OBSIDIAN', stars: 50, spec: Object.assign({}, CAR_BASE, { w: 190, len: 440, roof: 86, rs: 96, rt: 166, ft: 246, fb: 292, nose: 26,
-    body: '#2a2238', lower: '#0e0a16', rim: '#ff4fd8', rim2: '#ffd166', lights: 'grille', louvers: true, wing: true, fins: true, wheel: '#ff4fd8', side: 'strakes', rims: 'turbine' }) }
+    body: '#2a2238', lower: '#0e0a16', rim: '#ff4fd8', rim2: '#ffd166', lights: 'grille', louvers: true, wing: true, fins: true, wheel: '#ff4fd8', side: 'strakes', rims: 'turbine' }) },
+  { id: 'stainless', name: 'STAINLESS', stars: 60, spec: Object.assign({}, CAR_BASE, { w: 180, len: 420, roof: 102, rs: 66, rt: 168, ft: 236, fb: 296, deck: 60, nose: 30, cb: 0.72, ct: 0.62,
+    body: '#b4bac6', lower: '#1c1a24', rim: '#7fe8ff', rim2: '#ff4fd8', lights: 'grid', bumper: 'deep', pipes: 'low', louvers: true, metal: true, wheel: '#cfd3dc',
+    side: 'quarter', rims: 'slot', gull: true, rub: true, brushed: true }) }
 ];
-window.__cars = CARS;   // test handle (tests/icon.cjs draws the app icon's car from it)
+window.__cars = CARS;   // test handles (tests/icon.cjs draws the app icon's car from __cars)
+window.__trucks = TRUCKS; window.__traffic = TRAFFIC;
 // The fifteen frames of one car (five yaw steps from three lane views), made when it is first driven.
 function carFrames(scene, car) {
   if (scene.textures.exists('p' + car.id + '2C')) return;
   const m = buildCar(car.spec);
   YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => { const key = 'p' + car.id + k + v;
     tex(scene, key, 340, 180, (c, w, h) => { PIPES[key] = renderCar(c, w, h, car.spec, m, -yw, cx).pipes; }); }));
+}
+// The trucks' frames, five kinds from three views, made when the first level with trucks starts (behind
+// its fade, or on DRIVE), since they take about 130 ms in desktop Chrome and 22 MB of canvas.
+function truckFrames(scene) {
+  if (scene.textures.exists('t_' + Object.keys(TRUCKS)[0] + 'C')) return;
+  Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
+    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, 300, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * TRUCK_VIEW).lamps; }, true)); });
 }
 /* ---------- garage side views ----------
    Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
@@ -1792,6 +2151,9 @@ function drawSide(c, w, h, p) {
    [0.43, low], [0.3, mix(low, body, 0.25)], [0.255, shade(body, 0.5)], [0.245, rock], [0.17, rock], [0.12, under], [0, under]]
     .forEach(([f, col]) => gr.addColorStop(at(f), col));
   c.fillStyle = gr; c.fillRect(0, 0, w, h);
+  // brushed steel: a faint grain along the car; a black rub strip along the crease
+  if (p.brushed) { c.fillStyle = 'rgba(255,255,255,0.08)'; for (let y = top; y < bot; y += 4) c.fillRect(0, y, w, 1.5); }
+  if (p.rub) { c.fillStyle = '#141218'; c.fillRect(0, Y(0.5), w, Y(0.455) - Y(0.5)); c.fillStyle = rgba(hi, 0.5); c.fillRect(0, Y(0.5) - 2, w, 2); }
   // the ends turn away from the light
   const sideG = c.createLinearGradient(X(0), 0, X(1), 0);
   sideG.addColorStop(0, 'rgba(0,0,0,0.35)'); sideG.addColorStop(0.07, 'rgba(0,0,0,0)'); sideG.addColorStop(0.9, 'rgba(0,0,0,0)'); sideG.addColorStop(1, 'rgba(0,0,0,0.4)');
@@ -1814,6 +2176,11 @@ function drawSide(c, w, h, p) {
   poly(c, [[sx + 24, Y(1.05)], [sx + 30, Y(1.05)], [sx, Y(belt)], [sx - 6, Y(belt)]], 'rgba(255,255,255,0.12)');
   c.restore();
   const bx = X(ft + (fw - ft) * 0.26);
+  // a louvred panel in the rear quarter in place of the glass behind the B-pillar
+  if (p.side === 'quarter') { c.save(); c.clip(glass); c.beginPath(); c.rect(0, 0, bx + 2, h); c.clip();
+    c.fillStyle = shade(body, 0.5); c.fillRect(0, 0, w, h);
+    for (let y = Y(1.02); y < Y(belt); y += 6) { c.fillStyle = OUT; c.fillRect(0, y, w, 3); c.fillStyle = rgba(hi, 0.75); c.fillRect(0, y + 3, w, 2); }
+    c.restore(); }
   if (bx - gC[0] < 16) { c.fillStyle = shade(body, 0.8); c.fill(new Path2D(`M${bx + 3} ${Y(1.05)} L${gC[0] - 30} ${Y(1.05)} L${gC[0] - 2} ${Y(belt)} L${bx} ${Y(belt)} Z`)); }
   poly(c, [[bx + 2, Y(1) + 4], [bx + 8, Y(1) + 4], [bx + 4, Y(belt)], [bx - 2, Y(belt)]], OUT);
   c.strokeStyle = OUT; c.lineWidth = 3; c.stroke(glass);
@@ -1823,6 +2190,9 @@ function drawSide(c, w, h, p) {
   c.lineWidth = 2.6; c.strokeStyle = shade(body, 0.3);
   line(c, [[X(fw) - 4, Y(belt) + 1], [doorF, Y(0.32)], [doorF + 2, Y(0.2)]]);
   line(c, [[bx + 1, Y(belt) + 1], [bx - 2, Y(0.32)], [bx + 2, Y(0.2)]]);
+  // a gull-wing door is cut up the windscreen pillar too, and has a small opening pane low in its glass
+  if (p.gull) { line(c, [[X(fw) - 4, Y(belt) + 1], [gT[0] + 4, gT[1] - 6]]);
+    c.strokeStyle = shade(body, 0.8); c.lineWidth = 2; c.strokeRect(bx + 18, Y(belt) - 15, 26, 11); }
   rr(c, bx + 10, Y(0.6) - 2, 18, 5, 2); c.fillStyle = OUT; c.fill();
   c.fillStyle = rgba(hi, 0.9); c.fillRect(bx + 11, Y(0.6) + 3.5, 16, 2);
   const mx = X(fw) - 16, my = Y(belt) - 12;
@@ -1856,7 +2226,8 @@ function drawSide(c, w, h, p) {
   c.fillRect(X(0) - 2, ly0, 15, ly1 - ly0); c.shadowBlur = 0;
   c.fillStyle = '#ffb0bc'; c.fillRect(X(0) - 2, ly0 + 2, 10, Math.max(2.5, (ly1 - ly0) * 0.3));
   if (p.lights === 'seg' || p.lights === 'grille') { c.fillStyle = OUT; for (let y = ly0 + (ly1 - ly0) * 0.45; y < ly1 - 1; y += 5) c.fillRect(X(0) - 2, y, 15, 2); }
-  if (p.lights === 'round') { c.fillStyle = OUT; c.fillRect(X(0) - 2, (ly0 + ly1) / 2 - 1, 15, 2.5); }
+  if (p.lights === 'round' || p.lights === 'grid') { c.fillStyle = OUT; c.fillRect(X(0) - 2, (ly0 + ly1) / 2 - 1, 15, 2.5); }
+  if (p.lights === 'grid') { c.fillStyle = '#ff9a1a'; c.fillRect(X(0) + 7, ly0, 6, ly1 - ly0); c.fillStyle = OUT; c.fillRect(X(0) + 5, ly0, 2, ly1 - ly0); }
   c.shadowColor = '#ffb020'; c.shadowBlur = 6; c.fillStyle = '#ffb020'; c.fillRect(X(0.985) - 12, Y(0.36), 11, 6); c.shadowBlur = 0;
   c.restore();
 
@@ -1893,12 +2264,12 @@ function drawWheel(c, cx, cy, r, p) {
   g.addColorStop(0, shade(rim, 0.55)); g.addColorStop(1, shade(rim, 1.2));
   c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rr2, 0, Math.PI * 2); c.fill();
   // the openings between the spokes
-  const holes = new Path2D(), n = { star: 5, dial: 5, turbine: 10, mesh: 10 }[p.rims] || 5;
+  const holes = new Path2D(), n = { star: 5, dial: 5, turbine: 10, mesh: 10, slot: 16 }[p.rims] || 5;
   for (let k = 0; k < n; k++) {
     const a = k * Math.PI * 2 / n - Math.PI / 2;
     if (p.rims === 'dial') { holes.moveTo(cx + Math.cos(a) * rr2 * 0.56 + rr2 * 0.24, cy + Math.sin(a) * rr2 * 0.56); holes.arc(cx + Math.cos(a) * rr2 * 0.56, cy + Math.sin(a) * rr2 * 0.56, rr2 * 0.24, 0, Math.PI * 2); continue; }
-    const wo = p.rims === 'star' ? 0.42 : p.rims === 'turbine' ? 0.2 : 0.14, wi = p.rims === 'star' ? 0.22 : 0.1, tw = p.rims === 'turbine' ? 0.35 : 0;
-    const ri = rr2 * (p.rims === 'mesh' ? 0.36 : 0.3), ro = rr2 * 0.84;
+    const wo = p.rims === 'star' ? 0.42 : p.rims === 'turbine' ? 0.2 : p.rims === 'slot' ? 0.09 : 0.14, wi = p.rims === 'star' ? 0.22 : p.rims === 'slot' ? 0.08 : 0.1, tw = p.rims === 'turbine' ? 0.35 : 0;
+    const ri = rr2 * (p.rims === 'mesh' ? 0.36 : p.rims === 'slot' ? 0.5 : 0.3), ro = rr2 * (p.rims === 'slot' ? 0.88 : 0.84);
     holes.moveTo(cx + Math.cos(a - wi) * ri, cy + Math.sin(a - wi) * ri);
     holes.lineTo(cx + Math.cos(a - wo + tw) * ro, cy + Math.sin(a - wo + tw) * ro);
     holes.lineTo(cx + Math.cos(a + wo + tw) * ro, cy + Math.sin(a + wo + tw) * ro);
@@ -2006,34 +2377,64 @@ function drawFrond(c, cx, cy, f, leaf, lit, rim) {
 // lit by the warm key light on the side facing the road and rimmed by the sky on the other. Each tube is
 // a rounded column in three bands of the leaf ramp with ribs down it; bark[1] is the colour of the
 // blossoms on top.
+// Cacti (pass 12). A saguaro is a pleated column, 12 to 30 ribs with spines along each one, arms that
+// leave the trunk, bend and turn up, and creamy white flowers on the tips in spring (NPS, Wikipedia).
+// Each column is shaded as a cylinder: the ribs crowd together toward the edges, the side toward the
+// road and the sun takes the key light, the far edge a cool rim, the face toward the camera the mid
+// tones, and every rib has a lit ridge, a dark groove and pale spines. Drawn for the left side.
 function drawCactus(c, w, h, L, j, r) {
-  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2;
-  const tube = (x, y0, y1, tw) => {
-    c.save(); rr(c, x - tw / 2, y0, tw, y1 - y0, tw / 2); c.fillStyle = leaf[1]; c.fill(); c.clip();
-    c.fillStyle = leaf[0]; c.fillRect(x - tw / 2, y0, tw * 0.3, y1 - y0);
-    c.fillStyle = leaf[2]; c.fillRect(x + tw * 0.18, y0, tw * 0.22, y1 - y0);
-    c.strokeStyle = shade(leaf[0], 0.7); c.lineWidth = 2.6;
-    [-0.3, 0, 0.3].forEach(f => { c.beginPath(); c.moveTo(x + f * tw, y0 + tw * 0.3); c.lineTo(x + f * tw, y1); c.stroke(); });
+  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2, cool = L.sky[1][1];
+  const T = [hue(leaf[0], -0.5, cool), leaf[0], leaf[1], leaf[2], mix(leaf[2], key, 0.5)];
+  const tone = u => T[Math.max(0, Math.min(4, Math.round(u < -0.75 ? 1 : u < 0.05 ? 1 + (u + 0.75) * 0.9 : 2 + (u - 0.05) * 2.6)))];
+  const column = (x, y0, y1, tw, n = 9) => {
+    c.save(); rr(c, x - tw / 2, y0, tw, y1 - y0, tw / 2); c.clip();
+    c.fillStyle = T[1]; c.fillRect(x - tw / 2, y0, tw, y1 - y0);
+    for (let k = 0; k < n; k++) {
+      const a0 = -Math.PI / 2 + k * Math.PI / n, a1 = a0 + Math.PI / n, am = (a0 + a1) / 2, u = Math.sin(am);
+      const xa = x + Math.sin(a0) * tw / 2, xb = x + Math.sin(a1) * tw / 2;
+      c.fillStyle = tone(u); c.fillRect(xa, y0, xb - xa + 0.5, y1 - y0);
+      c.fillStyle = hue(T[1], -0.4, cool); c.fillRect(xa - 0.6, y0, 1.6, y1 - y0);                 // the groove
+      const xr = (xa + xb) / 2;
+      if (u > -0.4) { c.fillStyle = mix(tone(u), '#ffffff', u > 0.4 ? 0.28 : 0.14); c.fillRect(xr - 0.8, y0, 2, y1 - y0); }   // the ridge
+      if (u > -0.2 && xb - xa > 3) { c.fillStyle = rgba('#f4ead0', 0.35 + 0.5 * Math.max(0, u)); for (let y = y0 + 6 + (k % 2) * 4; y < y1 - 3; y += 9) c.fillRect(xr - 1.2, y, 2.5, 2.5); }
+    }
+    // the dome: lit from the sky above and from the road side
+    const dg = c.createRadialGradient(x + tw * 0.15, y0 + tw * 0.2, 1, x, y0 + tw * 0.4, tw * 0.6);
+    dg.addColorStop(0, rgba(mix(leaf[2], key, 0.4), 0.7)); dg.addColorStop(1, rgba(leaf[2], 0));
+    c.fillStyle = dg; c.fillRect(x - tw / 2, y0, tw, tw);
     c.restore();
     c.save(); c.lineWidth = 2.6; c.strokeStyle = key; c.shadowColor = key; c.shadowBlur = 6;
     c.beginPath(); c.moveTo(x + tw / 2 - 1, y1); c.lineTo(x + tw / 2 - 1, y0 + tw / 2); c.arc(x, y0 + tw / 2, tw / 2 - 1, 0, -Math.PI / 2, true); c.stroke();
-    c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 4; c.lineWidth = 2.2; c.globalAlpha = 0.7;
+    c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 4; c.lineWidth = 2.2; c.globalAlpha = 0.6;
     c.beginPath(); c.moveTo(x - tw / 2 + 1, y1); c.lineTo(x - tw / 2 + 1, y0 + tw / 2); c.stroke(); c.restore();
   };
-  const bloom = (x, y) => { c.save(); c.fillStyle = bark[1]; c.shadowColor = bark[1]; c.shadowBlur = 6; c.beginPath(); c.arc(x, y, 5, 0, Math.PI * 2); c.fill(); c.restore(); };
-  // an arm leaves the trunk sideways at y, runs out, then turns up to its own rounded top
+  const flowers = (x, y, n) => { for (let k = 0; k < n; k++) { const fx = x + (k - (n - 1) / 2) * 7 + (r() - 0.5) * 3, fy = y - 2 + Math.abs(k - (n - 1) / 2) * 3;
+    c.save(); c.shadowColor = bark[1]; c.shadowBlur = 6; c.fillStyle = '#fff1d6'; c.beginPath(); c.arc(fx, fy, 4.6, 0, Math.PI * 2); c.fill(); c.restore();
+    c.fillStyle = '#ffd23c'; c.beginPath(); c.arc(fx + 0.6, fy - 0.4, 2, 0, Math.PI * 2); c.fill(); } };
+  // an arm leaves the trunk at y, runs out, bends and turns up to its own dome
   const arm = (dir, y, out, up, aw) => {
-    const ex = cx + dir * out;
-    c.save(); rr(c, Math.min(cx, ex) - aw / 2, y - aw / 2, Math.abs(ex - cx) + aw, aw, aw / 2); c.fillStyle = leaf[1]; c.fill(); c.clip();
-    c.fillStyle = leaf[2]; c.fillRect(0, y - aw / 2, w, aw * 0.25); c.fillStyle = leaf[0]; c.fillRect(0, y + aw * 0.2, w, aw * 0.3); c.restore();
-    tube(ex, y - up, y + aw / 2, aw);
-    if (r() < 0.6) bloom(ex, y - up + 4);
+    const ex = cx + dir * out, kx = ex - dir * aw * 0.5;
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = T[1]; c.lineWidth = aw; c.beginPath(); c.moveTo(cx, y); c.lineTo(kx, y); c.quadraticCurveTo(ex, y, ex, y - aw * 0.7); c.stroke();
+    c.strokeStyle = T[3]; c.lineWidth = aw * 0.34; c.beginPath(); c.moveTo(cx, y - aw * 0.3); c.lineTo(kx, y - aw * 0.3); c.quadraticCurveTo(ex - dir * aw * 0.3, y - aw * 0.3, ex - dir * aw * 0.3, y - aw * 0.7); c.stroke();
+    c.strokeStyle = hue(T[1], -0.45, cool); c.lineWidth = aw * 0.22; c.beginPath(); c.moveTo(cx, y + aw * 0.36); c.lineTo(kx, y + aw * 0.36); c.stroke();
+    c.restore();
+    column(ex, y - up, y - aw * 0.4, aw, 7);
+    if (r() < 0.7) flowers(ex, y - up + 3, 2 + Math.floor(r() * 2));
   };
-  if (j === 3) {   // a clump of barrel cacti
+  if (j === 3) {   // a clump of barrel cacti: squat, ribbed globes with a crown of yellow flowers
     [[-46, 46, 0.9], [40, 40, 0.8], [0, 64, 1]].forEach(([dx, s, k]) => {
-      const x = cx + dx, tw = s * 1.3;
-      tube(x, by - s * 1.5 * k, by, tw);
-      bloom(x - 6, by - s * 1.5 * k + 6); bloom(x + 7, by - s * 1.5 * k + 8);
+      const x = cx + dx, rx = s * 0.68, hh = s * 1.3 * k, y0 = by - hh;
+      c.save(); c.beginPath(); c.ellipse(x, by - hh / 2, rx, hh / 2, 0, 0, Math.PI * 2); c.clip();
+      c.fillStyle = T[1]; c.fillRect(x - rx, y0, rx * 2, hh);
+      for (let m = 0; m < 9; m++) { const a0 = -Math.PI / 2 + m * Math.PI / 9, u = Math.sin(a0 + Math.PI / 18), xm = x + Math.sin(a0) * rx, xn = x + Math.sin(a0 + Math.PI / 9) * rx;
+        c.fillStyle = tone(u); c.beginPath(); c.moveTo(x + Math.sin(a0) * rx * 0.25, y0); c.quadraticCurveTo(xm, by - hh / 2, x + Math.sin(a0) * rx * 0.3, by);
+        c.lineTo(x + Math.sin(a0 + Math.PI / 9) * rx * 0.3, by); c.quadraticCurveTo(xn, by - hh / 2, x + Math.sin(a0 + Math.PI / 9) * rx * 0.25, y0); c.fill();
+        if (u > -0.3) { c.fillStyle = rgba('#f4ead0', 0.4 + 0.4 * Math.max(0, u)); for (let q = 0.2; q < 0.95; q += 0.16) c.fillRect((xm + xn) / 2 * (1 - Math.abs(q - 0.5) * 0.2) + x * Math.abs(q - 0.5) * 0.2 - 1.2, y0 + hh * q, 2.5, 2.5); } }
+      c.restore();
+      c.save(); c.lineWidth = 2.6; c.strokeStyle = key; c.shadowColor = key; c.shadowBlur = 6; c.beginPath(); c.ellipse(x, by - hh / 2, rx - 1, hh / 2 - 1, 0, -Math.PI * 0.45, Math.PI * 0.4); c.stroke(); c.restore();
+      [[-0.3, 0], [0.05, -2], [0.38, 0]].forEach(([f, dy]) => { c.save(); c.shadowColor = bark[1]; c.shadowBlur = 6; c.fillStyle = '#ffd23c'; c.beginPath(); c.arc(x + f * rx, y0 + 3 + dy, 4.2, 0, Math.PI * 2); c.fill(); c.restore();
+        c.fillStyle = '#ff7a2a'; c.beginPath(); c.arc(x + f * rx, y0 + 3 + dy, 1.6, 0, Math.PI * 2); c.fill(); });
     });
     return;
   }
@@ -2042,15 +2443,63 @@ function drawCactus(c, w, h, L, j, r) {
     { h: 190, tw: 36, arms: [[1, 0.5, 44, 60]] },
     { h: 285, tw: 44, arms: [[-1, 0.62, 52, 64], [1, 0.5, 48, 100], [-1, 0.32, 40, 60]] }
   ], S = shapes[j], top = by - S.h;
+  // arms on the far side are drawn first, behind the trunk
   S.arms.forEach(([dir, f, out, up]) => arm(dir, by - S.h * (1 - f), out * (0.9 + r() * 0.2), up * (0.85 + r() * 0.3), S.tw * 0.62));
-  tube(cx, top, by, S.tw);
-  bloom(cx - 5, top + 6); if (r() < 0.6) bloom(cx + 8, top + 10);
+  column(cx, top, by, S.tw, 11);
+  flowers(cx, top + 3, 3);
+}
+// A roadside shrub per flora, drawn for the left side (key light on the right). Leafy shrubs are
+// clusters of leaf clumps, shaded by form rather than by outline (Slynyrd: repeat a few cluster
+// shapes and do not draw every leaf): a dark core, mid clumps, and lit clumps and specks on the side
+// toward the light, with a few blades breaking the silhouette. An agave is a rosette of thick,
+// pointed leaves, lit along the road-side edge of each. Snow sits on top of a juniper.
+function drawShrub(c, w, h, L, r) {
+  const P = L.plant, cool = L.sky[1][1], by = h - 3;
+  c.fillStyle = 'rgba(0,0,0,0.4)'; c.beginPath(); c.ellipse(w / 2, by, w * 0.42, 4, 0, 0, Math.PI * 2); c.fill();
+  if (L.flora === 'cactus') {
+    const leafAt = (x, y, ang, len, wd) => {
+      const dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx, tx = x + dx * len, ty = y + dy * len, lit = dx > 0.1;
+      poly(c, [[x + nx * wd, y + ny * wd], [tx, ty], [x - nx * wd, y - ny * wd]], lit ? P.leaf[1] : hue(P.leaf[0], -0.2, cool));
+      poly(c, [[x, y], [tx, ty], [x + (lit ? -1 : 1) * nx * wd * 0.9, y + (lit ? -1 : 1) * ny * wd * 0.9]], lit ? P.leaf[2] : P.leaf[0]);
+      c.save(); c.strokeStyle = lit ? P.key : P.rim; c.globalAlpha = lit ? 0.85 : 0.45; c.lineWidth = 2.2; line(c, [[x - nx * wd * (lit ? 1 : -1) * 0.9, y - ny * wd * (lit ? 1 : -1) * 0.9], [tx, ty]]); c.restore();
+      c.fillStyle = shade('#3a1a10', 1); c.fillRect(tx - 1, ty - 1, 2.5, 2.5);
+    };
+    [[w * 0.32, 0.8], [w * 0.66, 1]].forEach(([x, s]) => {
+      const n = 11; for (let k = 0; k < n; k++) { const a = Math.PI + 0.25 + k * (Math.PI - 0.5) / (n - 1), back = Math.abs(k - (n - 1) / 2) < 2;
+        leafAt(x, by - 3, a + (r() - 0.5) * 0.12, (back ? 40 : 30) * s * (0.85 + r() * 0.3), 4.5 * s); }
+    });
+    return;
+  }
+  const clumps = [];
+  for (let k = 0; k < 16; k++) { const u = r(), x = 14 + u * (w - 28), top = by - 8 - Math.sin(u * Math.PI) * 30 * (0.7 + r() * 0.4); clumps.push([x, top + r() * 10, 7 + r() * 8]); }
+  for (let x = 16; x < w - 14; x += 12) clumps.push([x + (r() - 0.5) * 4, by - 9 - r() * 4, 8 + r() * 3]);   // a row low down, so the base is solid
+  clumps.sort((a, b) => a[1] - b[1]);
+  c.fillStyle = hue(P.leaf[0], -0.4, cool); clumps.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y + 3, s, 0, Math.PI * 2); c.fill(); });
+  c.fillRect(10, by - 12, w - 20, 10);
+  clumps.forEach(([x, y, s]) => {
+    c.fillStyle = P.leaf[0]; c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill();
+    c.fillStyle = P.leaf[1]; c.beginPath(); c.arc(x + s * 0.25, y - s * 0.25, s * 0.68, 0, Math.PI * 2); c.fill();
+    c.fillStyle = mix(P.leaf[2], P.key, 0.25); c.beginPath(); c.arc(x + s * 0.42, y - s * 0.42, s * 0.3, 0, Math.PI * 2); c.fill();
+  });
+  // a few blades breaking the top of the silhouette, and specks of light on the road side
+  c.save(); c.lineCap = 'round';
+  for (let k = 0; k < 6; k++) { const [x, y, s] = clumps[k % clumps.length], a = -Math.PI / 2 + (r() - 0.5) * 1.4, len = s * 1.2;
+    c.strokeStyle = a > -Math.PI / 2 ? P.leaf[2] : P.leaf[1]; c.lineWidth = 3; line(c, [[x, y], [x + Math.cos(a) * len, y + Math.sin(a) * len]]); }
+  c.restore();
+  c.save(); c.strokeStyle = P.key; c.shadowColor = P.key; c.shadowBlur = 5; c.lineWidth = 2.4; c.globalAlpha = 0.8;
+  clumps.filter(q => q[0] > w * 0.45).forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s - 1, -Math.PI * 0.4, Math.PI * 0.05); c.stroke(); });
+  c.strokeStyle = P.rim; c.shadowColor = P.rim; c.globalAlpha = 0.45; c.lineWidth = 2.2;
+  clumps.filter(q => q[0] < w * 0.4).forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s - 1, Math.PI * 1.05, Math.PI * 1.45); c.stroke(); });
+  c.restore();
+  if (L.snow) clumps.forEach(([x, y, s]) => { c.fillStyle = x > w / 2 ? '#f2f8ff' : '#b8c8e8'; c.beginPath(); c.ellipse(x, y - s * 0.6, s * 0.75, s * 0.32, 0, 0, Math.PI * 2); c.fill(); });
 }
 
-// A conifer in stacked tiers, each a triangle with a ragged hem. The left half of each tier is in
-// shadow, a lit wedge runs down the road side, and on a snowy theme each tier wears a white cap.
+// A conifer in stacked tiers, each a triangle with a ragged hem of drooping branch tips. The left half
+// of each tier is in shadow, a lit wedge runs down the road side, each tier casts a cool shadow on the
+// one below it (pass 12), short needle strokes break up the flat fills, and on a snowy theme each tier
+// wears a white cap.
 function drawPine(c, w, h, L, j, r) {
-  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2;
+  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2, cool = L.sky[1][1];
   const S = [{ h: 300, w: 128, n: 7 }, { h: 236, w: 150, n: 6 }, { h: 176, w: 164, n: 5 }, { h: 276, w: 112, n: 6 }][j];
   const trunk = 34;
   c.fillStyle = bark[0]; c.fillRect(cx - 8, by - trunk - 10, 16, trunk + 10);
@@ -2060,10 +2509,17 @@ function drawPine(c, w, h, L, j, r) {
     const yb = by - trunk * 0.7 - k * step, th = step * 1.75, top = yb - th;
     const hw = S.w / 2 * (1 - 0.78 * k / S.n) * (0.9 + r() * 0.2);
     const hem = [];
-    for (let m = 0; m <= 6; m++) hem.push([cx + hw - m * hw / 3, yb + (m % 2 ? 9 : 0) * (m === 0 || m === 6 ? 0 : 1)]);
+    for (let m = 0; m <= 10; m++) hem.push([cx + hw - m * hw / 5 + (m % 2 ? (r() - 0.5) * 4 : 0), yb + (m % 2 ? 7 + r() * 5 : 0) * (m === 0 || m === 10 ? 0 : 1)]);
+    // the shadow this tier throws on the one below, just under its hem
+    if (k > 0) { c.save(); c.globalAlpha = 0.55; poly(c, [[cx - hw, yb], ...hem.slice().reverse().map(([x, y]) => [x, y + 8]), [cx + hw, yb]], hue(leaf[0], -0.6, cool)); c.restore(); }
     poly(c, [[cx, top], ...hem], leaf[1]);
     poly(c, [[cx, top], [cx - hw, yb], [cx - hw * 0.5, yb + 9], [cx, yb]], leaf[0]);
     poly(c, [[cx, top], [cx + hw, yb], [cx + hw * 0.45, yb + 6]], leaf[2]);
+    // needles: short strokes down the tier, lit on the road side and cool in the shade
+    c.save(); c.lineWidth = 2.5; c.lineCap = 'round';
+    for (let m = 0; m < 9; m++) { const f = 0.35 + r() * 0.6, sd = m % 2 ? 1 : -1, x = cx + sd * hw * f * (0.3 + r() * 0.6), y = top + th * f + r() * 6;
+      c.strokeStyle = sd > 0 ? mix(leaf[2], key, 0.35) : hue(leaf[0], -0.4, cool); line(c, [[x, y - 5], [x + sd * 4, y + 3]]); }
+    c.restore();
     // snow lies along the shoulders of the tier, the part the tier above leaves showing (the very
     // top gets a cap too)
     if (L.snow) {
@@ -2087,57 +2543,91 @@ function drawPine(c, w, h, L, j, r) {
 function drawOrb(c, cx, cy, L) {
   const o = L.orb;
   if (L.kind === 'ring') {
-    const rad = 92, tilt = -0.32;
-    const ring = (from, to) => {
+    // A gas giant lit from the upper left (pass 12): its bands follow the curve of the sphere (each is
+    // the near half of a circle of latitude, seen at the ring's tilt), a terminator darkens the lower
+    // right toward a cool shadow, the near ring casts a dark band across the face, and the ring is
+    // several bands with a dark gap in them, the far half behind the planet and dimmer.
+    const rad = 92, tilt = -0.32, Q = 0.24;
+    const ring = (from, to, a0) => {
       c.save(); c.translate(cx, cy); c.rotate(tilt);
-      [[172, 7, o[0], 0.9], [158, 5, o[1], 0.75], [146, 4, o[0], 0.5], [134, 3, o[2], 0.6]].forEach(([rx, lw, col, a]) => {
-        c.globalAlpha = a; c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.ellipse(0, 0, rx, rx * 0.24, 0, from, to); c.stroke(); });
+      [[176, 6, o[0], 0.85], [166, 5, o[1], 0.75], [157, 2.5, '#05000a', 0.7], [148, 6, o[0], 0.6], [138, 4, o[2], 0.6], [128, 2.5, o[1], 0.4]].forEach(([rx, lw, col, a]) => {
+        c.globalAlpha = a * a0; c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.ellipse(0, 0, rx, rx * Q, 0, from, to); c.stroke(); });
       c.restore();
     };
-    ring(Math.PI, Math.PI * 2);
+    ring(Math.PI, Math.PI * 2, 0.7);
     c.save(); c.shadowColor = o[1]; c.shadowBlur = 50;
-    const g = c.createRadialGradient(cx - 26, cy - 30, 8, cx, cy, rad); g.addColorStop(0, o[0]); g.addColorStop(0.65, o[1]); g.addColorStop(1, o[2]);
+    const g = c.createRadialGradient(cx - 34, cy - 36, 8, cx - 10, cy - 10, rad * 1.1); g.addColorStop(0, mix(o[0], '#ffffff', 0.35)); g.addColorStop(0.6, o[1]); g.addColorStop(1, o[2]);
     c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.fill(); c.restore();
     c.save(); c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.clip(); c.translate(cx, cy); c.rotate(tilt);
-    [[-50, 10], [-22, 6], [8, 12], [38, 7], [62, 9]].forEach(([y, hgt], k) => { c.fillStyle = k % 2 ? rgba(o[2], 0.35) : rgba(o[0], 0.25); c.fillRect(-rad, y, rad * 2, hgt); });
+    [[-62, 7, 0], [-40, 10, 1], [-16, 6, 0], [6, 12, 1], [30, 7, 0], [52, 9, 1], [72, 6, 0]].forEach(([y, hgt, k]) => {
+      const cw = Math.sqrt(Math.max(0, rad * rad - y * y));
+      c.strokeStyle = k ? rgba(mix(o[2], COOL, 0.25), 0.42) : rgba(o[0], 0.3); c.lineWidth = hgt;
+      c.beginPath(); c.ellipse(0, y, cw + 2, (cw + 2) * Q, 0, 0, Math.PI); c.stroke();
+    });
+    // the near ring's shadow on the face, just below where the ring crosses it
+    c.strokeStyle = 'rgba(8,2,20,0.42)'; c.lineWidth = 10; c.beginPath(); c.ellipse(0, 16, 160, 160 * Q, 0, 0, Math.PI); c.stroke();
+    c.rotate(-tilt);
+    const sh = c.createRadialGradient(-rad * 0.42, -rad * 0.42, rad * 0.2, -rad * 0.3, -rad * 0.3, rad * 1.8);
+    sh.addColorStop(0, 'rgba(255,255,255,0.14)'); sh.addColorStop(0.42, 'rgba(255,255,255,0)'); sh.addColorStop(0.7, rgba(COOL, 0)); sh.addColorStop(1, rgba(COOL, 0.66));
+    c.fillStyle = sh; c.fillRect(-rad, -rad, rad * 2, rad * 2);
     c.restore();
-    ring(0, Math.PI);
+    c.save(); c.strokeStyle = mix(o[0], '#ffffff', 0.6); c.lineWidth = 3; c.globalAlpha = 0.8; c.beginPath(); c.arc(cx, cy, rad - 1.5, Math.PI * 0.95, Math.PI * 1.6); c.stroke(); c.restore();
+    ring(0, Math.PI, 1);
     return;
   }
-  const rad = 100;
+  // The eclipse: a corona of fine streamers in two layers, long and short, a bright inner corona that
+  // falls off into the sky, a few red prominences standing on the limb, the disc faintly lit by
+  // earthshine rather than flat black, and one bright bead where the sun shows past the edge.
+  const rad = 100, re = rng(4242);
   c.save(); c.translate(cx, cy);
-  for (let k = 0; k < 14; k++) {
-    const a = k * Math.PI * 2 / 14 + (k % 3) * 0.2, len = rad + 40 + (k % 4) * 18;
-    c.fillStyle = rgba(o[1], 0.28); c.beginPath();
-    c.moveTo(Math.cos(a - 0.16) * rad, Math.sin(a - 0.16) * rad); c.lineTo(Math.cos(a) * len, Math.sin(a) * len); c.lineTo(Math.cos(a + 0.16) * rad, Math.sin(a + 0.16) * rad); c.fill();
+  for (let k = 0; k < 30; k++) {
+    const a = k * Math.PI * 2 / 30 + (re() - 0.5) * 0.15, len = rad + 24 + Math.pow(re(), 1.6) * 80, wd = 0.05 + re() * 0.08;
+    c.fillStyle = rgba(k % 2 ? o[1] : o[0], 0.16 + re() * 0.14); c.beginPath();
+    c.moveTo(Math.cos(a - wd) * rad, Math.sin(a - wd) * rad); c.quadraticCurveTo(Math.cos(a) * (rad + len) * 0.7, Math.sin(a) * (rad + len) * 0.7, Math.cos(a + wd * 0.3) * len, Math.sin(a + wd * 0.3) * len);
+    c.lineTo(Math.cos(a + wd) * rad, Math.sin(a + wd) * rad); c.fill();
   }
   c.restore();
-  const g = c.createRadialGradient(cx, cy, rad * 0.95, cx, cy, rad * 1.7);
-  g.addColorStop(0, rgba(o[1], 0.95)); g.addColorStop(0.35, rgba(o[2], 0.45)); g.addColorStop(1, rgba(o[2], 0));
-  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad * 1.7, 0, Math.PI * 2); c.fill();
-  c.save(); c.strokeStyle = o[0]; c.shadowColor = o[0]; c.shadowBlur = 18; c.lineWidth = 5; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke(); c.restore();
-  c.fillStyle = '#05000a'; c.beginPath(); c.arc(cx, cy, rad - 2, 0, Math.PI * 2); c.fill();
+  const g = c.createRadialGradient(cx, cy, rad * 0.95, cx, cy, rad * 1.75);
+  g.addColorStop(0, rgba(mix(o[0], '#ffffff', 0.4), 0.95)); g.addColorStop(0.12, rgba(o[1], 0.75)); g.addColorStop(0.4, rgba(o[2], 0.35)); g.addColorStop(1, rgba(o[2], 0));
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad * 1.75, 0, Math.PI * 2); c.fill();
+  c.save(); c.strokeStyle = mix(o[0], '#ffffff', 0.5); c.shadowColor = o[0]; c.shadowBlur = 18; c.lineWidth = 5; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke(); c.restore();
+  // prominences: small loops of hot gas on the limb
+  [[2.3, 9], [3.5, 6], [4.4, 11], [5.6, 7], [0.6, 5]].forEach(([a, s]) => {
+    const x = cx + Math.cos(a) * rad, y = cy + Math.sin(a) * rad;
+    c.save(); c.strokeStyle = '#ff3a6a'; c.shadowColor = '#ff3a6a'; c.shadowBlur = 10; c.lineWidth = 3;
+    c.beginPath(); c.arc(x + Math.cos(a) * s * 0.6, y + Math.sin(a) * s * 0.6, s, a + Math.PI * 0.5, a + Math.PI * 1.5, true); c.stroke(); c.restore();
+  });
+  const disc = c.createRadialGradient(cx - 20, cy - 20, 4, cx, cy, rad);
+  disc.addColorStop(0, '#120c30'); disc.addColorStop(1, '#04000a');
+  c.fillStyle = disc; c.beginPath(); c.arc(cx, cy, rad - 2, 0, Math.PI * 2); c.fill();
   c.save(); c.fillStyle = '#ffffff'; c.shadowColor = o[0]; c.shadowBlur = 24; c.beginPath(); c.arc(cx + Math.cos(-0.7) * rad, cy + Math.sin(-0.7) * rad, 9, 0, Math.PI * 2); c.fill(); c.restore();
 }
 
 // roadworks arrow board on a small trailer: a dot-matrix arrow pointing to the open lane, lit or dark
+// The arrow board (pass 12): a black 2:1 panel like a Type C board (MUTCD fig. 6F-6: at least 15
+// lamps), with the arrow made of 17 big hooded lamps along its shaft and head rather than a fine dot
+// matrix, which smeared into a blob once the board was a few units out. The panel stands on a mast
+// with braces over a small orange trailer with fenders, tyres and corner jacks.
 function drawBoard(c, w, h, dir, lit) {
   c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 62, 7, 0, 0, Math.PI * 2); c.fill();
-  c.fillStyle = '#1a1024'; c.fillRect(w / 2 - 5, 70, 10, h - 96); c.fillRect(20, h - 32, w - 40, 12);   // mast and trailer bed
-  c.fillStyle = '#ff7b00'; c.fillRect(20, h - 32, w - 40, 4);
-  [42, w - 42].forEach(x => { c.fillStyle = '#0a0612'; c.beginPath(); c.arc(x, h - 16, 11, 0, Math.PI * 2); c.fill(); });
-  c.fillStyle = '#0c0614'; rr(c, 8, 6, w - 16, 70, 6); c.fill();
-  c.strokeStyle = '#4a3a5a'; c.lineWidth = 3; rr(c, 8, 6, w - 16, 70, 6); c.stroke();
+  c.fillStyle = '#1a1024'; c.fillRect(w / 2 - 5, 70, 10, h - 96); c.fillStyle = '#3a3050'; c.fillRect(w / 2 + 1, 70, 3, h - 96);
+  c.strokeStyle = '#2a2038'; c.lineWidth = 3; line(c, [[w / 2 - 4, h - 40], [w / 2 - 28, h - 30]]); line(c, [[w / 2 + 4, h - 40], [w / 2 + 28, h - 30]]);
+  c.fillStyle = '#c85a00'; c.fillRect(18, h - 34, w - 36, 12); c.fillStyle = '#ff8a1a'; c.fillRect(18, h - 34, w - 36, 3); c.fillStyle = '#7a3000'; c.fillRect(18, h - 25, w - 36, 3);
+  [[16, h - 22], [w - 22, h - 22]].forEach(([x, y]) => { c.fillStyle = '#1a1424'; c.fillRect(x, y, 6, 14); });
+  [40, w - 40].forEach(x => { c.fillStyle = '#ff8a1a'; c.fillRect(x - 15, h - 30, 30, 4);
+    c.fillStyle = '#0a0612'; c.beginPath(); c.arc(x, h - 16, 11, 0, Math.PI * 2); c.fill(); c.fillStyle = '#3a3448'; c.beginPath(); c.arc(x, h - 16, 4.5, 0, Math.PI * 2); c.fill(); });
+  c.fillStyle = '#05020a'; rr(c, 8, 6, w - 16, 70, 5); c.fill();
+  c.strokeStyle = '#4a3a5a'; c.lineWidth = 3; rr(c, 8, 6, w - 16, 70, 5); c.stroke();
+  c.fillStyle = 'rgba(120,100,150,0.35)'; c.fillRect(11, 8, w - 22, 2);
   const px = u => dir > 0 ? 8 + u * (w - 16) : w - 8 - u * (w - 16), py = v => 6 + v * 70;
-  c.beginPath();
-  [[0.08, 0.37], [0.55, 0.37], [0.55, 0.12], [0.92, 0.5], [0.55, 0.88], [0.55, 0.63], [0.08, 0.63]].forEach(([u, v], k) => k ? c.lineTo(px(u), py(v)) : c.moveTo(px(u), py(v)));
-  c.closePath();
-  const dots = [];
-  for (let y = 13; y < 74; y += 10) for (let x = 17; x < w - 12; x += 10) dots.push([x, y, c.isPointInPath(x, y)]);
-  c.save();
-  if (lit) { c.shadowColor = '#ffb000'; c.shadowBlur = 10; }
-  dots.forEach(([x, y, on]) => { c.fillStyle = on ? (lit ? '#ffc23a' : '#3a2408') : '#1c1222'; c.beginPath(); c.arc(x, y, on ? 4.2 : 2.4, 0, Math.PI * 2); c.fill(); });
-  c.restore();
+  const L = [];
+  for (let k = 0; k < 7; k++) L.push([0.1 + k * 0.09, 0.5]);
+  for (let k = 1; k <= 4; k++) { L.push([0.88 - k * 0.075, 0.5 - k * 0.095]); L.push([0.88 - k * 0.075, 0.5 + k * 0.095]); }
+  L.push([0.88, 0.5]); L.push([0.73, 0.5]);
+  L.forEach(([u, v]) => { const x = px(u), y = py(v);
+    c.fillStyle = '#1c1426'; c.beginPath(); c.arc(x, y, 7.5, 0, Math.PI * 2); c.fill();
+    c.save(); if (lit) { c.shadowColor = '#ffb000'; c.shadowBlur = 12; } c.fillStyle = lit ? '#ffc23a' : '#3a2408'; c.beginPath(); c.arc(x, y, 5.8, 0, Math.PI * 2); c.fill(); c.restore();
+    c.fillStyle = lit ? '#fff4c8' : '#6a4a20'; c.beginPath(); c.arc(x - 1.5, y - 1.5, 2.2, 0, Math.PI * 2); c.fill(); });
 }
 
 // The finish gate: two posts just outside the road and a banner across the top. The banner sits higher
@@ -2218,17 +2708,45 @@ function themeArt(scene, i) {
       if (L.kind === 'ring' || L.kind === 'eclipse') return drawOrb(c, cx, cy, L);
       c.save(); c.shadowColor = L.orb[1]; c.shadowBlur = 60;
       let g;
-      if (L.kind === 'sun') { g = c.createLinearGradient(0, cy - rad, 0, cy + rad); g.addColorStop(0, L.orb[0]); g.addColorStop(0.55, L.orb[1]); g.addColorStop(1, L.orb[2]); }
-      else { g = c.createRadialGradient(cx - 30, cy - 30, 10, cx, cy, rad); g.addColorStop(0, L.orb[0]); g.addColorStop(0.7, L.orb[1]); g.addColorStop(1, L.orb[2]); }
+      if (L.kind === 'sun') { g = c.createLinearGradient(0, cy - rad, 0, cy + rad); g.addColorStop(0, mix(L.orb[0], '#ffffff', 0.45)); g.addColorStop(0.18, L.orb[0]); g.addColorStop(0.55, L.orb[1]); g.addColorStop(1, L.orb[2]); }
+      else { g = c.createRadialGradient(cx - 40, cy - 40, 10, cx - 10, cy - 10, rad * 1.1); g.addColorStop(0, mix(L.orb[0], '#ffffff', 0.5)); g.addColorStop(0.6, L.orb[1]); g.addColorStop(1, L.orb[2]); }
       c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.fill(); c.restore();
       if (L.kind === 'sun') {
+        // a hotter rim along the top limb, then the stripes cut out of the lower half, wider toward the bottom
+        c.save(); c.strokeStyle = mix(L.orb[0], '#ffffff', 0.6); c.lineWidth = 3; c.globalAlpha = 0.8;
+        c.beginPath(); c.arc(cx, cy, rad - 2, Math.PI * 1.12, Math.PI * 1.88); c.stroke(); c.restore();
         c.globalCompositeOperation = 'destination-out';
         let y = cy + 8, gap = 3, space = 16;
         while (y < cy + rad + 10) { c.fillRect(0, y, 360, gap); y += gap + space; gap += 1.8; space = Math.max(6, space - 2); }
         c.globalCompositeOperation = 'source-over';
       } else {
-        c.fillStyle = 'rgba(110,100,190,0.28)';
-        [[-40, -20, 22], [30, 25, 16], [10, -55, 10], [-15, 50, 13], [55, -20, 9]].forEach(([x, y, s]) => { c.beginPath(); c.arc(cx + x, cy + y, s, 0, Math.PI * 2); c.fill(); });
+        // The moon as a lit sphere (pass 12): the light from the upper left, a soft terminator into a
+        // cool shadow on the lower right, darker maria, and craters drawn the way a low sun shows them:
+        // the inner wall nearest the light in shadow, the far inner wall and the near outer rim lit.
+        const rm = rng(900 + i), dark = mix(L.orb[2], COOL, 0.35);
+        c.save(); c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.clip();
+        for (let k = 0; k < 6; k++) {
+          const a = rm() * 6.28, d = rm() * rad * 0.62, mx = cx + Math.cos(a) * d, my = cy + Math.sin(a) * d, s = 16 + rm() * 30;
+          c.fillStyle = rgba(dark, 0.3); c.beginPath();
+          for (let m = 0; m < 10; m++) { const b = m / 10 * 6.28, q = s * (0.65 + rm() * 0.55); m ? c.lineTo(mx + Math.cos(b) * q, my + Math.sin(b) * q * 0.8) : c.moveTo(mx + q, my); }
+          c.closePath(); c.fill();
+        }
+        for (let k = 0; k < 26; k++) {
+          const a = rm() * 6.28, d = Math.sqrt(rm()) * rad * 0.84, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d, s = 3.5 + Math.pow(rm(), 2.2) * 15;
+          c.save(); c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.clip();
+          c.fillStyle = rgba(dark, 0.55); c.fillRect(x - s, y - s, s * 2, s * 2);
+          c.fillStyle = rgba(L.orb[1], 0.9); c.beginPath(); c.arc(x + s * 0.32, y + s * 0.32, s * 0.82, 0, Math.PI * 2); c.fill();
+          c.restore();
+          c.strokeStyle = rgba(mix(L.orb[0], '#ffffff', 0.5), 0.75); c.lineWidth = Math.max(2.5, s * 0.22);
+          c.beginPath(); c.arc(x, y, s + 1, Math.PI * 0.95, Math.PI * 1.55); c.stroke();
+          c.strokeStyle = rgba(dark, 0.45); c.beginPath(); c.arc(x, y, s + 1, Math.PI * 1.95, Math.PI * 2.55); c.stroke();
+        }
+        const sh = c.createRadialGradient(cx - rad * 0.4, cy - rad * 0.4, rad * 0.2, cx - rad * 0.3, cy - rad * 0.3, rad * 1.75);
+        sh.addColorStop(0, 'rgba(255,255,255,0.16)'); sh.addColorStop(0.45, 'rgba(255,255,255,0)'); sh.addColorStop(0.72, rgba(COOL, 0)); sh.addColorStop(1, rgba(COOL, 0.62));
+        c.fillStyle = sh; c.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+        c.restore();
+        c.save(); c.strokeStyle = mix(L.orb[0], '#ffffff', 0.7); c.lineWidth = 3; c.globalAlpha = 0.85;
+        c.beginPath(); c.arc(cx, cy, rad - 1.5, Math.PI * 0.9, Math.PI * 1.6); c.stroke(); c.restore();
       }
     });
     // mountain ranges. The ridgelines come from midpoint displacement: start from a few random heights,
@@ -2240,7 +2758,7 @@ function themeArt(scene, i) {
     // 16-bit backgrounds split a mountain into a light side and a shadow side. A haze band of the
     // horizon glow sits along each base and a neon rim runs along each ridge.
     tex(scene, 'mtn' + i, W, 190, (c, w, h) => {
-      const SEG = 64, sky = L.sky[L.sky.length - 1][1];
+      const SEG = 64, sky = L.sky[L.sky.length - 1][1], cool = mix(L.sky[1][1], COOL, 0.3);
       const range = (amp, base, rough, col, lit, rimA, edge) => {
         let hs = [r(), r(), r(), r(), r()], jit = 0.7;
         while (hs.length <= SEG) {
@@ -2274,49 +2792,147 @@ function themeArt(scene, i) {
           for (let m = 1; m <= 5; m++) { const t = 1 - m / 6; c.lineTo(px + (sx - px) * t + (r() - 0.5) * 10, py + (sy - py) * t); }
           c.closePath(); c.fill();
         }
+        // gullies down the fall line (pass 12): darker on faces turned from the sun, lighter on faces
+        // toward it, so the rock reads as carved rather than a flat cut-out
+        if (!L.mesa) for (let k = 2; k < SEG - 1; k += 2) {
+          const [x, y] = pts[k], s = pts[k + 1][1] - pts[k - 1][1], tall = h - y; if (tall < 26) continue;
+          const toSun = (s > 0) === (x < w / 2), dn = s > 0 ? 1 : -1, len = tall * (0.25 + r() * 0.35);
+          c.globalAlpha = toSun ? 0.35 : 0.5; c.strokeStyle = toSun ? mix(lit, L.mtnEdge, 0.3) : hue(col, -0.55, cool); c.lineWidth = 2.5;
+          c.beginPath(); c.moveTo(x, y + 3); c.lineTo(x + dn * len * 0.35 + (r() - 0.5) * 6, y + len * 0.55); c.lineTo(x + dn * len * 0.55, y + len); c.stroke();
+        }
+        c.globalAlpha = 1;
+        // snow on the summits of a snowy theme, white on the sun side and blue in the shade
+        if (L.snow) {
+          const tops = Math.min(...pts.map(q => q[1])), thr = tops + (h - base - tops) * 0.45;
+          for (let k = 0; k < SEG; k++) { const [x0, y0] = pts[k], [x1, y1] = pts[k + 1]; if (Math.min(y0, y1) > thr) continue;
+            const d0 = Math.max(0, thr - y0) * 0.5 + r() * 5, d1 = Math.max(0, thr - y1) * 0.5 + r() * 5, toSun = (y1 > y0) === (x0 < w / 2);
+            poly(c, [[x0, y0], [x1, y1], [x1, y1 + d1], [x0, y0 + d0]], toSun ? '#f2f8ff' : '#9fb2e2'); }
+        }
         const g = c.createLinearGradient(0, h - base - amp * 0.45, 0, h);
         g.addColorStop(0, rgba(L.glow, 0)); g.addColorStop(1, rgba(L.glow, 0.35));
         c.fillStyle = g; c.fillRect(0, 0, w, h); c.restore();
         c.save(); c.globalAlpha = rimA; c.strokeStyle = L.mtnEdge; c.shadowColor = L.mtnEdge; c.shadowBlur = 8; c.lineWidth = 2.5; c.lineJoin = 'round';
         c.beginPath(); pts.forEach(([x, y], k) => k ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.restore();
       };
-      const farC = mix(L.mtn, sky, 0.18), midC = shade(L.mtn, 0.72), near = shade(L.mtn, 0.4);
+      const farC = mix(L.mtn, sky, 0.18), midC = hue(L.mtn, -0.3, cool), near = hue(L.mtn, -0.62, cool);
       range(178, 16, 0.64, farC, mix(farC, L.mtnEdge, 0.38), 0.35, 0.8);
       range(118, 4, 0.66, midC, mix(midC, L.mtnEdge, 0.33), 0.55, 1.2);
       range(48, 0, 0.68, near, mix(near, L.mtnEdge, 0.25), 0.75, 1.6);
     });
-    // city skyline
+    // City skyline (pass 12), built the way Slynyrd builds pixel cities: simple boxes in a 3/4 view,
+    // in three rows. Each tower shows its front and the side that faces the middle of the screen, where
+    // the sun or moon is, so that side and the roof edges catch its light as a warm rim while the
+    // fronts stand in a cool shade, lighter at the top where the sky reaches them and hazed with the
+    // horizon glow at the foot. The back row is lighter and nearer the sky colour, the front row
+    // darker with bigger windows. Roofs vary (a flat roof with plant, setbacks, a spire, a slanted
+    // crown, a pyramid cap), lit windows come in runs along a floor the way offices are lit, unlit
+    // ones catch a little sky, and the nearer rows carry neon signs and billboards.
     const cityH = L.cityH ?? 1;
     tex(scene, 'city' + i, W, Math.round(200 * Math.max(1, cityH)), (c, w, h) => {
-      let x = 40;
-      while (x < w - 40) {
-        const bw = 16 + r() * 34, mid = 1 - Math.abs(x + bw / 2 - w / 2) / (w / 2);
-        const bh = (30 + mid * mid * 130 + r() * 30) * cityH;
-        c.fillStyle = L.city; c.fillRect(x, h - bh, bw, bh);
-        for (let wy = h - bh + 6; wy < h - 4; wy += 7) for (let wx = x + 3; wx < x + bw - 3; wx += 6)
-          if (r() < 0.28) { c.fillStyle = L.win[Math.floor(r() * L.win.length)]; c.globalAlpha = 0.45 + r() * 0.55; c.fillRect(wx, wy, 3, 3); }
-        c.globalAlpha = 1;
-        if (r() < 0.35) { c.save(); c.strokeStyle = L.win[0]; c.shadowColor = L.win[0]; c.shadowBlur = 8; c.lineWidth = 2;
-          c.beginPath(); c.moveTo(x, h - bh); c.lineTo(x + bw, h - bh); c.stroke(); c.restore(); }
-        if (bh > 120 && r() < 0.6) { c.fillStyle = L.city; c.fillRect(x + bw / 2 - 1, h - bh - 22, 2, 22);
-          c.save(); c.fillStyle = '#ff3355'; c.shadowColor = '#ff3355'; c.shadowBlur = 8; c.fillRect(x + bw / 2 - 2, h - bh - 24, 4, 4); c.restore(); }
-        x += bw + 1 + r() * 4;
-      }
+      const sky = L.sky[L.sky.length - 2][1], cool = mix(L.sky[1][1], COOL, 0.4), key = mix(mix(L.orb[1], L.orb[2], 0.35), L.glow, 0.25), CXc = w / 2;
+      const ROWS = [
+        { sky: 0.26, win: 3, fl: 6, side: 0.2, tall: 1 },
+        { sky: 0.1, win: 4, fl: 7, side: 0.28, tall: 0.6 },
+        { sky: 0, win: 4, fl: 8, side: 0.34, tall: 0.3 }
+      ];
+      const glowLine = (col, a, lw, pts) => { c.save(); c.globalAlpha = a; c.strokeStyle = col; c.lineWidth = lw; line(c, pts); c.restore(); };   // no blur: a blur per line doubled the time to draw a theme
+      // one box: front face, the side face toward the middle, windows, the rim light
+      const box = (x, bw, top, bot, R, roofPts) => {
+        const toC = x + bw / 2 < CXc ? 1 : -1, off = Math.min(1, Math.abs(x + bw / 2 - CXc) / (w / 2));
+        const sw = Math.round(bw * R.side * off), base = mix(L.city, sky, R.sky);
+        const fg = c.createLinearGradient(0, top, 0, bot);
+        fg.addColorStop(0, hue(base, 0.12, cool, key)); fg.addColorStop(0.35, hue(base, -0.15, cool)); fg.addColorStop(0.85, hue(base, -0.3, cool)); fg.addColorStop(1, mix(base, L.glow, 0.3));
+        c.fillStyle = fg; c.fillRect(x, top, bw, bot - top);
+        const sx = toC > 0 ? x + bw : x - sw;
+        if (sw >= 3) {
+          const sg = c.createLinearGradient(0, top, 0, bot);
+          sg.addColorStop(0, hue(mix(base, L.orb[1], 0.3), 0.35, cool, key)); sg.addColorStop(0.6, hue(mix(base, L.orb[2], 0.18), 0.05, cool, key)); sg.addColorStop(1, mix(base, L.glow, 0.4));
+          c.fillStyle = sg; c.fillRect(sx, top + 2, sw, bot - top - 2);
+        }
+        // windows: lit in runs along a floor, a few strays, the unlit ones catching the sky
+        const ws = R.win, cs = ws + 3;
+        for (let wy = top + 6; wy < bot - 5; wy += R.fl) {
+          const run = r() < 0.38, a = Math.floor(r() * bw / cs), len = 1 + Math.floor(r() * 5), col = L.win[Math.floor(r() * L.win.length)];
+          for (let n = 0, wx = x + 3; wx < x + bw - ws - 1; wx += cs, n++) {
+            const lit = (run && n >= a && n < a + len && r() < 0.88) || r() < 0.05;
+            if (lit) { c.fillStyle = col; c.globalAlpha = 0.7 + r() * 0.3; c.fillRect(wx, wy, ws, ws); }
+            else { c.fillStyle = sky; c.globalAlpha = 0.1 + 0.12 * (1 - (wy - top) / (bot - top)); c.fillRect(wx, wy, ws, ws); }
+          }
+          if (sw >= 6) for (let wx = sx + 2; wx < sx + sw - 3; wx += ws + 2) {
+            c.fillStyle = r() < 0.18 ? col : key; c.globalAlpha = c.fillStyle === key ? 0.12 : 0.65; c.fillRect(wx, wy, Math.max(2, ws - 1), ws);
+          }
+          c.globalAlpha = 1;
+        }
+        // rim light: the roof edge and the corner toward the light
+        const cx0 = toC > 0 ? x + bw + (sw >= 3 ? sw : 0) : x - (sw >= 3 ? sw : 0);
+        glowLine(key, 0.7, 2.5, roofPts || [[x, top], [x + bw, top]]);
+        if (sw >= 3) glowLine(key, 0.45, 2.5, [[sx, top + 2], [sx + sw, top + 2]]);
+        glowLine(key, 0.4, 2.5, [[cx0, top + 3], [cx0, bot - 10]]);
+      };
+      const tower = (x, bw, bh, R) => {
+        const bot = h, top = h - bh, typ = R.tall < 0.5 ? 1 : r();
+        if (typ < 0.22 && bh > 70) {             // setbacks: two or three tiers, each narrower
+          const t1 = top + bh * 0.42, t2 = top + bh * 0.2;
+          box(x, bw, t1, bot, R); box(x + bw * 0.15, bw * 0.7, t2, t1 + 1, R);
+          if (bh > 110) box(x + bw * 0.3, bw * 0.4, top, t2 + 1, R); else box(x + bw * 0.3, bw * 0.4, top + bh * 0.1, t2 + 1, R);
+        } else if (typ < 0.4 && bh > 90) {      // a spire: a narrow top section and a mast with a beacon
+          box(x, bw, top + 26, bot, R); box(x + bw * 0.3, bw * 0.4, top, top + 27, R);
+          c.fillStyle = hue(L.city, -0.2, cool); c.fillRect(x + bw / 2 - 1.5, top - 26, 3, 26);
+          c.save(); c.fillStyle = '#ff3355'; c.shadowColor = '#ff3355'; c.shadowBlur = 8; c.fillRect(x + bw / 2 - 2.5, top - 29, 5, 5); c.restore();
+        } else if (typ < 0.55 && bh > 50) {      // a slanted crown, high on the side toward the middle
+          const toC = x + bw / 2 < CXc ? 1 : -1, d = Math.min(bw * 0.45, 22), hiX = toC > 0 ? x + bw : x;
+          box(x, bw, top + d, bot, R);
+          const base = mix(L.city, sky, R.sky);
+          poly(c, toC > 0 ? [[x, top + d], [x + bw, top], [x + bw, top + d + 1], [x, top + d + 1]] : [[x, top], [x + bw, top + d], [x + bw, top + d + 1], [x, top + d + 1]], hue(base, 0.1, cool, key));
+          glowLine(key, 0.7, 2.5, toC > 0 ? [[x, top + d], [hiX, top]] : [[hiX, top], [x + bw, top + d]]);
+        } else if (typ < 0.66 && bw > 24 && bh > 50) {   // a pyramid cap, its sunward half lit
+          const ph = Math.min(30, bw * 0.6), base = mix(L.city, sky, R.sky), toC = x + bw / 2 < CXc ? 1 : -1;
+          box(x, bw, top + ph, bot, R);
+          poly(c, [[x, top + ph + 1], [x + bw / 2, top], [x + bw, top + ph + 1]], hue(base, -0.1, cool));
+          poly(c, toC > 0 ? [[x + bw / 2, top], [x + bw, top + ph + 1], [x + bw / 2, top + ph + 1]] : [[x + bw / 2, top], [x, top + ph + 1], [x + bw / 2, top + ph + 1]], hue(base, 0.3, cool, key));
+          glowLine(key, 0.7, 2.5, toC > 0 ? [[x + bw / 2, top], [x + bw, top + ph]] : [[x + bw / 2, top], [x, top + ph]]);
+        } else {                                  // a flat roof with plant on it
+          box(x, bw, top, bot, R);
+          const base = mix(L.city, sky, R.sky);
+          for (let k = 0, n = 1 + Math.floor(r() * 2); k < n; k++) { const ux = x + 3 + r() * (bw - 12), uw = 5 + r() * 6;
+            c.fillStyle = hue(base, -0.1, cool); c.fillRect(ux, top - 5, uw, 5); c.fillStyle = hue(base, 0.4, cool, key); c.fillRect(ux, top - 5, uw, 1.5); }
+          if (bh > 110 && r() < 0.6) { c.save(); c.fillStyle = '#ff3355'; c.shadowColor = '#ff3355'; c.shadowBlur = 8; c.fillRect(x + bw / 2 - 2.5, top - 9, 5, 5); c.restore(); }
+        }
+      };
+      const sign = (x, bw, bh, front) => {
+        const col = front ? (L.win[1] || L.rim) : L.rim;
+        c.save(); c.shadowColor = col; c.shadowBlur = 10;
+        if (r() < 0.5) {   // a vertical sign down the front corner, with dark breaks for letters
+          const sx = x + (r() < 0.5 ? 2 : bw - 8), sy = h - bh + 10, sl = Math.min(bh - 20, 60);
+          c.fillStyle = col; c.fillRect(sx, sy, 6, sl); c.shadowBlur = 0; c.fillStyle = 'rgba(10,0,20,0.8)'; for (let y = sy + 7; y < sy + sl - 3; y += 9) c.fillRect(sx + 1.5, y, 3, 3);
+        } else {           // a billboard on the roof, on two legs
+          const bwd = Math.min(bw * 0.9, 40), bx = x + (bw - bwd) / 2, by = h - bh - 18;
+          c.fillStyle = hue(L.city, -0.2, cool); c.fillRect(bx + 4, by + 10, 2.5, 8); c.fillRect(bx + bwd - 6, by + 10, 2.5, 8);
+          c.fillStyle = col; c.fillRect(bx, by, bwd, 11); c.shadowBlur = 0; c.fillStyle = 'rgba(10,0,20,0.55)'; c.fillRect(bx + 3, by + 4, bwd - 6, 3);
+        }
+        c.restore();
+      };
+      // lay out each row, then draw the left half left to right and the right half right to left,
+      // so a nearer-the-middle tower hides the side face of the one beside it
+      const row = (R, x0, x1, bwMin, bwVar, hFn, gap) => {
+        const list = []; let x = x0;
+        while (x < x1) { const bw = bwMin + r() * bwVar, mid = 1 - Math.abs(x + bw / 2 - CXc) / CXc; list.push([x, bw, hFn(mid) * cityH]); x += bw + gap + r() * 4; }
+        list.filter(b => b[0] + b[1] / 2 < CXc).forEach(b => tower(b[0], b[1], b[2], R));
+        list.filter(b => b[0] + b[1] / 2 >= CXc).reverse().forEach(b => tower(b[0], b[1], b[2], R));
+        return list;
+      };
+      row(ROWS[0], 40, w - 40, 16, 32, m => 30 + m * m * 130 + r() * 30, 1);
+      row(ROWS[1], 20, w - 20, 20, 26, m => 18 + m * 46 + r() * 22, 3).forEach(b => r() < 0.22 && sign(b[0], b[1], b[2], false));
+      row(ROWS[2], 0, w, 26, 34, () => 8 + r() * 18, 2).forEach(b => r() < 0.18 && b[2] > 14 && sign(b[0], b[1], b[2], true));
     });
     // roadside trees: four shapes per theme, palms unless the theme has cacti or pines. The keys stay
     // palmA to palmD whatever is drawn, so the scenery code never needs to know.
     PALMS.forEach((p, j) => tex(scene, p.k + i, 320, 340, (c, w, h) =>
       L.flora === 'cactus' ? drawCactus(c, w, h, L, j, r) : L.flora === 'pine' ? drawPine(c, w, h, L, j, r) : drawPalm(c, w, h, L, p, r)));
-    // desert scrub in the same plant palette as the palms, lit on top
-    tex(scene, 'bush' + i, 130, 64, (c, w, h) => {
-      const P = L.plant, blobs = []; for (let k = 0; k < 9; k++) blobs.push([18 + r() * (w - 36), h - 8 - r() * 26, 8 + r() * 14]);
-      c.fillStyle = P.leaf[0]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill(); });
-      c.fillRect(8, h - 14, w - 16, 14);
-      c.fillStyle = P.leaf[1]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x - 1, y - s * 0.35, s * 0.6, 0, Math.PI * 2); c.fill(); });
-      if (L.snow) { c.fillStyle = '#dceaff'; blobs.forEach(([x, y, s]) => { c.beginPath(); c.ellipse(x, y - s * 0.62, s * 0.72, s * 0.34, 0, 0, Math.PI * 2); c.fill(); }); }
-      c.save(); c.strokeStyle = P.leaf[2]; c.shadowColor = P.leaf[2]; c.shadowBlur = 6; c.lineWidth = 2.4;
-      blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, Math.PI * 1.15, Math.PI * 1.75); c.stroke(); }); c.restore();
-    });
+    // roadside shrubs in the plant palette (pass 12): a palm theme gets a leafy shrub, a desert theme
+    // an agave, a pine theme a snowy juniper. Drawn for the left side of the road like the trees, so
+    // the key light is on the right (the road side, toward the sun) and the rim light on the left.
+    tex(scene, 'bush' + i, 130, 64, (c, w, h) => drawShrub(c, w, h, L, r));
     // wet-road reflection of the sun or moon: a narrow column that fades out well before the car.
     // It used to be a wide sheet of orange bands down most of the road, which looked like barriers
     // and hid the cones coming out of the distance, so it has no hard edges or stripes now.
@@ -2356,8 +2972,6 @@ function makeArt(scene) {
 
   Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
     Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
-  Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, 300, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
   // every playable car side on, nose to the right, for the garage
   CARS.forEach(car => tex(scene, 'side_' + car.id, SIDE.w, SIDE.h, (c, w, h) => drawSide(c, w, h, car.spec)));
   // shooting star, chrome logo, CRT scanlines and vignette
@@ -2391,22 +3005,47 @@ function makeArt(scene) {
     drop(8, 32, '#ff2a6d'); drop(5.5, 22, '#ff9a3c'); drop(3, 12, '#fff6c0');
   });
   tex(scene, 'puff', 40, 40, (c) => { const g = c.createRadialGradient(20, 20, 2, 20, 20, 19); g.addColorStop(0, 'rgba(255,225,255,0.75)'); g.addColorStop(1, 'rgba(255,200,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 40, 40); });
-  tex(scene, 'cone', 70, 90, (c, w, h) => {
-    c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 30, 6, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#b84d00'; rr(c, 6, h - 14, w - 12, 9, 2); c.fill();
-    c.save(); c.beginPath(); c.moveTo(w / 2 - 4, 6); c.lineTo(w / 2 + 4, 6); c.lineTo(w - 14, h - 13); c.lineTo(14, h - 13); c.closePath();
-    c.shadowColor = '#ff7b00'; c.shadowBlur = 14; c.fillStyle = '#ff7b00'; c.fill(); c.clip();
-    c.shadowBlur = 0; c.fillStyle = '#fff4e8'; c.fillRect(0, 32, w, 9); c.fillRect(0, 54, w, 9); c.restore();
-  }, true);
-  tex(scene, 'barrier', 160, 92, (c, w, h) => {
-    c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 72, 7, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#1a1024'; c.fillRect(20, 40, 8, h - 44); c.fillRect(w - 28, 40, 8, h - 44);
-    c.save(); rr(c, 6, 30, w - 12, 26, 3); c.clip(); c.fillStyle = '#f4f0ff'; c.fillRect(0, 0, w, h);
-    c.fillStyle = '#ff2a4d'; for (let x = -30; x < w; x += 30) { c.beginPath(); c.moveTo(x, 56); c.lineTo(x + 15, 56); c.lineTo(x + 41, 30); c.lineTo(x + 26, 30); c.closePath(); c.fill(); }
+  // A traffic cone (pass 12), shaded as a cone lit from behind and above: the side toward the middle
+  // of the road catches the light, the edges turn away into shadow, a hot streak runs down the lit
+  // side, and the two white bands are shaded the same way, with a glint.
+  // The square base shows its lit top and its shaded front.
+  tex(scene, 'cone', 72, 96, (c, w, h) => {
+    const O = '#ff7b00';
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 31, 6, 0, 0, Math.PI * 2); c.fill();
+    poly(c, [[8, h - 16], [w - 8, h - 16], [w - 4, h - 12], [4, h - 12]], hue(O, 0.25));
+    c.fillStyle = hue(O, -0.55); c.fillRect(4, h - 12, w - 8, 7);
+    c.fillStyle = hue(O, -0.25); c.fillRect(w * 0.45, h - 12, w * 0.3, 7);
+    c.save(); c.beginPath(); c.moveTo(w / 2 - 4, 6); c.lineTo(w / 2 + 4, 6); c.lineTo(w - 13, h - 15); c.lineTo(13, h - 15); c.closePath();
+    c.shadowColor = O; c.shadowBlur = 14; c.fillStyle = O; c.fill(); c.clip(); c.shadowBlur = 0;
+    const across = (col, y0, y1) => { const g = c.createLinearGradient(13, 0, w - 13, 0);
+      g.addColorStop(0, hue(col, -0.6)); g.addColorStop(0.28, hue(col, -0.25)); g.addColorStop(0.55, col); g.addColorStop(0.7, hue(col, 0.55)); g.addColorStop(0.86, hue(col, 0.1)); g.addColorStop(1, hue(col, -0.4));
+      c.fillStyle = g; c.fillRect(0, y0, w, y1 - y0); };
+    across(O, 0, h); across('#f4eef8', 32, 42); across('#f4eef8', 55, 64);
+    c.fillStyle = 'rgba(255,250,235,0.85)'; c.fillRect(w * 0.6, 34, 3, 6); c.fillRect(w * 0.62, 57, 3, 5);
     c.restore();
-    c.save(); c.fillStyle = '#ffb400'; c.shadowColor = '#ffb400'; c.shadowBlur = 18;
-    c.beginPath(); c.arc(w / 2, 20, 9, 0, Math.PI * 2); c.fill(); c.restore();
   }, true);
+  // Type III barricade (MUTCD 6F.68, pass 12): three rails of orange and white stripes sloping at 45
+  // degrees, on two legs with feet, and a flashing amber lamp on each end of the top rail. Each rail
+  // shows a lit top edge and a shadow under it. 'barrier' has the lamps lit, 'barrierO' dark; place()
+  // flashes them.
+  [['barrier', true], ['barrierO', false]].forEach(([key, lit]) => tex(scene, key, 168, 112, (c, w, h) => {
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 76, 7, 0, 0, Math.PI * 2); c.fill();
+    [30, w - 30].forEach(x => { c.fillStyle = '#2a2238'; c.fillRect(x - 5, 26, 10, h - 34); c.fillStyle = '#5a5070'; c.fillRect(x + 1, 26, 3, h - 34);
+      c.fillStyle = '#1c1628'; c.fillRect(x - 16, h - 12, 32, 6); c.fillStyle = '#4a4260'; c.fillRect(x - 16, h - 12, 32, 2); });
+    [[30, 18], [56, 16], [80, 16]].forEach(([y, rh]) => {
+      c.save(); rr(c, 6, y, w - 12, rh, 2); c.clip(); c.fillStyle = '#f4f0ff'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#ff6a10'; for (let x = -40; x < w; x += 28) { c.beginPath(); c.moveTo(x, y + rh); c.lineTo(x + 14, y + rh); c.lineTo(x + 14 + rh, y); c.lineTo(x + rh, y); c.closePath(); c.fill(); }
+      const g = c.createLinearGradient(0, y, 0, y + rh); g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(0.25, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(40,10,60,0.35)');
+      c.fillStyle = g; c.fillRect(0, y, w, rh); c.restore();
+      c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(8, y + rh, w - 16, 3);
+    });
+    [30, w - 30].forEach(x => {
+      c.fillStyle = '#1a1424'; c.fillRect(x - 6, 14, 12, 14);
+      c.save(); if (lit) { c.shadowColor = '#ffb400'; c.shadowBlur = 18; } c.fillStyle = lit ? '#ffb400' : '#6a4208';
+      c.beginPath(); c.arc(x, 13, 8, 0, Math.PI * 2); c.fill(); c.restore();
+      c.fillStyle = lit ? '#fff2b8' : '#a07020'; c.beginPath(); c.arc(x - 2, 11, 3, 0, Math.PI * 2); c.fill();
+    });
+  }, true));
   // arrow board frames: lit and dark for each direction, flashed by the scene
   [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
     tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
@@ -2924,6 +3563,7 @@ class Drive extends Phaser.Scene {
     const news = n === TRUCK_FROM ? '\nNEW  TRUCKS' : n === CUT_FROM ? '\nNEW  CARS CUT IN' : '';
     const apply = () => {
       this.applyTheme(i);
+      if (n >= TRUCK_FROM) truckFrames(this);
       this.lvlT.setText('LEVEL ' + (n + 1) + '  ' + L.name);
       const f = this.secrets, k = this.secretNext || (f.length && Math.random() < SECRETS.chance ? f[Math.floor(Math.random() * f.length)] : 0);
       this.secretNext = 0;
@@ -2950,6 +3590,7 @@ class Drive extends Phaser.Scene {
   // traffic drives away from the camera, so it closes at only c of road speed. fx draws its tail light
   // trails and turn signal on top of it.
   addCar(name, li, z, c) {
+    if (TRUCKS[name]) truckFrames(this);
     const o = this.addObj('t_' + name + 'C', LANES[li], z, 'hazard', 0.98);
     o.car = name; o.c = c; o.fx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
     o.spr.once(Phaser.GameObjects.Events.DESTROY, () => o.fx.destroy());
@@ -2976,7 +3617,7 @@ class Drive extends Phaser.Scene {
         if (truck) o.moved = true;   // trucks keep to their lane
         else if (Math.random() < R.cut) o.cut = true;
       }
-      else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1);
+      else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1).flash = r >= 0.42;
     }
     const tl = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR + 3, 1, null, false));
     if (tl !== undefined && Math.random() < 0.5) {
@@ -3041,6 +3682,9 @@ class Drive extends Phaser.Scene {
       if (o.spr.texture.key !== key) o.spr.setTexture(key); }
     // the arrow board flashes: lit for two beats of 250 ms, dark for one
     if (o.works) { const key = 'arrow' + (o.works > 0 ? 'R' : 'L') + (Math.floor(this.time.now / 250) % 3 === 2 ? 'o' : '');
+      if (o.spr.texture.key !== key) o.spr.setTexture(key); }
+    // a barricade's lamps flash, each barricade on its own phase
+    if (o.flash) { const key = Math.floor(this.time.now / 380 + o.bob) % 2 ? 'barrierO' : 'barrier';
       if (o.spr.texture.key !== key) o.spr.setTexture(key); }
     // lift and kx belong to the hit and pickup tweens; the tweens never touch x/y directly
     // because this runs after them every frame and would overwrite them
@@ -3189,9 +3833,25 @@ class Drive extends Phaser.Scene {
       const s = 1 / z, y = HY + D * s;
       g.lineStyle(Math.max(2, 4 * s), t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.lineBetween(0, y, W, y);
     }
-    // road surface
-    g.fillStyle(t.road, 0.94);
-    g.fillPoints([{ x: CX - RW * sF, y: yF }, { x: CX + RW * sF, y: yF }, { x: CX + RW * 1.4, y: HY + D * 1.4 }, { x: CX - RW * 1.4, y: HY + D * 1.4 }], true);
+    // Road surface (pass 12): bands across the asphalt, alternately a shade lighter and darker, that
+    // move with the distance driven, the speed cue every pseudo-3D racer paints on its road (Lou's
+    // Pseudo 3D Page); toward the horizon the asphalt takes on the horizon glow, as everything far
+    // away does. Each band is its own trapezoid, so bands land exactly where the dashes and hazards are.
+    const glowI = parseInt(t.glow.slice(1), 16), SL = 1.6, near = 1 / 1.4;
+    const band = (z0, z1, x0, x1, col) => { const sa = 1 / z0, sb = 1 / z1, ya = HY + D * sa, yb = HY + D * sb; g.fillStyle(col, 1);
+      g.fillPoints([{ x: CX + x0 * sb, y: yb }, { x: CX + x1 * sb, y: yb }, { x: CX + x1 * sa, y: ya }, { x: CX + x0 * sa, y: ya }], true); };
+    for (let n = Math.floor((near + this.dist) / SL); ; n++) {
+      const za = Math.max(near, n * SL - this.dist), zb = Math.min(ZFAR, (n + 1) * SL - this.dist); if (za >= ZFAR) break;
+      const hz = Math.pow(Math.min(1, Math.max(0, ((za + zb) / 2 - 3) / (ZFAR - 3))), 0.7) * 0.3;
+      band(za, zb, -RW, RW, mixI(n % 2 ? liftI(t.road, 0.075) : t.road, glowI, hz));
+    }
+    // rumble strips inside both edges: short blocks in the edge colour and a pale one, to about 20
+    // units out (further away they would only shimmer)
+    const RS = SL / 2, rA = mixI(t.edge, t.road, 0.38), rB = mixI(liftI(t.dash, 0.4), t.road, 0.45);
+    for (let n = Math.floor((near + this.dist) / RS); ; n++) {
+      const za = Math.max(near, n * RS - this.dist), zb = (n + 1) * RS - this.dist; if (za >= 20) break;
+      const col = n % 2 ? rA : rB; band(za, zb, -RW * 0.985, -RW * 0.9, col); band(za, zb, RW * 0.9, RW * 0.985, col);
+    }
     // faint glow down the middle of the road under the reflection
     [[26, 0.05], [8, 0.08]].forEach(([w, a]) => {
       g.fillStyle(t.dash, a);
@@ -3212,6 +3872,13 @@ class Drive extends Phaser.Scene {
       [-RW / 3, RW / 3].forEach(X => g.fillPoints([
         { x: CX + X * s0 - 5 * s0, y: y0 }, { x: CX + X * s0 + 5 * s0, y: y0 },
         { x: CX + X * s1 + 5 * s1, y: y1 }, { x: CX + X * s1 - 5 * s1, y: y1 }], true));
+    }
+    // a raised reflector in the middle of each gap, catching the headlights
+    g.fillStyle(liftI(t.dash, 0.55), 1);
+    for (let k = 0; k < ZFAR / 2.4 + 1; k++) {
+      const z = 2.3 + k * 2.4 - off2; if (z < 0.75 || z > 16) continue;
+      const s = 1 / z, y = HY + D * s, q = Math.max(2, 6 * s);
+      [-RW / 3, RW / 3].forEach(X => g.fillRect(CX + X * s - q / 2, y - q * 0.6, q, q * 0.6));
     }
   }
 

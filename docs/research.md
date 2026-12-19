@@ -447,3 +447,374 @@ Sources:
 - Horizon line and reflections: https://www.carbodydesign.com/archive/2008/09/12-quick-rendering-photoshop-tutorial/8/, https://www.theautopian.com/our-pro-designer-teaches-you-how-to-make-your-car-sketching-even-better/ (search summaries)
 - Shading a car drawing: https://www.drawingforall.net/how-to-draw-a-car-side-view/, https://design.tutsplus.com/tutorials/how-to-create-a-side-view-concept-car--psd-5001 (search summaries)
 - Pixel art outlines and anti-aliasing: https://lospec.com/articles/pixel-art-outlines, https://lospec.com/articles/pixel-art-outlines-part-2-using-color, https://pixelparmesan.com/anti-aliasing-fundamentals-for-pixel-artists (search summaries)
+
+# Pass 10: why the music sounds cartoonish, and how it could hit hard
+
+2026-12-19. Ryan likes the songs but finds them a bit cartoonish, and wants the music to go hard: the thing people notice about the game. This pass is research and measurement only. No song or synth has changed, and nothing will until Ryan picks a direction. Pages marked "read" I read in full; "search summary" means the point comes from search results and is less certain. Several sources are plugin vendors or tutorial sites, and they are marked as such.
+
+## How the records were made
+
+Drums. From 1980 on, the drum machines on these records played recordings of real drums. The Linn LM-1 (1980) held twelve 8-bit samples of acoustic drums, each tunable, and the LinnDrum followed in 1982 (Wikipedia, search summary). The TR-909 used samples for its hi-hats and cymbals; Roland's own history says engineer Atsushi Hoshiai sampled the hi-hats from his own kit (search summary). The TR-808 was analog: its hats, cymbal and cowbell filter and envelope one shared bank of six square-wave oscillators tuned to inharmonic intervals, which is where the metallic tone comes from (search summary of Wikipedia and Sound on Sound). MusicRadar calls the LinnDrum the first digital drum machine, "featuring samples of sounds rather than synth emulations" (read).
+
+Attack Magazine's synthwave beat (2015, read) is built the same way. The kick is a sample from a cheap early-90s drum machine with a little non-linear (gated) reverb. The snare is a Sequential DrumTraks sample pitched down "for a fatter tone", then saturated. Closed hats run in 16ths with velocity changes, the open hat comes once a bar, the claps are saturated too, and a limiter sits on the drum bus. Tempo 95 to 115, no swing.
+
+Synths. Synthwave production guides keep naming the same few things: detuned saws, chorus, a touch of tape saturation on buses, and small irregular pitch movement like tape wow (search summaries). That last one is real enough that Sequential put a control for it on a current analog synth: the Prophet-6's "Slop", oscillator tuning instability "from subtle to extreme" (Sequential product page, search summary). The huge stacked-saw sound people now associate with synthwave is later than the 80s: the supersaw came with Roland's JP-8000 in 1997, seven saws with a Detune fader and a Mix fader, and was the trance sound before synthwave took it up (Perfect Circuit, read).
+
+The FM bell is period-correct. MusicRadar calls the DX7 "perhaps THE 80s defining sound", for its bells, chimes and electric pianos (read).
+
+Tape. Sound on Sound puts most of what people call analogue warmth down to soft saturation in tape and other non-linear stages, and splits tape speed wobble into drift (under 0.1 Hz), wow (0.1 to 10 Hz) and flutter (10 to 100 Hz). Tape also compresses softly as it is pushed harder (search summaries; the sources disagree on which harmonics tape adds).
+
+## What makes darksynth heavy
+
+Pass 5 already has Wikipedia's account of darksynth turning from Miami Vice brightness toward John Carpenter and Goblin horror scores. Carpenter's own scoring was ostinato-driven: Halloween's theme repeats one figure in 5/4 accented 3, 3, 2, 2, and he called his approach a cheap but effective way to score (Berklee and an academic paper, search summary). Repetition carries the menace, not the harmony.
+
+From interviews (search summaries): Perturbator works mostly in software, emulations of the OB-X and CS-80 shaped to taste, and for Lustful Sacraments had to unlearn stacking too many layers. Bandcamp described his New Model EP as bass "drowned in distortion" over tight, fast beats. Carpenter Brut starts every track with a drum track and a synth loop in Ableton, mostly with Arturia and Korg plugins.
+
+The production guides for the style (LoudFoundry and a fan site, both weak sources) agree on distorted, sustained bass (reese or FM basses through saturators), Linn, DMX, 808 or 909 kits with big gated snares, tom fills and impact hits, bass and pads sidechained to the kick, and an arrangement that goes intro, motif, escalation, a heavier drop, breakdown.
+
+The reese bass is two or more detuned saws in unison, often with chorus. It is named after Kevin Saunderson's 1988 record as Reese, "Just Want Another Chance" (Native Instruments, Splice and LANDR, search summary).
+
+Distortion and chords: a distorted chord creates new tones at the sums and differences of its notes. For a root and fifth those land consonant; thirds turn rough. That is why distorted guitars play power chords, and Pete Townshend is quoted avoiding thirds in loud chords for this reason (Lilja's paper on heavy metal harmony and guitar sites, search summary). A distorted synth riff should play roots, fifths and octaves.
+
+## Harmony and melody
+
+Motifkit's synthwave chord guide (a vendor page, read) argues the genre keeps plain minor triads and gets its colour from one borrowed chord: Dorian's major IV (hopeful), harmonic minor's major V (the chase), or Phrygian's flat II (menace). Its point that a minor v cruises and a major V chases is the same leading-tone pull pass 5 and pass 7 used. It also says the genre's density comes from the arrangement and the sounds (a wide detuned pad, an eighth-note bass, a gated snare), not from chord extensions, and suggests a sus2 rather than a seventh when a chord needs more.
+
+## Phone speakers
+
+Ryan hears the game on his Pixel's speaker, so this matters more than any mix advice written for studio monitors.
+
+- Jie Yang (Tencent, on Audiokinetic's blog, 2019, read) measured four phones. The Android phones' output starts rising from about 220 Hz and rolls off from 1 kHz upward; the most sensitive points were 220, 500, 1k, 2.5k and 3.5k Hz. Content mastered louder than about -12 LKFS did not play louder, because every phone runs an automatic gain control that acts as a compressor and limiter, and he found -16 LKFS near the practical maximum. Above that, "only sharper sounds can be perceived as louder".
+- A speaker patent puts it more bluntly: small portable devices cannot produce significant output below about 250 Hz (search summary).
+- The ear fills in a missing fundamental from its harmonics, which is how bass enhancers for small speakers work: they generate harmonics of the bass with a non-linear stage, since the speaker can play those (several patents, search summary).
+
+## What Web Audio costs
+
+- At 48 kHz the audio thread has about 3 ms for each 128-sample block, for every node and worklet (Mozilla Hacks, search summary).
+- Hongchan Choi, who leads Chrome's Web Audio team, warns that creating too many nodes at once puts pressure on the renderer, since nodes are garbage-collected objects (W3C workshop talk, read).
+- MDN (read): an AudioBufferSourceNode plays once, but these nodes "are very inexpensive to create" and the buffer can be reused for every play. An OfflineAudioContext renders a graph "as fast as it can" into a buffer instead of to the speakers.
+
+Put together: a sound that is the same every time, like a drum hit, can be built once at load with as much processing as it needs, then played for the price of one node per hit.
+
+## What our music does now
+
+From the code (`Music` in index.html):
+
+| Part | How it is made |
+|---|---|
+| Kick | a sine falling from 170 to 48 Hz in 120 ms with a 0.38 s decay, plus 12 ms of white noise above 2.5 kHz for the click |
+| Snare | white noise through a 700 Hz highpass and a 1.9 kHz bandpass, plus a triangle wave falling from 190 to 150 Hz, into the gated room |
+| Hats, crash | white noise above 6.5 kHz (hats) or 4.5 kHz (crash) |
+| Toms | sine sweeps |
+| Bass | a saw and a square 10 cents apart through a resonant lowpass that opens on the note and closes to 150 Hz within 160 ms |
+| Pads | two saws per chord tone, 18 cents apart, through the stereo chorus |
+| Leads | two oscillators 14 cents apart through a fixed lowpass (the brass patch opens it on each note); 37 songs saw, 26 square, 3 triangle, 1 sine; 12 distorted |
+| Hooks | 29 songs on the two-operator FM bell, 22 on the pluck, 16 on the stab |
+| Saturation | only the 12 distorted leads; the master has a gentle compressor (-16 dB, 3.5:1) |
+
+Every note is exactly in tune and every hit identical. The timing is dead on the grid, which is normal for the genre (Attack's beat has no swing either).
+
+The chorus melodies are not busy: the median is 3.6 notes a bar (2.2 to 5.2 across the 67 songs). Hooks are busier, median 5.5 notes a bar and up to 13 in OVERCLOCK's 16th-note figure. I had guessed busy melodies were part of the problem; the count says they are not.
+
+Measured on three songs rendered with every combo layer on (SUNSET STRIP, DEADLOCK, TOTALITY; first chorus, bars 13 to 20). The phone is approximated as a 4th-order highpass at 220 Hz and a lowpass at 10 kHz, which is cruder than any real speaker:
+
+| | SUNSET STRIP | DEADLOCK | TOTALITY |
+|---|---|---|---|
+| Share of chorus power below 220 Hz | 72% | 59% | 59% |
+| Chorus level, full range | -18.0 dB | -17.6 dB | -17.4 dB |
+| Chorus level through the phone filter | -22.5 dB | -21.1 dB | -20.4 dB |
+
+The beat, averaged over every beat of SUNSET STRIP's chorus in 10 ms steps: at full range the kick rises about 11 dB above the rest of the mix and takes around 60 ms to fall back. Through the phone filter it is a 10 to 20 ms tick about 4 dB above the mix, and the next 100 ms sit 2 to 3 dB below the level between beats, because the sidechain dip under every kick outlasts what is left of the kick. On a phone the beat lands as a tick followed by a hole.
+
+## Why it sounds cartoonish
+
+My reading, in order of how much I think each one matters. None of this has been tested by ear.
+
+1. The drums are a sound chip's drums. The NES had two pulse channels, a triangle and a noise channel (Wikipedia and NESdev, search summary), and 8-bit consoles made percussion from noise bursts and pitch sweeps. That is exactly how our snare, hats and kick are built. The records the genre copies used recordings of drums, pitched, saturated and gated. On a phone it gets worse: the snare's 150 to 190 Hz body and the kick's body are below what the speaker plays, so what is left is hiss and a click.
+2. Close to half the tunes are played on chip waveforms. 30 of the 67 leads are square, triangle or sine, the NES palette, and 29 songs hand the verse hook to a two-operator FM bell with a pure sine carrier, a music-box version of the DX7 sound. With no drift, every note comes out identical, which is the perfect, toy-like sound of a chip.
+3. Nothing is driven. Clean oscillators go into a clean bus. Everything the research describes runs through something non-linear: tape, consoles, pedals on darksynth bass. Saturation is also what would make the bass audible on a phone.
+4. On the phone the weight disappears. 59 to 72% of the chorus power is below 220 Hz, the bass filter closes to 150 Hz before the harmonics that could stand in for it get much time, and the beat lands as a dip. What survives on a phone speaker is the chip-like layer: square leads, bells and noise.
+
+Probably not the cause: the tempos (124 to 140 in the choruses that need drive, the range pass 6 found), the form, the chord choices (mostly the genre's staples) and the melodies.
+
+## Proposals (none applied)
+
+Ranked by how much I expect each to help against what it costs.
+
+1. A new drum kit, built at load. Render each drum once in an OfflineAudioContext and play it from the buffer. The kick gets a pitched body, a mid-range knock and a click, soft-clipped so it has harmonics between about 100 Hz and 1 kHz for phones. The snare gets a tuned body, shaped noise, saturation and the gated room baked in, with a clap layer. The hats and crash get the 808's six square waves at inharmonic ratios mixed with noise, instead of plain noise. Accents use a second, harder buffer rather than only more gain. Each hit becomes one source node and one gain, fewer nodes than now (today's kick makes seven, the snare eight). The cost moves to load time; how long the rendering takes on the Pixel needs measuring. A heavier variant of the kit could go with the dark songs.
+2. Drive and glue. One saturation stage and a parallel compressor on a drum bus, a tape-like soft clip on the synth bus, and a limiter on the master. A handful of nodes that never change, so the cost is fixed.
+3. Bass that survives a phone. Two layers: a clean sub for headphones, and a driven mid layer (detuned saws, a reese for the dark songs) that keeps harmonics from about 150 Hz to 2 kHz, so a phone can imply the low notes. The sidechain dip gets shallower and starts after the kick's attack, or leaves the bass's mid layer alone, so the kick lands before the dip. The beat-profile measurement above becomes the test: through the phone filter, the kick should stand clearly above the mix with no hole after it.
+4. Leads and hooks. Unison saws (three to five per note, random start phase, a few cents of random detune per note) with a filter envelope and glide, through the saturation and the echo. The square leads become pulse waves with slow pulse-width movement or saw stacks. Triangle and sine leads stay only where softness is the point. Bells stay as colour, layered over a pluck in the dreamier songs, and leave the lead role in the hard ones. Leads play one note at a time and about four notes a bar, so three more oscillators per note is affordable.
+5. Analog drift. A few cents of random detune and a few percent of random filter cutoff per note, random oscillator phase, and a slow wander on the pads. No extra nodes.
+6. Arrangement accents for the hard songs. Half a bar of silence, or kick only, before a chorus; an impact on the chorus downbeat; a bass octave and an extra layer in the final chorus; a half-time drop as a variation.
+7. Writing, only if Ryan wants notes changed. Ostinato bass riffs in the dark pools, Carpenter-style; a pedal bass under moving chords; power-chord riffs for the distorted voices; plain triads instead of sevenths in the hard songs. The melodies can stay; the busiest hooks could thin out.
+
+## Open choices for Ryan
+
+- Direction. All darksynth; or every song gets the new drums, bass, drive and leads, with the dark themes going full darksynth and the bright ones staying outrun but harder; or fix the sound only, with no change of style. I would pick the middle one: the game's themes run from sunny beaches to blood moons, and one style for all 25 would flatten that.
+- Notes. Keep the 64 songs' notes and change only the sounds first, or rewrite some. I would change the sounds first, since that is where the problems are and Ryan likes the songs, then decide on rewrites after hearing them.
+- CPU on the Pixel. Pre-rendered drums take nodes away, unison leads add some. Count the nodes a second and time the offline render before and after, then check on the phone.
+- A demo first. A short before-and-after render of one bright and one dark song with proposals 1 to 3, before touching all 67.
+
+## The demo (2026-12-19)
+
+Ryan asked for a before-and-after of one bright song and one dark one with proposals 1 to 3. It was built in a copy of the page (tests/shots/demo/index.html, made by tests/shots/demo/build.py from index.html; not committed), rendered at 44.1 kHz with `music.cjs`, and cut to bars 9 to 20 (the end of the verse and the first chorus). Each clip was set to -18 LUFS (K-weighted, ungated), so neither wins by being louder. The game's music is unchanged.
+
+What the demo changes:
+
+- Drums synthesized once into buffers (24 ms for both kits in desktop Chrome at 22.05 kHz), played with one source and one gain per hit. Kick: a sine falling from about 270 to 50 Hz (the fall is the knock) with a 3 ms click, soft-clipped, the decay applied after the clip so the clip does not hold the tail up. Snare: two head modes at 178 and 292 Hz (160 and 268 in the heavy kit) under filtered noise, clipped. Hats and crash from the 808's six square waves plus noise. The heavy kit, for songs with a distorted lead, is driven harder with longer decays.
+- A drum bus with parallel compression and a tape stage; tape stages on the synth bus and the music bus (gain into a tanh curve and back down, so quiet signals pass at unity and peaks compress); a limiter after the master compressor.
+- Bass in two layers: a sine sub, and detuned saws (three, a reese, in the dark songs) driven and highpassed at 150 Hz. The sidechain dip waits 10 ms after the kick and only goes to 0.5 (it went to 0.3 at once).
+
+First attempt: the clipped kick held its tail up, and 76 to 80% of the chorus power ended up below 120 Hz. Muting parts showed the kick alone was louder than the whole band. Applying the decay after the clip, and halving the kick, fixed it.
+
+Measured, first chorus (the phone filter as above):
+
+| | SUNSET STRIP now | demo | BLACKOUT now | demo |
+|---|---|---|---|---|
+| Chorus level, full range | -18.0 dB | -16.9 dB | -17.4 dB | -15.4 dB |
+| Through the phone filter | -22.5 dB | -20.4 dB | -21.0 dB | -18.9 dB |
+| Power below 120 Hz | 32% | 35% | 25% | 40% |
+| Peak at -18 LUFS | -5.3 dBFS | -8.8 dBFS | -5.9 dBFS | -9.9 dBFS |
+| Audio nodes made per second | 98 | 111 | 109 | 131 |
+
+SUNSET STRIP's beat through the phone filter: the kick now stands about 6 dB above the mix and the 100 ms after it stays near the level between beats; before, it was 4 dB and then a dip 3 dB below. At equal loudness the demo's peaks are 3.5 to 4 dB lower: it is denser, which reads as harder but can cost punch. The node count went up because the new bass makes about ten nodes a note; the drums went down. A real version would play the bass as one held voice, since it is monophonic, which brings its per-note cost near zero.
+
+The clips are in tests/shots/listen/demo/, numbered now, demo, now, demo. How they sound is Ryan's call; none of the above says whether they are better.
+
+## Second demo: the retro layer (2026-12-19)
+
+Ryan on the first demo: better, but still not quite right, and he asked what is missing to make it feel more retro. The first demo changed the weight (drums, drive, bass) and left everything that makes a record sound old untouched. What 80s gear did to a sound, and what our music does instead:
+
+- Synths wobbled. Analog oscillators drift, and the BBD chorus in Roland's Juno-60 put a slow wobble on everything played through it: buttons I and II, slow rates of about 0.4 and 0.6 Hz (Wikipedia, search summary), "a gentle shimmer" and "a deeper, wider effect" in Roland's words for its software copy (search summary), built on MN3009 bucket-brigade chips with delays of 0.64 to 12.8 ms (an Eventide forum reply citing the datasheet, search summary). The Juno's pads came from pulse-width modulation, which Sound on Sound calls vital for lush string pads (search summary). Our oscillators start every note exactly in tune and only the pads go through a chorus.
+- Drums were low-resolution recordings. The LM-1 held twelve 8-bit samples at about 28 kHz by its brochure, 27 to 28 kHz by other counts, and the LinnDrum raised that to 35 kHz (museum record, Sequencer.de and Guitar Center, search summaries). Ours are full resolution.
+- Reverb was band-limited. The Lexicon 224 (1978) ran at about 20 kHz, so nothing in its tail went above about 10 kHz, and the 224X moved to 34.5 kHz; Tape Op says its bandwidth and dynamic range limits were part of its sound (search summaries). Real rooms lose their top end first as they decay. Our hall is white noise that stays bright to the end.
+- Everything went to tape. Tape wobbles in speed: wow, about one or two cycles a second, and faster flutter. The best cassette decks manage about 0.08% and professional machines about 0.03% (Wikipedia, search summary). Tape and the converters of the time also rolled off the top. Our mix is perfectly steady and full bandwidth.
+
+What retro.html adds to the first demo (tests/shots/demo/retro.py builds it from the first demo; not committed):
+
+- Wow on the whole mix: a 6 ms delay whose time is swung by two slow sines (0.55 and 0.23 Hz, 0.18% of pitch at peak together) and a 6.5 Hz flutter of 0.03%. That is a worn cassette rather than a good deck, though the decks' figures are a weighted average and these are peaks, so they do not compare exactly. The whole mix moves together, so nothing goes out of tune with anything else.
+- The top of the whole mix rolled off with a gentle 11 kHz lowpass.
+- Drift: every oscillator starts each note up to 4 cents off, a different amount every time (no extra nodes).
+- A Juno-style chorus for the arp, bell, stab and pluck: half dry, plus two copies 4.5 ms late, swung 1.8 ms either way by a 0.5 Hz triangle in opposite directions, one each side (about 6 cents of pitch swing). Pads keep their own chorus.
+- Drums crushed to 8 bits at 28 kHz when the kit is built, mu-law companded so quiet tails keep some detail (that is my choice; I found no source saying the LM-1 companded), then a 12 kHz output filter.
+- A 3 s hall that darkens as it decays, the noise lowpassed from 8 kHz down to 1.2 kHz over the tail, scaled to the old tail's energy. Snare and clap get about three times the hall send they had (0.08 to 0.22 and 0.05 to 0.14), for the big wet 80s snare.
+
+Measured, first chorus:
+
+| | SUNSET STRIP demo | retro | BLACKOUT demo | retro |
+|---|---|---|---|---|
+| Chorus level, full range | -16.9 dB | -16.9 dB | -15.4 dB | -15.4 dB |
+| Share of power above 6 kHz | 7% | 3% | 5% | 3% |
+| Side over mid (stereo width) | -12.2 dB | -11.9 dB | -13.4 dB | -13.2 dB |
+| Audio nodes made per second | 111 | 112 | 131 | 131 |
+
+The kit takes 30 ms to build instead of 24. The width hardly moved, and checking why turned up something else: the voices on the new chorus sit low in the mix. Muting the chorus bus takes only 1 dB off the verse's 500 Hz to 2 kHz band, and boosting it 12 dB adds 8 dB, so the hook and the arpeggio are about 8 dB under the pads, bass and lead there. On the records the arpeggio and hook are often the thing you hear first. That level, the pulse-width pads and the lead sounds (proposal 4) are the obvious next things to try; none of them are in this demo.
+
+Clips 5 and 6 in tests/shots/listen/demo/ are SUNSET STRIP and BLACKOUT with the retro layer, at the same -18 LUFS as clips 1 to 4. The page itself plays at /tests/shots/demo/retro.html through serve.py.
+
+Ryan heard it the same day: "i like it way better now", and on his phone it sounded better too. Both demos went into the game for all 67 songs, notes unchanged. Rendered from the game at 22.05 kHz, every song passes `tests/music.cjs`, the first choruses sit between -17.6 and -15.3 dB with peaks at the limiter (0.53 to 0.54), and `tests/firefox.cjs` passes. The hooks and arpeggios are still about 8 dB down; raising them is the first thing to try if the mix needs another pass.
+
+Sources:
+- https://www.attackmagazine.com/technique/beat-dissected/synthwave-drums/ (read)
+- https://www.musicradar.com/how-to/6-ways-to-recreate-the-sound-of-80s-synth-pop (read)
+- https://www.perfectcircuit.com/signal/super-saw-history (read)
+- https://www.audiokinetic.com/en/community/blog/loudness-and-frequency-response-on-popular-smart-phones/ (read)
+- https://motifkit.com/synthwave-vaporwave-chord-progressions/ (read)
+- https://www.w3.org/2021/03/media-production-workshop/talks/hongchan-choi-building-audio-apps.html (read)
+- https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode (read)
+- https://developer.mozilla.org/en-US/docs/Web/API/OfflineAudioContext (read)
+- https://en.wikipedia.org/wiki/Linn_LM-1, https://en.wikipedia.org/wiki/LinnDrum, https://www.roland.com/uk/promos/roland_tr-909/, https://www.soundonsound.com/techniques/practical-cymbal-synthesis, https://docs.cherryaudio.com/misfit-audio/transistor-808-hats (drum machines, search summaries)
+- https://sequential.com/modern-analog/prophet-6/, https://synthtopia.com/content/2021/01/05/sequential-bringing-mpe-vintage-sound-to-prophet-6-ob-6 (Slop)
+- https://www.soundonsound.com/techniques/analogue-warmth, https://www.sageaudio.com/articles/tape-emulation (tape)
+- https://online.berklee.edu/takenote/the-halloween-theme-what-makes-the-music-so-scary/ (Carpenter)
+- https://www.vice.com/en/article/riding-the-cyber-doom-synthwave-with-perturbator/, https://www.loudersound.com/features/perturbator-interview-lustful-sacraments-james-kent, https://daily.bandcamp.com/2017/09/05/perturbator-new-model-interview/ (Perturbator)
+- https://metalinsider.net/interviews/interview-carpenter-brut-talks-new-album-leather-terror, https://equipboard.com/pros/carpenter-brut (Carpenter Brut)
+- https://loudfoundry.com/products/darksynth-construction-kits, https://vhspantyriot.com/darksynth/ (darksynth guides, weak)
+- https://www.native-instruments.com/blogs/blog/reese-bass, https://splice.com/blog/reese-bass-history/ (reese bass)
+- https://iipc.utu.fi/MHM/Lilja2.pdf, https://www.musictheoryforguitar.com/distortion-complex-chords (distortion and chords)
+- https://en.wikipedia.org/wiki/Ricoh_2A03, https://www.nesdev.org/wiki/APU_basics (NES sound)
+- https://hacks.mozilla.org/2020/05/high-performance-web-audio-with-audioworklet-in-firefox/ (the 3 ms budget)
+- https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/9596530 (small speakers below 250 Hz), https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/8625813 (psychoacoustic bass)
+- https://en.wikipedia.org/wiki/Roland_Juno-60, https://www.roland.com/us/products/rc_juno-60_chorus/, https://www.eventideaudio.com/?p=154476 (Juno chorus, search summaries)
+- https://support.roland.com/hc/en-us/articles/201955179-Juno-60-Technical-Specifications, https://www.soundonsound.com/techniques/synthesizing-strings-pwm-string-sounds (pulse-width modulation, search summaries)
+- https://nmc.emuseum.com/objects/272/linn-lm1-drum-computer, https://www.sequencer.de/syns/linn/LM1.html, https://www.guitarcenter.com/riffs/gear-tips/keyboards--midi/linndrum-drum-machine-revisited (LM-1 and LinnDrum sample rates, search summaries)
+- https://vintagedigital.com.au/?p=143805, https://tapeop.com/reviews/gear/85/lexicon-224-digital-reverb-plug-in (Lexicon 224, search summaries)
+- https://en.wikipedia.org/wiki/Wow_and_flutter_measurement, https://en.wikipedia.org/wiki/Wow_(recording) (wow and flutter, search summaries)
+
+# Pass 11: 16-bit detail across the game, the trucks, the car rears and a DeLorean
+
+2026-12-19. Ryan asked for deep research on all the visuals and 16-bit graphics so that everything has good detail. Specifically: redo the backs of the cars (the garage side views were redone in pass 9, the rears never were), give the trucks the same care, and add a DeLorean as a playable car only, never as traffic. "Read" means I read the page; "search summary" means the point comes from search results and is less certain. The sprite archive I wanted for real 16-bit truck and car sprites (The Spriters Resource) sits behind a bot check, which I did not try to get past. So this pass has no first-hand look at how OutRun or its rivals drew their trucks, and I make no claims about that.
+
+## What 16-bit art did with few colours
+
+Colour count is not what we lack. The Mega Drive picked from 512 colours (9-bit RGB) in four palettes of 16, one of them transparent, so 61 at once at most, and most games showed 40 to 60 (Sega Retro and gendev forum, search summaries). The SNES had 15-bit colour, 32,768 in theory and about 256 in practice (Wikipedia's list of console palettes, search summary). `pixelize` snaps each channel to 16 levels, so we have 4,096 colours and no per-sprite limit, which is more than either console allowed.
+
+What the artists did with their few colours is where we fall short:
+
+- Ramps that shift hue. Slynyrd's first pixelblog says beginners overlook hue shifting and end up with straight ramps that only change brightness and saturation; shadows lean toward cool hues and lights toward warm ones, and harder surfaces take more shift than soft ones (Slynyrd, gamedev.net, a Pixel Joint thread; search summaries). `renderCar` shades every face by multiplying its base colour (`k = 0.42 + 0.8 * lit`): a straight ramp, the same hue darker.
+- Contrast between parts, which matters more the smaller the sprite: forum advice is that the smaller you go, the harder it is to separate parts, and outlines exist to separate an object from what is behind it (Lospec's outline articles, search summary). Sel-out, an outline in a darker shade of the colour it borders rather than one fixed colour, conveys form as well as edge (Pixel Parmesan, search summary). Our hazards have a one-pixel outline in one dark colour (pass 2, proposal 1).
+- Speed cues on the road. Pseudo-3D racers paint the road in alternating light and dark bands and red and white rumble strips along its edges, and those bands sweeping toward the camera are what reads as speed (Lou's Pseudo 3D Page, Code Incomplete, Lexaloffle's Pico-8 tutorial; search summaries). Our road has the neon grid and lane dashes instead. The grid does the same job, but there is no kerb.
+- OutRun's board drew 128 hardware-scaled sprites a frame, and its traffic included a generic truck (Sega Retro and The Register, search summaries).
+
+## What our visuals look like now
+
+From the playtest's own sheets (`car-sprites.png`, `8-hazards.png`, `4-themes.png`, `scenery.png`, `garage-cars.png`, `1-garage.png`), looked at for this pass:
+
+| Part | Verdict |
+|---|---|
+| Car rears (player and traffic) | The weakest thing on screen, and the player's car fills the bottom of it. Each is a flat slab of body colour with one dark light panel, a blank plate and two dots for pipes. The tyres sit under the sill, where the camera barely sees them, and are as dark as the road, so the car looks like it floats. No bumper, no shine, no glass highlight, no light lens detail. |
+| Trucks | A plain box. The doors are a seam and four lines, the wheels are lost under the trailer, and nothing says semi: no door frame, hinges, mud flaps, light clusters, stacks or mirrors. Both trucks are the same shape. |
+| Garage side views | Good since pass 9. |
+| Palms, cacti, pines, bushes | Good since passes 2 and 3; the pines' snow reads well. |
+| Sky, orbs, mountains, city | Good. The city's lit windows and the striped sun hold up at every theme. |
+| Road | Grid, neon edges and dashes. Reads as speed, but there is no kerb or rumble strip. |
+| Cones, barriers, boards, tape | Fine at their size, with the outline. |
+| HUD, title, garage panels | Fine. |
+
+So the cars and trucks are the gap: everything else on screen has had a pass with this level of attention.
+
+## Real trucks seen from behind
+
+- Dry van doors: two swing doors on six to ten hinges, with two to four lock rods whose cams turn into keepers on the frame (Wikipedia's Lockrod article, a Heavy Duty Trucking column; search summaries). A shipping container has four rods, two per door, each with a cam at top and bottom (a container vendor's glossary, search summary).
+- Lights (US rules): at least two red tail lamps as far apart as practicable; three red identification lamps in a row at the top centre on vehicles 80 in (2,032 mm) wide or more; clearance lamps at the upper corners; stop, turn, backup and plate lamps and reflex reflectors (49 CFR 393.11, in a Texas DPS illustration; search summary).
+- A rear impact guard on most trailers over 10,000 lb (FMVSS 223 and 224, search summary).
+- Tankers for gasoline are elliptical in section, not round, with a bolt-on aluminium ladder at the back, a DOT bumper often with a polished overlay, hose tubes along the sides and a walkway on top (Fire Engineering and tank builders' spec sheets, search summaries).
+- Reefers carry their refrigeration unit on the front wall, with the evaporator through an opening in it; there are small vent doors in the nose and in one rear door (Thermo King and Heavy Duty Trucking, search summaries).
+- 80s cabs: the Peterbilt 359 was built from 1967 to 1987, and its chrome stacks are 102 to 108 in long; the big flat West Coast mirrors stick out well past the cab (parts retailers, search summaries). That the mirrors and stack tops show past a trailer from behind is my reading of the geometry, not something a source says.
+
+## The DeLorean
+
+From Wikipedia's DMC DeLorean article (read): styled by Giorgetto Giugiaro at Italdesign, from his 1970 Porsche Tapiro; panels of brushed SAE 304 stainless steel, left unpainted; gull-wing doors with small cutout windows and red and amber lights on their edges; rear engine; 4,267 mm long, 1,988 mm wide (I suspect that includes the mirrors), 1,140 mm high, wheelbase 2,413 mm. From a 1983 car photographed from the rear left (Wikimedia Commons, on that article): five wide louvres over the rear glass with two engine grilles at their foot; each tail light a grid of red cells in black with amber cells at the outer end and a white reverse strip inboard; the plate between them; a deep black bumper wrapping the rear with the name across it; the exhaust under it; a black rub strip along the side at the crease; a slatted vent behind the side window; slotted alloy wheels on tall tyres. The DeLorean name and the DMC badge are trademarks, so the game's version has its own name and no lettering.
+
+## Plan, applied in this pass
+
+1. Car rears, for every car including traffic: a bumper with a lit top edge, a lighter upper tail and darker lower tail (the horizon line of pass 9, on the back), tail lights with a dark housing, lens cells, a hot core, a glint along the top, amber indicators outboard and white reverse lamps inboard, a plate with characters and a plate light, a badge strip, exhaust tips with a chrome ring and a dark bore, a valance with fins, tyres with a visible tread face and a lit edge, a glint across the rear glass, and a darker contact shadow under each tyre.
+2. Trucks in four kinds: a dry van in two liveries, a reefer, a tanker and a container on a skeleton chassis. Doors with frames, hinges, lock rods with handles and cams, three ID lamps and corner clearance lamps, tail clusters, reflectors, a rear guard, mud flaps behind dual wheels, side ribs and rails, and the cab's mirrors and chrome stacks showing past the trailer. The same size and lanes as before, so spawning and `tests/traps.cjs` are unchanged.
+3. A DeLorean-style car, playable only: brushed stainless body, black lower body and bumpers, louvred rear glass, a gridded tail light panel, slotted wheels, and in the garage a gull-wing door line, the quarter vent and the rub strip.
+
+Proposals not applied (for Ryan): hue-shifted ramps in `renderCar` (shadows toward the theme's cool colour, lights toward warm), and rumble strips along the road edges in each theme's colours.
+
+## What was built, and what building it showed
+
+All three went in the same day, looked at in the playtest's `car-rears.png`, `car-sprites.png`, `garage-cars.png` and `8-hazards.png`, and in close-ups of trucks beside and ahead of the car with STAINLESS driving.
+
+- The first pass of the lamps lost their glow. Each cell glowed on its own and the cells were small, so after `pixelize` they read as flat red tiles, and the white reversing lamps beside the white plate made a row of white blocks. The red cells got wider, the reversing lamps went grey (an unlit clear lens) and every red lamp is now drawn a second time in one path, added with a wide halo. That brought the warmth back.
+- A shadow blur per lamp cell made a car's fifteen frames take 217 ms in desktop Chrome. One blur over one path takes 32 ms, less than the 40 ms the old cars took.
+- At the car camera's offset (1.3 times 90) a truck's side shows as a sliver, because the trailer is so much wider than a car. Trucks now use 2.2 times, close to the real offset of the next lane, so the side, the duals and the mirrors show.
+- From any camera in the game the reefer's refrigeration unit is hidden behind the trailer, so it was left out. The reefer reads through its white sides, the stainless rear frame and kick plates, and the vent door.
+- The fifteen truck frames take about 130 ms in desktop Chrome and 22 MB of canvas, so they are made when the first level with trucks starts, behind its fade, not at boot.
+- `tests/traps.cjs` over 30 minutes: no hazard in an arrow's lane, nothing unavoidable at 1.5 units, 8 tight spots at 3 units (the usual 5 to 13).
+
+Container doors: a container builder's guide says doors usually have two to five horizontal corrugations, most often three, and the sides vertical ones (search summary), which is how the `box` trailer is drawn. Source: https://www.discovercontainers.com/?p=8586, https://www.scribd.com/document/45701226/ISO-Container-Specifications.
+
+Sources:
+- https://www.segaretro.org/CRAM_dots, https://gendev.spritesmind.net/forum/viewtopic.php?p=10321, https://en.wikipedia.org/wiki/List_of_video_game_console_palettes (console palettes, search summaries)
+- https://www.slynyrd.com/blog/2018/1/10/pixelblog-1-color-palettes, https://gamedev.net/tutorials/visual-arts/color-palettes-r4964, https://pixeljoint.com/forum/forum_posts.asp?TID=15138 (hue shifting, search summaries)
+- https://lospec.com/articles/pixel-art-outlines, https://lospec.com/articles/pixel-art-outlines-part-2-using-color, https://pixelparmesan.com/anti-aliasing-fundamentals-for-pixel-artists (outlines and sel-out, search summaries)
+- https://www.extentofthejam.com/pseudo/, https://codeincomplete.com/articles/javascript-racer-v1-straight, https://www.lexaloffle.com/bbs/?tid=35767 (road bands and rumble strips, search summaries)
+- https://segaretro.org/Sega_OutRun, https://www.theregister.com/2013/12/18/antique_code_show_sega_out_run/, https://en.wikipedia.org/wiki/Out_Run (OutRun hardware and traffic, search summaries)
+- https://en.wikipedia.org/wiki/Lockrod, https://www.truckinginfo.com/160119/thoughts-from-staring-at-semis-rear-doors, https://hz-containers.com/en/glossary/door-locking-mechanism-door-keeper-cam-keeper/ (doors and lock rods, search summaries)
+- https://www.dps.texas.gov/rsd/vi/publications/rules/safety_manual/ch4Annex3.pdf, https://www.law.cornell.edu/cfr/text/49/393.86, https://www.law.cornell.edu/cfr/text/49/571.224 (lights and the rear guard, search summaries)
+- https://fireengineering.com/firefighting/gasoline-tanker-emergencies-part-1, https://trailerimages.haletrailer.com/inv/docs/trailer/A037147-1.pdf, https://www.mactrailer.com/liquid-tank-trailers/406-aluminum-tank-trailers (tankers, search summaries)
+- https://www.emea-user-manuals.thermoking.com/etech-emea-public/thermoking-emea/Minneapolis%20-%20Trailer/Literature/Operation%20or%20Owners/0005641713.xml/$/0005370512, https://www.truckinginfo.com/articles/baby-its-cold-inside-specing-reefer-trailers (reefers, search summaries)
+- https://www.4statetrucks.com/peterbilt-359-exhaust/, https://www.4statetrucks.com/blog/west-coast-mirrors/ (stacks and mirrors, search summaries)
+- https://en.wikipedia.org/wiki/DMC_DeLorean (read), https://commons.wikimedia.org/wiki/File:1983_DMC_De_Lorean,_rear_left,_09-07-2024.jpg and https://commons.wikimedia.org/wiki/File:Delorean_DMC-12_side.jpg (looked at)
+
+# Pass 12: scenery, the road, the hazards, and one way of shading
+
+2026-12-19. Ryan asked whether the trees, cacti, mountains, buildings and sky bodies had ever been checked against other 16-bit art. Apart from the mountains and palms in pass 2 they had not: pass 11 rated the rest "good" from our own screenshots only. He then asked for the road and the traffic obstacles to be looked at too, for all of it to be researched and remade with better detail ("this is 16bit so we can make them look so much better"), and for the shading of everything to be done right. "Read" means I read the page; "search summary" means the point comes from search results and is less certain. The Spriters Resource and exotica.org.uk sit behind bot checks, which I did not try to get past, so there is still no first-hand look at OutRun's own sprites here. Slynyrd's pixelblog on rocks gave a 404.
+
+## One way of shading
+
+Pixel artists build a ramp by shifting hue as well as brightness: shadows lean cool, lights lean warm, and a ramp that only darkens goes grey and flat (Slynyrd pixelblog 1, search summary; pass 11 cites the same). Two more rules came up in every shading guide I found: pick one light direction before shading anything, and do not pillow shade, which is shading each shape from its outline inward whatever the light (OpenGameArt's shading chapter and Adobe's pixel art guide, search summaries). Pixel Grimoire adds that lone pixels of a colour read as noise (search summary).
+
+Our light is unusual: the sun or moon sits low behind the city in the middle of the screen, so the scene is backlit. I took that as the one light for everything:
+
+- faces turned toward the middle of the screen, and top edges, catch the sun's colour as a warm rim;
+- faces turned toward the camera stand in a cool shade;
+- tops take the sky;
+- far things are lighter and nearer the sky colour (as pass 2 already did for the mountains).
+
+`hue(col, t)` builds such a ramp from any colour: below 0 it darkens and pulls toward a cool violet (or a theme's own upper sky colour), above 0 it lightens and pulls toward a warm key. `renderCar` got the same treatment as `rgbHS`: a face turned from the light now goes cooler as well as darker, and one turned to it a little warmer. Glass and the stainless car's metal keep their own shading.
+
+## Cities
+
+Slynyrd's pixelblog 14 (read): cities read best in a 3/4 view with the light from one side, so each building shows two faces in strong contrast; build the architecture from simple boxes; repeat buildings with small changes rather than inventing each one; a skyline is either dense and overlapping or a few landmark towers over a blocky mass; one colour scheme makes the whole thing read as one place; clouds soften the hard edges. A drawing tutorial adds that nearer buildings have bigger windows and that rows further back go darker or lighter with distance (Concepts app, search summary).
+
+Our skyline was one row of flat boxes, the same generator in every theme, like a bar chart. It is now three rows. The back row keeps the old heights, so it still covers the sun the same way. Each tower shows its front and the side facing the middle of the screen, and the side is lit warm while the front is in cool shade. Fronts get lighter toward the top, where the sky reaches them, and pick up the horizon glow at the foot. A rim of light runs along each roof and along the corner toward the light. There are five roof types: flat with plant on it, setbacks, a spire with a beacon, a slanted crown and a pyramid cap. Lit windows come in runs along a floor, the way an office is lit, and unlit ones catch a little sky. The nearer rows carry vertical neon signs and rooftop billboards. The left half is drawn left to right and the right half right to left, so a tower nearer the middle hides the side of the one beside it.
+
+## Sun, moon and planets
+
+Slynyrd's pixelblog 12 (read, and its examples looked at): a moon is shaded from its lightest colour to its darkest when the light comes from behind the viewer, a planet from its darkest to its lightest, the moon gets a cratered texture and a terminator, a gas giant gets swirling bands, and four or five colours a ramp is enough. On the Aseprite forum, artists draw a crater as a ring with soft light on one side and vary the crater rims so they do not look stamped (search summary).
+
+- The moon was a gradient disc with five faint circles. It now has darker maria as irregular blobs and 26 craters drawn the way a low sun shows them: the inner wall nearest the light in shadow, the far inner wall lit and the outer rim lit on the light side. A soft terminator runs into a cool shadow on the lower right, and the lit limb carries a bright rim.
+- The ringed planet's bands were straight stripes across a disc. They now curve with the sphere (each is the near half of a circle of latitude at the ring's tilt). It also has a terminator, the near ring's shadow across its face, a ring of six bands with a dark gap, and a rim light.
+- The eclipse got 30 finer streamers in two lengths, a brighter inner corona, five red prominences on the limb and a disc faintly lit by earthshine rather than flat black.
+- The sun keeps its stripes; its top is hotter and the top limb has a bright rim.
+
+## Plants
+
+Slynyrd's pixelblog 15 (read): embrace abstraction; draw foliage as clusters with highlights rather than leaf by leaf; repeat a few cluster shapes, because too much variety turns into noise.
+
+A saguaro has 12 to 30 ribs with spines along each, usually one to five arms that leave the trunk, bend and turn up, and creamy white flowers on the tips of the trunk and arms from late spring (NPS pages for Saguaro National Park and Tonto, Wikipedia, the Arizona arboretum; search summaries). Pixel cacti in critique threads went wrong by shading every column from its outline inward (Aseprite forum, save-point.org; search summaries).
+
+- Cacti were rounded rectangles with a dark strip, a light strip and three lines. Each column is now shaded as a cylinder. The ribs crowd together toward the edges and each one takes a tone from a five-step ramp: a cool rim on the far edge, a dark band, the mid tones facing the camera, then the lit side and the warm key on the road side. Every rib has a dark groove, a lit ridge and pale spines. Arms leave the trunk, bend and turn up, lit on top and dark underneath. The flowers are cream with yellow centres. The barrel cacti have curved ribs and a crown of yellow flowers.
+- Bushes read as rocks. They are now one shrub per flora. Palm themes get a leafy shrub built from clusters, dark at the core and lit on the road side, with a few blades breaking the outline. Desert themes get an agave, a rosette of thick pointed leaves lit along the road-side edge of each. Pine themes get a juniper, with snow on the snowy ones.
+- Pines got a ragged hem of drooping branch tips, a cool shadow that each tier throws on the one below, and needle strokes, lit on the road side and cool in the shade.
+- The palms are unchanged; passes 2 and 3 already gave them this lighting.
+
+## Mountains
+
+The ranges already had atmospheric perspective and lit faces (pass 2). Their shadow colours are now hue-shifted toward the theme's cool sky rather than only darkened. Gullies run down the fall line, darker on faces turned from the sun and lighter on faces toward it. On the snowy themes the summits carry snow, white on the sun side and pale blue in the shade. With no rocks article to go on, this rests on the same rules as the rest of the pass.
+
+## The road
+
+Pseudo-3D racers paint the road in alternating light and dark bands that sweep toward the camera, which is most of what reads as speed, with red and white rumble strips along the edges (Lou's Pseudo 3D Page, Lexaloffle's Pico-8 threads; search summaries). In the US a broken lane line is 10 ft of paint and a 30 ft gap (Indiana's MUTCD, search summary), and the FHWA finds an edge line laid over the rumble strip easier to see at night (search summary).
+
+Our road was one flat fill under the grid, edges and dashes. It is now bands of asphalt, 1.6 units long and alternately 7.5% lighter, that move with the distance driven and take on the horizon glow toward the horizon. Rumble strips sit inside both edges to about 20 units out, short blocks in the theme's edge colour and a pale one. A raised reflector sits in the middle of every gap between dashes. The neon edge runs just outside the rumble strip rather than over it, as the FHWA has it, because over it the edge would hide the blocks. The dashes keep their old 1 to 1.4 rhythm, not the real 1 to 3: at this speed and scale a 1 to 3 gap leaves one dash on screen per lane.
+
+## Cones, barricades and the arrow board
+
+A Type III barricade has three rails with orange and white stripes sloping down at 45 degrees toward the side traffic passes, stands at least 5 ft tall and 4 ft wide, and may carry flashing lamps on the top rail. A Type C arrow board is at least 96 by 48 in with at least 15 lamps, readable from a mile, and shows an arrow, a sequential chevron or a caution pattern (MUTCD chapter 6F, the 2003 and 2009 editions and the Oklahoma and Montana copies; search summaries).
+
+- The cone was a flat orange triangle. It is now shaded as a cone lit from behind: the side toward the middle of the road catches the light, the edges turn away into shadow, and a hot streak runs down the lit side. The white bands are shaded the same way with a glint, and the base shows its lit top and shaded front.
+- The barrier was one striped rail on two posts. It is now a Type III barricade: three rails with 45-degree stripes, a lit top edge and a shadow under each, legs with feet, and an amber lamp on each end that flashes, each barricade on its own phase. The stripes slope the same way in every lane, which the standard would not allow.
+- The arrow board was a 13 by 7 dot matrix at a 10 px pitch, which shrank to a blur a few units out. The arrow is now 17 big hooded lamps along its shaft and head, on a black 2:1 panel with a frame, on a braced mast over a trailer with fenders, tyres and jacks. It reads as an arrow from as far as it can be seen.
+
+## Traffic
+
+OutRun's road had slower everyday cars on it, Beetles among them (TV Tropes, search summary; exotica's list of its traffic is behind a bot check). In the US in 1985 the best sellers were the Ford F-Series at 562,507 and the Chevrolet C/K at 436,910, both pickups, and the best-selling car was the Cavalier, sold as a coupe, sedan, hatchback, wagon and convertible (bestsellingcarsblog, search summary). Every one of our five traffic cars was the same wedge coupe in a different colour.
+
+Four everyday cars joined them, all from the same lofted model, with no brand:
+
+- a maroon notchback sedan with a high trunk and wide slatted lamps;
+- a tan estate with wood panels along its flanks;
+- a navy pickup with an open bed (a dark floor with ribs between the rails);
+- a white minivan with two stripes.
+
+The estate, the pickup and the van have tall lamps up the rear corners with a tailgate between them, a style the coupes do not use. Pickups, vans and the estate stand taller than the coupes, so they hide more of the road behind them, as real ones do.
+
+## What building it showed
+
+- The scene already had a function called `ramp` (the difficulty curve), so the shading helper is `hue`.
+- The skyline's rim lines first used the sun's brightest colour, and every block outlined itself in glowing yellow. They now use a mix of the orb's darker tones and the theme glow at 0.4 to 0.7 alpha.
+- A blurred rim line on every block doubled the time to draw a theme. Without the blur it is back to what it was (in headless Chrome, 26 to 52 ms a theme now against 26 to 46 before; the first theme drawn is always the slowest). After `pixelize` the blur only showed as a faint dither anyway.
+- Road bands 5% lighter were lost under the scanlines; 7.5% shows and still leaves hazards clear.
+- The first leafy shrub had gaps at its foot, so a low row of clumps closes it.
+- On the taller rears the plate stretched into a tall block of bars that read as a grille. It is now capped at about 2 to 1.
+- `tests/traps.cjs` over 30 minutes: no hazard in an arrow's lane, nothing unavoidable at 1.5 units, 10 tight spots at 3 units (the usual 5 to 13). The playtest holds 58 to 60 fps in headless Chrome.
+
+Proposals not applied: sel-out outlines (pass 11); stripes on a barricade that slope toward the open side; a caution pattern or sequential chevron on the arrow board for a middle-lane closure.
+
+Sources:
+- https://www.slynyrd.com/blog/2019/2/23/pixelblog-14-cityscapes (read), https://concepts.app/en/tutorials/draw-cityscape/ (search summary)
+- https://www.slynyrd.com/blog/2018/12/12/pixelblog-12-to-the-stars (read), https://community.aseprite.org/t/moon-surface-texture/11887 (search summary)
+- https://www.slynyrd.com/blog/2019/3/7/pixelblog-15-plant-life (read)
+- https://www.slynyrd.com/blog/2018/1/10/pixelblog-1-color-palettes, https://opengameart.org/content/chapter-4-shadow-and-light, https://www.adobe.com/uk/products/firefly/discover/how-to-make-pixel-art.html, https://medium.com/pixel-grimoire/how-to-start-making-pixel-art-4-f57f51dcfa02 (shading, search summaries)
+- https://www.nps.gov/sagu/learn/nature/saguaro.htm, https://www.nps.gov/tont/learn/nature/saguaro.htm, https://en.wikipedia.org/wiki/Saguaro, https://www.arboretum.arizona.edu/snyder-preserve-carnegiea-gigantea (saguaro, search summaries)
+- https://community.aseprite.org/t/created-pixel-art-of-this-cactus-constructive-criticism-welcome/15051, https://save-point.org/printthread.php?tid=3780 (pixel cacti, search summaries)
+- https://www.extentofthejam.com/pseudo/, https://www.lexaloffle.com/bbs/?tid=35767 (road bands and rumble strips, search summaries)
+- https://www.in.gov/dA/687d4913e7/IMUTCD-Part-3-11th-ed.pdf?language_id=1 (lane lines), https://highways.dot.gov/safety/rwd/keep-vehicles-road/rumble-strips/technical-advisory-shoulder-and-edge-line-rumble-strips (edge lines over rumble strips) (search summaries)
+- https://mutcd.fhwa.dot.gov/HTM/2009/part6/part6f.htm, https://mutcd.fhwa.dot.gov/HTM/2009/part6/fig6f_06_longdesc.htm, https://www.odot.org/traffic/mutcd2003/pdfVersion/pdfs/Ch6F.pdf, https://ftp.mdt.mt.gov/other/webdata/external/const/wzsm/typeiii_barricade_guidance.pdf (barricades and arrow boards, search summaries)
+- https://tvtropes.org/pmwiki/pmwiki.php/Videogame/Outrun, https://bestsellingcarsblog.com/1986/01/usa-1985-ford-f-series-and-chevrolet-cavalier-on-top/ (traffic, search summaries)

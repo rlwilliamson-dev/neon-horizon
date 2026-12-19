@@ -12,7 +12,8 @@
 //   5. freezes a lineup of every hazard type at several depths (trucks and a signalling cutter
 //      included), then a roadworks closure,
 //   6. drives up to the finish gate, shows the results, then wrecks the car and retries,
-//   7. dumps every car and truck sprite frame, the garage's side views and every theme's
+//   7. dumps the driven car's frames, traffic and every truck kind (car-sprites.png), every
+//      playable car from behind (car-rears.png), the garage's side views and every theme's
 //      scenery to sheets,
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
@@ -113,11 +114,11 @@ function serve() {
     [['cone', 0, 4, 'hazard', 1.2], ['cone', 0, 9, 'hazard', 1.2], ['cone', 0, 16, 'hazard', 1.2], ['cone', 0, 25, 'hazard', 1.2],
      ['barrier', 220, 6, 'hazard', 1.1], ['barrier', 220, 14, 'hazard', 1.1], ['tape', 220, 10, 'tape', 1.3], ['tape', 0, 6.5, 'tape', 1.3]]
       .forEach(([k, X, z, t, b]) => s.addObj(k, X, z, t, b));
-    s.addCar('rosso', 0, 3, 0.6); s.addCar('night', 0, 21, 0.6);
-    // one car halfway through a lane change, turn signal lit; a truck close in the right lane (side on)
-    // and another further off in the left; a cutter in the right lane signalling left
+    s.addCar('rosso', 0, 3, 0.6); s.addCar('van', 0, 21, 0.6);
+    // one car halfway through a lane change, turn signal lit; a tanker close in the right lane (side on)
+    // and a container truck further off in the left; a cutter in the right lane signalling left
     const y = s.addCar('yellow', 0, 12, 0.6); y.lc = { li: 0, x0: -220, z0: 14, dir: 1 }; y.li = 1; y.X = -110;
-    s.addCar('haulA', 2, 2.6, 0.45); s.addCar('haulB', 0, 14, 0.45);
+    s.addCar('tanker', 2, 2.6, 0.45); s.addCar('box', 0, 14, 0.45);
     const cut = s.addCar('pearl', 2, 26, 0.6); cut.cut = true; cut.sig = { dir: -1, z: 0 };
     const now = s.time.now; s.time.now = 300; s.objs.forEach(o => s.place(o)); s.time.now = now;
     window.__game.scene.pause('drive');
@@ -157,17 +158,29 @@ function serve() {
   const sheet = await page.evaluate(() => {
     const s = window.__game.scene.keys.drive, T = window.__game.textures, keys = [];
     for (const v of ['C', 'L', 'R']) for (let k = 0; k < 5; k++) keys.push(s.carKey + k + v);
-    for (const n of ['rosso', 'yellow', 'teal', 'pearl', 'night']) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
+    for (const n of Object.keys(window.__traffic)) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
     const cw = 340, ch = 180, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
-    cv.width = cw * cols; cv.height = ch * rows + 300;
+    const tk = Object.keys(window.__trucks).flatMap(n => ['C', 'L'].map(v => 't_' + n + v));
+    cv.width = cw * cols; cv.height = ch * rows + 300 * Math.ceil(tk.length / 4);
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
     keys.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % cols) * cw, Math.floor(i / cols) * ch));
-    ['haulAL', 'haulAC', 'haulBC', 'haulBR'].forEach((k, i) => c.drawImage(T.get('t_' + k).getSourceImage(), i * 400, ch * rows));
+    tk.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 4) * 400, ch * rows + 300 * Math.floor(i / 4)));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-sprites.png'), Buffer.from(sheet.split(',')[1], 'base64'));
 
-  // the garage's side views of the six cars
+  // every playable car from behind, straight and turning, as driven (each car's frames are made here)
+  const rears = await page.evaluate(() => {
+    const s = window.__game.scene.keys.drive, T = window.__game.textures, cv = document.createElement('canvas');
+    window.__cars.forEach(car => carFrames(s, car));
+    cv.width = 340 * 3; cv.height = 180 * window.__cars.length;
+    const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
+    window.__cars.forEach((car, i) => ['2C', '4C', '0R'].forEach((f, j) => c.drawImage(T.get('p' + car.id + f).getSourceImage(), j * 340, i * 180)));
+    return cv.toDataURL();
+  });
+  fs.writeFileSync(path.join(SHOTS, 'car-rears.png'), Buffer.from(rears.split(',')[1], 'base64'));
+
+  // the garage's side views of the cars
   const sides = await page.evaluate(() => {
     const T = window.__game.textures, cv = document.createElement('canvas'), ids = T.getTextureKeys().filter(k => k.startsWith('side_'));
     const im0 = T.get(ids[0]).getSourceImage(), cw = im0.width, ch = im0.height;
