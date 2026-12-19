@@ -1,0 +1,12 @@
+{
+  "appId": "com.neonhorizon.game",
+  "appName": "Neon Horizon",
+  "webDir": "www",
+  "backgroundColor": "#05010d",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "style": "DARK"
+    }
+  }
+}

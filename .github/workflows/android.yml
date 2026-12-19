@@ -1,0 +1,76 @@
+# Builds the Android app (a debug APK, signed with the project's fixed key) on every version tag and
+# attaches it to a GitHub release. To release: git tag v1.1.0 && git push origin v1.1.0.
+# It can also be run by hand from the Actions tab; the APK is then under that run's artifacts.
+name: Android APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK platform the app compiles against
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null
+          "$SDKM" "platforms;android-37" > /dev/null
+
+      - name: Web build into the Android project
+        run: |
+          npm ci
+          npm run android
+
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.NH_KEYSTORE_B64 }}
+        run: |
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/neon-horizon.p12"
+          echo "NH_KEYSTORE=$RUNNER_TEMP/neon-horizon.p12" >> "$GITHUB_ENV"
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          NH_KEY_PASSWORD: ${{ secrets.NH_KEY_PASSWORD }}
+          NH_VERSION_CODE: ${{ github.run_number }}
+          NH_VERSION_NAME: ${{ env.TAG }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "../neon-horizon-$TAG.apk"
+
+      - name: Check the signature
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs "neon-horizon-$TAG.apk" | grep -i "certificate DN"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: neon-horizon-${{ env.TAG }}
+          path: neon-horizon-${{ env.TAG }}.apk
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" "neon-horizon-$TAG.apk" --title "Neon Horizon $TAG" --notes "Open this page on the phone and tap the APK to download it, then open it to install. Android asks once to allow installs from the browser or file manager. It installs over an earlier build and keeps your stars and unlocks."
