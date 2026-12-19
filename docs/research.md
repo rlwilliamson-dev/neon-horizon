@@ -196,7 +196,7 @@ Collected 2026-12-18 after Ryan asked what obstacles games like this use. Neon H
 The useful split is by the decision a hazard asks for, since we only have lane changes. Right now there is one decision: get out of this lane before that thing arrives. Cones, barriers and cars differ only in looks and in how fast they close.
 
 1. Roadworks. A lane closed for a stretch by a line of cones, with a flashing amber arrow board at the start (Lotus road blocks, Cruis'n construction). New decision: commit to a lane for a while. Very readable, reuses the cone art, and `fits()` can treat it as one long object. Applied 2026-12-18: every piece of the closure has to pass `fits()`, which keeps it fair without a special case.
-2. Traffic with personalities, after Road Fighter. A slow truck: big, easy to see, closes slowly, blocks its lane for a long time. A "cutter" that signals and moves into the player's lane far ahead, which is the existing lane change aimed instead of random. Both stay fair through `fits()`.
+2. Traffic with personalities, after Road Fighter. A slow truck: big, easy to see, closes slowly, blocks its lane for a long time. A "cutter" that signals and moves into the player's lane far ahead, which is the existing lane change aimed instead of random. Both stay fair through `fits()`. Applied 2026-12-19. Trucks come from level 3, about a fifth of the traffic rising to under a third, close at 0.42 to 0.5 of road speed and never change lane. Cutters come from level 6: a car in another lane blinks its signal fast as it passes 24 units out (or later, up to 20, if the player was in its lane), moves one lane toward the player 2.5 units after that, and is in the new lane 4 units later, by 13.5 at the latest. The move goes through `fits()` like any lane change, so it is refused if it would close the road.
 3. A slick that skids instead of crashing (Road Fighter oil, Lotus puddles). A rainbow neon puddle that throws the car into a short fishtail with steering held for half a second, no speed loss. It gives us a second, milder kind of hit, and the drift frames and smoke already exist. The lane after it must be kept clear for the lockout, which `fits()` can do.
 4. Close-pass bonus (Traffic Racer). Points for passing a car in the next lane at speed, shown as a popup like the tape score. Turns traffic into an opportunity and suits the combo multiplier.
 5. One themed hazard per level (Lotus's scenery hazards, pass 2 proposal 6). Tumbleweed rolling across the lanes on Sunset Strip would be our first hazard that moves sideways, which is a timing decision rather than a lane one.
@@ -311,3 +311,139 @@ Each level theme now deals from a pool, so the mood still follows the scene:
 A shuffle bag per pool means a run hears every song in a pool before any repeats, and never the same song twice in a row. Tempos run 116 to 140.
 
 How it was checked: every song is validated as the page loads (bar lengths, chord names, step counts). A script listed every melody and hook note outside its chord; in the new songs those are all passing notes, short neighbour notes, or one seventh, while the stronger off-chord notes are the held sixths, sevenths and ninths in the original four. Renders: no clipping (peaks 0.59 to 0.80), verses between -18.4 and -19.3 dB. Four choruses with square leads came out 1 to 2 dB louder than the rest, because a square wave puts more energy between 500 Hz and 2 kHz, so those leads got a `vol` trim and every chorus now sits between -17.0 and -18.0 dB. All fourteen also render in Firefox. As before, none of this says whether the songs are good; that is Ryan's call.
+
+# Pass 8: finishing and failing a level
+
+2026-12-18. Ryan: a level just rolls into the next one, there is no goal to complete and no way to fail, and he floated a health bar that ends the level after too many hits. I read the Juul essay, the OutRun, Beat Saber, Horizon Chase and Subway Surfers Wikipedia articles, the MacStories Neon Drive review, Neon Drive's Steam page and the Thumper manual myself. Everything marked "search summary" comes from search results and is less certain.
+
+## What the game does now
+
+- `update()` adds distance to `levelDist`, and when it reaches `LEVEL_LEN` (520) it calls `setLevel(level + 1)`: a fade, the next theme and song, a banner and a 16-unit breather. Nothing marks the end and nothing asks anything of the player.
+- `hit()` sets 1.5 s of invulnerability, drops speed to 40% (it recovers over about a second), resets the combo and the music layers, and shakes the camera. Nothing counts hits, and only closing the page ends a run.
+- `collect()` adds to the combo; the multiplier is `1 + floor(combo / 4)`, up to x5.
+
+Measured by fast-forwarding three runs through levels 1 to 4 with a driver who never steers (stays in the middle lane). Hazards include roadworks cones; a hit inside the 1.5 s of invulnerability is not counted.
+
+| Level | Length | Hazards | Tapes | Closures | Hits, never steering |
+|---|---|---|---|---|---|
+| 1 | 76 s | 69 to 84 | 16 to 20 | 2 to 3 | 18 to 19 |
+| 2 | 71 s | 74 to 86 | 19 to 26 | 2 to 3 | 16 to 19 |
+| 3 | 69 s | 81 to 111 | 16 to 21 | 2 to 4 | 19 to 20 |
+| 4 | 66 s | 91 to 114 | 19 to 22 | 2 to 3 | 20 to 21 |
+
+So a player who does nothing takes a hit every 3 to 4 seconds, and the invulnerability means a roadworks closure only ever costs one. How many hits a real player takes is unknown until someone plays it on the phone.
+
+## How other games end and fail a stage
+
+- **OutRun** (Sega, 1986): the goal is to reach each stage's checkpoint before the timer runs out; reaching it adds time; running out is game over. The road forks near the end of each stage, leading to one of five destinations, each with its own ending. Crashing costs time, not lives: Yu Suzuki disliked racing games where cars exploded on impact (Wikipedia, read directly; the crash detail is from Pass 4).
+- **Neon Drive** (Fraoula, 2016), the closest match to Neon Horizon: tap left or right to change lanes, a synth track per level in sync with the obstacles. The first hit slows the car and a record-scratch distorts the soundtrack; a second hit is game over; checkpoints inside a level save you from restarting it (MacStories). Reviewers call it very hard; one says normal mode gives two or three checkpoints per song (search summary).
+- **Thumper** (Drool, 2016): health is the beetle's shell. A hit chips it, and hitting a bonus-thump, which sits at checkpoints, gives it back. Each sub-level ends with bonuses (including NO DAMAGE) and a rank of C, B, A or S. The harder Play+ mode is one death and out (official manual).
+- **Beat Saber** (Beat Games, 2018): an energy bar starts each song half full, fills as you cut blocks correctly, drains on mistakes, and ends the level when it empties (Wikipedia). A No Fail modifier lets you keep playing with an empty bar at a lowered rank (search summary).
+- **Guitar Hero**: a rock meter rises with hit notes and falls with misses; Star Power pushes it up faster (search summary).
+- **Road Fighter** (Konami, 1984): reach the finish before the fuel runs out. Fuel burns as you drive, crashes cost extra (sources disagree on how much), and touching a special car refills it (search summary).
+- **Horizon Chase** (Aquiris): fuel refills on the track must be picked up to keep going, and you win by overtaking the field (Wikipedia).
+- **Race the Sun** (Flippfly, 2013): the setting sun is the timer and speed boosts push it back. Challenges include clearing a region without a single collision (search summary).
+- **Super Hexagon** (Terry Cavanagh, 2012): survive 60 seconds to clear a level and open its harder version (search summary).
+- **Traffic Rider** (Soner Kara): career missions with targets such as a distance inside a time limit, a number of overtakes or a top speed, and close passes add time to the clock (search summary).
+- **Subway Surfers**: a crash ends the run, and you can revive with keys or an advert; a hoverboard absorbs collisions for about 30 seconds (Wikipedia). Player guides describe a softer stumble: a glancing hit lets the inspector close in, and a second one soon after ends the run (search summary, community reported).
+
+## The patterns
+
+There are three ways these games fail you:
+
+1. **A few strikes.** Neon Drive gives two. Thumper's shell absorbs a hit (the manual implies the next one kills). Subway Surfers' stumble gives two. Every failure traces back to one or two moments the player can name.
+2. **A meter that drains with mistakes and refills with good play.** Beat Saber's energy, Guitar Hero's rock meter. Mistakes add up, and playing well earns them back.
+3. **A resource that drains with time and faster on a crash.** OutRun's clock, Road Fighter's and Horizon Chase's fuel, Race the Sun's sun. The pressure is constant, and pickups (checkpoints, fuel, boosts) top it up.
+
+Nearly every one of them has a way to earn health back by playing well: Thumper's bonus-thump, Beat Saber's correct cuts, Road Fighter's fuel car, Race the Sun's boosts. A level is cleared either by reaching a finish (a checkpoint, the end of the song, a distance) or by meeting a target (survive 60 seconds, a mission's objective). Thumper and Beat Saber then grade the clear, which gives a reason to replay a level without making failure any harsher.
+
+## What research says about failure in casual games
+
+Jesper Juul's essay "Fear of Failing?" (2009) sorts punishment into four kinds: energy (closer to losing a life), life (closer to game over), game termination, and setback (replaying part of the game or losing abilities). Casual downloadable games had been moving from lives to energy bars and timers.
+
+He tested a small game on 85 players online. Those who failed some of the time and then finished rated it highest; those who finished without losing a life rated it lower (p = 0.06, close to significant). Players who blamed their failure on their own mistake rated the game higher than those who said it was too hard (p < 0.016). His conclusion was that casual games are not liked for being impossible to lose. They are liked for making failure cheap: failing is rarely tied to a big setback, and never to replaying a sequence mechanically. He cites Shopmania, whose designers found that removing the threat of losing made it feel like "interactive muzak".
+
+For Neon Horizon:
+- A fail state should make the game better, provided the setback is small. Retrying a 70-second level is small; starting the whole run again is not.
+- Failure has to feel like the player's own doing. The hazard outlines, and `fits()` never walling off the road, already make every hit avoidable, and Juul's result says that matters.
+- A grade on each clear gives a goal beyond surviving.
+
+## Proposal (applied 2026-12-18)
+
+Recommended:
+
+1. **Shield.** Three neon segments under the score. A hit that counts (outside the 1.5 s of invulnerability) takes one. At zero the car is WRECKED. Thanks to the invulnerability, a roadworks closure still costs one segment at most.
+2. **Earn it back with tapes**, as Thumper's bonus-thump and Beat Saber's correct cuts do: every 6 tapes collected restores a segment, up to 3. A level offers 16 to 26 tapes, so a player who grabs half of them earns one or two back. The shield refills at the start of each level.
+3. **A finish line.** A thin progress bar across the top of the HUD fills with `levelDist / LEVEL_LEN`. A neon FINISH gate is spawned at `ZFAR` so it reaches the car at the end of the level, and no hazards spawn in the last stretch before it.
+4. **LEVEL CLEAR.** Crossing the gate stops spawning and shows hits taken, tapes collected and best combo, with one to three stars: 1 for finishing, 2 for one hit or none, 3 for no hits (Thumper's NO DAMAGE). Tap to drive into the next level. Stars per level are kept in localStorage.
+5. **WRECKED.** On the last hit the car spins out, the band winds down (a longer, deeper version of the hit muffle), and the screen offers RETRY LEVEL n, which restarts that level with a full shield and the score as it stood when the level began, or TITLE. The best score still counts.
+
+Considered and set aside:
+- **A clock (OutRun).** Hits already cost 60% of your speed for about a second, so a timer would turn each hit into lost time and failure would come from many small losses. That fits the arcade look, but the clock presses the whole time, which is wrong for a game you play while waiting around.
+- **Fuel (Road Fighter, Horizon Chase).** Makes tapes something you must have rather than a bonus, and changes what the game is about.
+- **Two strikes (Neon Drive).** Too harsh here: a player who steers badly takes a hit every few seconds, and Neon Drive's reputation is "very hard".
+- **A continuous energy bar (Beat Saber).** Plays the same as the shield, but a bar that moves in small steps is harder to read at 270x480 than three segments.
+
+Open questions for Ryan: three segments or more; whether a wreck should roll back the level's score; whether to keep today's endless drive as a no-fail CRUISE mode on the title screen (Beat Saber's No Fail); and the star thresholds.
+
+Ryan said to build it, so the defaults stand: three segments, a wreck rolls the score back to the start of the level, no CRUISE mode yet, and the thresholds as above. Where the build differs from the list: the progress bar sits under the level name in the middle of the HUD, since the top edge already holds the score and the pause button. The star bonus is 1,000, 2,500 or 5,000. Rows stop spawning 40 units before the gate and traffic and roadworks 60 units before it, because a slow car spawned late would still be ahead of the player at the finish. Results and wreck screens ignore taps until they are fully shown, so a steering tap cannot skip them. After playing it on the phone the same day, Ryan lowered the repair to every 3 tapes.
+
+Sources:
+- Juul, "Fear of Failing? The Many Meanings of Difficulty in Video Games" (2009): https://jesperjuul.net/text/fearoffailing/
+- OutRun: https://en.wikipedia.org/wiki/Out_Run
+- Neon Drive: https://www.macstories.net/reviews/game-day-neon-drive/, https://store.steampowered.com/app/433910/, https://goombastomp.com/neon-drive-drive-lightning/ (search summary)
+- Thumper manual: https://thumpergame.com/manual/
+- Beat Saber: https://en.wikipedia.org/wiki/Beat_Saber
+- Guitar Hero: https://en.wikipedia.org/wiki/Guitar_Hero_(video_game) (search summary)
+- Road Fighter: https://strategywiki.org/wiki/Road_Fighter, https://en.wikipedia.org/wiki/Road_Fighter (search summary)
+- Horizon Chase: https://en.wikipedia.org/wiki/Horizon_Chase
+- Race the Sun: https://en.wikipedia.org/wiki/Race_the_Sun_(video_game), https://techraptor.net/content/race-sun-relaxing-review (search summary)
+- Super Hexagon: https://www.giantbomb.com/games/3030-39686/ (search summary)
+- Traffic Rider: https://www.gamezebo.com/walkthroughs/traffic-rider-tips-cheats-and-strategies/ (search summary)
+- Subway Surfers: https://en.wikipedia.org/wiki/Subway_Surfers, https://www.pocketgamer.com/subway-surfers-city/beginners-guide (search summary)
+
+
+# Pass 9: 16-bit cars from every angle, and a tape you can see
+
+Ryan, 2026-12-19: the garage's side views looked horrible, and the tape blended into the road or background on some themes. He asked for research on 16-bit cars from all angles and for cars that look more realistic.
+
+## Why the side views looked bad
+
+They were the in-game low-poly model turned 90 degrees and rendered with a long lens. From the back that model reads well (decision 2), but side on it showed everything it does not have: no wheel arches, a flat colour per face, and wheels 42 units across on a car 420 long, a tenth of its length. Real wedge supercars run about a seventh. The result was a slab sitting on top of small wheels.
+
+## What real cars measure
+
+- Ferrari Testarossa (1984 to 1996): length 4,485 mm, height 1,130 mm, wheelbase 2,550 mm (Wikipedia, Rosso Automobili and Conceptcarz agree). Tyre sizes conflict between sources; the most quoted pair for the later cars is 240/45 VR415 front and 280/45 VR415 rear, which works out to about 631 and 667 mm across (my arithmetic from the tyre code). So the height is about a quarter of the length, the wheels are about 0.56 to 0.59 of the height across, and the wheelbase is 0.57 of the length.
+- Lamborghini Countach LP5000 QV: about 4,140 mm long, 1,070 mm high, 2,500 mm wheelbase (auto-data.net, lambocars.com; Wikipedia's 2,450 mm is the earlier cars). Height 0.26 of the length, wheelbase 0.60.
+- The Lotus Esprit Turbo SE, from the dimensions screen inside Lotus Esprit Turbo Challenge itself: 178.5 in long, 96 in wheelbase, 45.3 in high, 5.8 in ground clearance.
+
+## What 16-bit artists did
+
+The best reference I could reach was Lotus Esprit Turbo Challenge (Magnetic Fields, Amiga, 1990), whose attract mode pages through a spec sheet with a side view of the car, shown on Super Adventures in Gaming. The sprite archives (The Spriters Resource, MobyGames) sit behind a bot check, so Top Gear's car select could not be checked. Measured off the 320x200 screen, as shares of the car's height: wheels 0.56 across, the window line at 0.72, the arch tops at 0.6, a body crease at 0.43, the sill at 0.11. The arches fit the tyres closely, and the body covers the top of each tyre. The paint is shaded in horizontal bands: a light upper flank with a bright streak, a dark crease, a darker lower flank, a near-black sill. The rims are silver with dark openings and take up about two thirds of the tyre. The glass is black with grey streaks, and a dark strip of shadow grounds the car. The same sheet shows a three-quarter rear view in flat-shaded polygons, close to what our in-game cars already are. The blog's author guesses the game's spinning car was raytraced and then painted over; that is a guess, not a documented fact.
+
+## How car designers shade a car
+
+Car rendering tutorials agree on the horizon line (Car Body Design's Photoshop tutorial, The Autopian's pro designer guide). The flank is a curved mirror like a soda can on its side: above a horizon line it reflects the sky and is light and cool, below it reflects the ground and is darker and warm. Surfaces facing up read lighter, facing down darker, and a reflection line across the glass tells the eye it is glass. Drawing tutorials add the rest: the darkest values go in the wheel arches, under the car and at the bottom of the tyres. A light catcher sits along the body above the arches. Rims are dished, so they are shaded the opposite way to the body. A shadow under the car and behind the wheels stops it floating. Pixel art guides say to pick one light and shade to it, to use outlines to raise contrast (Lospec's two outline articles), and to keep anti-aliasing inside the sprite (Pixel Parmesan).
+
+## What changed (applied)
+
+The side views are now painted in 2D by `drawSide`, from each car's spec, with the proportions above: wheels 0.56 of the roof height across, arches 13% wider than the tyre, the window line at 0.70, the sill at 0.12. The body is shaded in horizon bands with a hard dark band at 0.47 of the height, and the ends darken as they turn away. Each car has a door with its shut lines, a handle and a mirror, plus glass with a B-pillar and two streaks. The wheels have a sidewall, a dished rim in one of four 80s designs, and a brake disc and caliper behind the spokes. There is also a shadow, an underglow in the car's sill neon, and the game's dark outline. The cabin positions, colours, lights and wing come from the same spec as the 3D model, so each garage car is recognisably the one you drive. Each car also gets a side detail of its own: strakes, a NACA duct, a scoop or gill vents.
+
+## Every other angle (proposals, not applied)
+
+The in-game cars are the 3D models from decision 2, which Ryan approved, so they are unchanged. What the research suggests if they get another pass:
+1. Bigger wheels. From behind, the tyres would show more below the body, which is where a real car's stance comes from. Real cars have wheels about 0.14 of the length across; ours are 0.10.
+2. Horizon shading on the model: light the faces above the shoulder toward the sky colour and darken the ones below, instead of only by the angle to the light. The yawed frames would then show the same banding as the garage art.
+3. A soft contact shadow under each traffic car, which today relies on its tail light trails to sit on the road.
+
+## The tape
+
+It was a see-through rectangle with a cyan glowing outline. Far off it shrank to a thin cyan frame, the same colour as the grid on Neon Dusk, Midnight Run, Ice Circuit, Nebula and several others, and the same weight as the lane dashes. A lineup of five tapes on every theme (`look` screenshots in the session, not kept) showed it vanishing on the cyan-grid themes. Every road in the game is dark and the grids and dashes are bright and saturated, so the tape now uses value rather than hue to stand out. It is a solid white shell (light on dark), a label of three 80s sunset stripes (saturated), a dark window with the reels, and the dark outline. It also has a warm halo, is drawn 13% larger (scale 1.3, `TAPE`), and swells 7% on every beat with the music's pulse, so it moves differently from everything else on the road.
+
+Sources:
+- Lotus Esprit Turbo Challenge spec sheet and dimensions screens: http://superadventuresingaming.blogspot.com/2023/07/lotus-turbo-challenge-games.html
+- Ferrari Testarossa: https://en.wikipedia.org/wiki/Ferrari_Testarossa, https://rossoautomobili.com/blogs/ferrari-models/1984-ferrari-testarossa/, https://www.conceptcarz.com/s8223/ferrari-testarossa.aspx (search summaries for the tyre sizes)
+- Lamborghini Countach LP5000 QV: https://www.auto-data.net/en/lamborghini-countach-lp5000-qv-455hp-3073, https://www.lambocars.com/countach-lp500-quattrovalvole-specs-performance/ (search summaries)
+- Horizon line and reflections: https://www.carbodydesign.com/archive/2008/09/12-quick-rendering-photoshop-tutorial/8/, https://www.theautopian.com/our-pro-designer-teaches-you-how-to-make-your-car-sketching-even-better/ (search summaries)
+- Shading a car drawing: https://www.drawingforall.net/how-to-draw-a-car-side-view/, https://design.tutsplus.com/tutorials/how-to-create-a-side-view-concept-car--psd-5001 (search summaries)
+- Pixel art outlines and anti-aliasing: https://lospec.com/articles/pixel-art-outlines, https://lospec.com/articles/pixel-art-outlines-part-2-using-color, https://pixelparmesan.com/anti-aliasing-fundamentals-for-pixel-artists (search summaries)

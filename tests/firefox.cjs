@@ -6,8 +6,10 @@
 // Ryan's phone browser is Firefox-based, and Gecko's Web Audio refuses things Chromium accepts:
 // an oscillator stop time past 2^23 s threw there, which left the music silent while the sound
 // effects still played. Playwright's Chromium never sees that kind of bug, so this check:
-//   1. starts a run and plays for a few seconds, checking the band starts and keeps stepping,
-//   2. fires every sound effect, maxes the combo layers and changes song,
+//   1. opens the garage (the vamp must play) and drives from it, checking the band starts and
+//      keeps stepping,
+//   2. fires every sound effect, maxes the combo layers and changes song, then ends a song into
+//      the vamp and starts the next one from it,
 //   3. renders every song offline through the whole form, every combo layer on,
 // and fails (exit 1) on any audio error or page error.
 // FIREFOX_PATH overrides the binary. NH_HTML serves another copy of the page instead of index.html.
@@ -100,8 +102,13 @@ function bidi(url) {
     await send('browsingContext.navigate', { context, url: `http://127.0.0.1:${srv.address().port}/`, wait: 'complete' });
     for (let i = 0; i < 60 && !(await js("!!(window.__game && __game.scene.keys.drive && __game.scene.keys.drive.state === 'title')")); i++) await sleep(250);
 
-    // 1. the band starts and keeps stepping
-    await js('__game.scene.keys.drive.startRun(), 1');
+    // 1. the garage starts the audio on the vamp, then DRIVE starts a song, which keeps stepping
+    await js('__game.scene.keys.drive.toGarage(), 1');
+    await sleep(2000);
+    const g = await info();
+    check('garage vamp', g);
+    if (!/audio running/.test(g) || !/\(ended\)/.test(g)) { console.log('FAIL  the garage is not playing the vamp'); failed.push('garage'); }
+    await js('__game.scene.keys.drive.drive(), 1');
     await sleep(3000);
     const a = await info();
     await sleep(2000);
@@ -110,9 +117,20 @@ function bidi(url) {
     if (!/audio running/.test(b) || step(b) <= step(a)) { console.log('FAIL  sequencer is not advancing: step ' + step(a) + ' then ' + step(b)); failed.push('stepping'); }
 
     // 2. sound effects, every combo layer, a song change at the next bar line
-    await js("['hit', 'tape', 'skid'].forEach(k => __music.sfx(k)); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
+    await js("['hit', 'tape', 'skid', 'wreck'].forEach(k => __music.sfx(k)); __music.release(); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
     await sleep(4000);
     check('sfx, layers and song change', await info());
+    // a level's ending: the last chord and the vamp, then the next song from its intro
+    await js("__music.finish(true), 1");
+    await sleep(3000);
+    const e = await info();
+    check('song ending and vamp', e);
+    if (!/\(ended\)/.test(e)) { console.log('FAIL  the song did not end'); failed.push('ending'); }
+    await js("__game.scene.keys.drive.setLevel(2, true), 1");
+    await sleep(1500);
+    const n = await info();
+    check('next song after the vamp', n);
+    if (/\(ended\)/.test(n)) { console.log('FAIL  the next song did not start'); failed.push('next song'); }
 
     // 3. every song through the whole form, offline (this replaces the live graph, so it goes last)
     const count = JSON.parse(await js('JSON.stringify(__music.songs.length)'));

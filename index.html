@@ -34,13 +34,44 @@ const ZFAR = 30;                // depth where things spawn
 const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
 // traffic cruises at 28 to 45% of the player's speed, so it closes at 0.55 to 0.72 of road speed
 // (TRAFFIC_C). GAP is the closest two things in one lane may get, in depth units; WALL is how close
-// together (in distance driven) hazards may reach the player before they count as one wall; a lane
-// change takes LCZ depth units.
-const TRAFFIC_C = [0.55, 0.72], GAP = 2.5, WALL = 3, LCZ = 4;
+// together (in distance driven) hazards may reach the player before they count as one wall (at 3, a
+// hit that needed a lane change in under 3 units came every two or three levels; tests/traps.cjs);
+// a lane change takes LCZ depth units.
+const TRAFFIC_C = [0.55, 0.72], GAP = 2.5, WALL = 6, LCZ = 4;
 const SWIPE = 40;   // world px a finger must travel sideways to count as a swipe (about 30 CSS px on a phone)
 const LANES = [-RW * 2 / 3, 0, RW * 2 / 3];
 const LEVEL_LEN = 520;          // world units per level (about 70 s)
+// Each level ends at a FINISH gate. No new rows spawn in the last LAST_ROW units before it, and no
+// traffic or roadworks in the last LAST_CAR (cars close slowly, so they would still be ahead at the gate).
+const LAST_ROW = 40, LAST_CAR = 60;
+// SHIELD hits in one level wreck the car; once it is damaged, every REFILL tapes repairs one hit.
+const SHIELD = 3, REFILL = 3;
+const TAPE = 1.3;   // the tape's scale at depth 1; it also swells a little on every beat (place)
+// Trucks join the traffic on level 3 and cutters (cars that signal and pull into your lane up ahead)
+// on level 6. A truck cruises faster than the cars, so it closes slowly (TRUCK_C) and holds its lane
+// for longer.
+const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
+// How hard level n (counted from 0) is. Over the 25 themes everything follows a square root, which
+// tracks the old curve over the first four levels and flattens out after; each time round the 25
+// adds a little speed (up to three times). speed is road speed at the start of the level, gap the
+// distance between rows, two the chance of a second hazard in a row, works the chance of roadworks,
+// truck and cut the share of traffic that is trucks and cutters.
+function ramp(n) {
+  const t = Math.min(n, LEVELS.length - 1) / (LEVELS.length - 1), e = Math.sqrt(t), loop = Math.floor(n / LEVELS.length);
+  return {
+    speed: 7 + 3.6 * e + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e, works: 0.09 + 0.04 * e,
+    truck: n < TRUCK_FROM ? 0 : 0.18 + 0.12 * t, cut: n < CUT_FROM ? 0 : 0.3 + 0.2 * t
+  };
+}
 
+// Twenty-five themes, played in order and then looping, faster each time round. kind is what hangs in
+// the sky: a striped 'sun', a 'moon', a ringed planet ('ring') or an 'eclipse', with its centre orbY
+// from the horizon and drawn at scale orbS (ORB has the defaults for each kind). Each theme has its own
+// songs (the songs with its index as level, dealt by Music.pick). Optional: flora ('palm' unless 'cactus' or
+// 'pine'), snow on the pines, mesa (flat-topped mountains), cityH (skyline height) and aurora (two
+// colours for curtains of light in the sky). Textures for a theme are drawn the first time it is
+// needed (themeArt), not at boot.
+const ORB = { sun: [-40, 1], moon: [-125, 0.62], ring: [-120, 0.75], eclipse: [-130, 0.8] };
 const LEVELS = [
   { name: 'SUNSET STRIP', kind: 'sun',
     sky: [[0, '#12002b'], [0.45, '#5b0a6b'], [0.78, '#ff2a6d'], [1, '#ffb35c']],
@@ -65,7 +96,133 @@ const LEVELS = [
     orb: ['#ffd1ff', '#ff4fd8', '#7a00ff'], stars: 0.6,
     grid: 0xb967ff, edge: 0xff4fd8, dash: 0x00f0ff, ground: 0x07000f, road: 0x1a1240,
     mtn: '#22004a', mtnEdge: '#ff4fd8', city: '#14002b', win: ['#ff4fd8', '#00f0ff'], rim: '#ff4fd8', glow: '#ff4fd8',
-    plant: { leaf: ['#06281a', '#0f6a3c', '#2fb866'], bark: ['#200a24', '#6a2a5a'], key: '#ffd1ff', rim: '#00f0ff' } }
+    plant: { leaf: ['#06281a', '#0f6a3c', '#2fb866'], bark: ['#200a24', '#6a2a5a'], key: '#ffd1ff', rim: '#00f0ff' } },
+  { name: 'DESERT HEAT', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.5,
+    sky: [[0, '#1a0410'], [0.42, '#6b0f2a'], [0.76, '#e8432a'], [1, '#ffc46b']],
+    orb: ['#fff4b0', '#ffae3c', '#ff3a2a'], stars: 0.1,
+    grid: 0xff7a2a, edge: 0xffb03c, dash: 0xfff27a, ground: 0x120408, road: 0x22101e,
+    mtn: '#7a2a3a', mtnEdge: '#ffb36b', city: '#2a0814', win: ['#ffd166', '#ff7a3c'], rim: '#ffb03c', glow: '#ff5a2a',
+    plant: { leaf: ['#0e3418', '#2a7438', '#6cc266'], bark: ['#3a1a1a', '#ff71ce'], key: '#ffc46b', rim: '#ff71ce' } },
+  { name: 'ICE CIRCUIT', kind: 'moon', flora: 'pine', snow: true, cityH: 0.6,
+    sky: [[0, '#020a24'], [0.45, '#0c2f6b'], [0.8, '#3aa0d8'], [1, '#bff4ff']],
+    orb: ['#ffffff', '#d8f6ff', '#7fc8ff'], stars: 0.5,
+    grid: 0x7fe8ff, edge: 0xbff4ff, dash: 0xff9ae6, ground: 0x030a1a, road: 0x0e1a38,
+    mtn: '#5a7ab8', mtnEdge: '#e8fbff', city: '#08183a', win: ['#bff4ff', '#7fe8ff'], rim: '#7fe8ff', glow: '#5ac8ff',
+    plant: { leaf: ['#06202a', '#0f4a50', '#2a8a80'], bark: ['#1a1020', '#4a3040'], key: '#e8fbff', rim: '#ff9ae6' } },
+  { name: 'RED PLANET', kind: 'ring', flora: 'cactus', mesa: true, cityH: 0.35,
+    sky: [[0, '#0a0206'], [0.45, '#3a0a12'], [0.8, '#a8321e'], [1, '#ff8a4a']],
+    orb: ['#ffe0c0', '#ff9a6a', '#b8402a'], stars: 0.7,
+    grid: 0xff4a3a, edge: 0xff8a4a, dash: 0x7ff6ff, ground: 0x0e0306, road: 0x1e0c14,
+    mtn: '#8a2a1a', mtnEdge: '#ffb38a', city: '#1e0608', win: ['#ff8a4a', '#7ff6ff'], rim: '#ff8a4a', glow: '#ff4a2a',
+    plant: { leaf: ['#1a2a10', '#3a5a1a', '#8ab83a'], bark: ['#2a0a0a', '#7ff6ff'], key: '#ffb38a', rim: '#7ff6ff' } },
+  { name: 'EMERALD BAY', kind: 'sun',
+    sky: [[0, '#011410'], [0.45, '#053a3a'], [0.78, '#0fa08a'], [1, '#d8ff8a']],
+    orb: ['#fbffc0', '#c8ff6a', '#20c890'], stars: 0.3,
+    grid: 0x2affb0, edge: 0x2affb0, dash: 0xff71ce, ground: 0x010e0c, road: 0x0a1e26,
+    mtn: '#0a4a5a', mtnEdge: '#8affd8', city: '#022428', win: ['#2affb0', '#fff27a'], rim: '#2affb0', glow: '#20e0a0',
+    plant: { leaf: ['#2a0a2a', '#7a1a5a', '#d04a9a'], bark: ['#1a0a1a', '#5a2a3a'], key: '#fbffc0', rim: '#2affb0' } },
+  { name: 'GOLDEN HOUR', kind: 'sun',
+    sky: [[0, '#1a0a2a'], [0.4, '#6a2a5a'], [0.75, '#ff9a3c'], [1, '#fff0a0']],
+    orb: ['#ffffe0', '#ffd23c', '#ff8a1a'], stars: 0.05,
+    grid: 0xffd23c, edge: 0xff9a3c, dash: 0x9ff6ff, ground: 0x10060c, road: 0x241630,
+    mtn: '#5a2a6a', mtnEdge: '#ffe08a', city: '#22082a', win: ['#ffd23c', '#ff71ce'], rim: '#ffd23c', glow: '#ffb03c',
+    plant: { leaf: ['#082a2a', '#13705a', '#3ac08a'], bark: ['#2a1222', '#7a4a3a'], key: '#ffe08a', rim: '#9ff6ff' } },
+  { name: 'ECLIPSE', kind: 'eclipse',
+    sky: [[0, '#000000'], [0.5, '#0a0414'], [0.85, '#241030'], [1, '#5a2040']],
+    orb: ['#ffffff', '#ffd1a0', '#ff4a6a'], stars: 0.9,
+    grid: 0xff4a6a, edge: 0xffd1a0, dash: 0xb967ff, ground: 0x030006, road: 0x120a1e,
+    mtn: '#140a24', mtnEdge: '#ff8aa0', city: '#0a0414', win: ['#ffd1a0', '#ff4a6a'], rim: '#ff8aa0', glow: '#ff4a6a',
+    plant: { leaf: ['#0a0a20', '#22265a', '#4a50a8'], bark: ['#100a18', '#3a2a40'], key: '#ffd1a0', rim: '#ff4a6a' } },
+  { name: 'CHROME CITY', kind: 'sun', cityH: 1.6,
+    sky: [[0, '#040818'], [0.45, '#1a2a5a'], [0.78, '#6a8ad8'], [1, '#e8f0ff']],
+    orb: ['#ffffff', '#c8e8ff', '#6a8aff'], stars: 0.3,
+    grid: 0x8ab8ff, edge: 0xe8f0ff, dash: 0xff4fd8, ground: 0x040614, road: 0x141a34,
+    mtn: '#2a3a6a', mtnEdge: '#c8e8ff', city: '#0a1030', win: ['#e8f0ff', '#00f0ff', '#ff4fd8'], rim: '#c8e8ff', glow: '#8ab8ff',
+    plant: { leaf: ['#2a0a30', '#6a1a6a', '#c03aa0'], bark: ['#140a20', '#4a3a5a'], key: '#ffffff', rim: '#00f0ff' } },
+  { name: 'CRIMSON NIGHT', kind: 'moon',
+    sky: [[0, '#050003'], [0.5, '#1a0208'], [0.85, '#4a0818'], [1, '#8a1030']],
+    orb: ['#ffe0e0', '#ff6a6a', '#b0102a'], stars: 0.8,
+    grid: 0xff2a4d, edge: 0xff2a4d, dash: 0xfff27a, ground: 0x060003, road: 0x180812,
+    mtn: '#2a0610', mtnEdge: '#ff6a8a', city: '#120208', win: ['#ff2a4d', '#fff27a'], rim: '#ff6a8a', glow: '#ff2a4d',
+    plant: { leaf: ['#061a1a', '#0f3a40', '#2a7a80'], bark: ['#140608', '#4a1a24'], key: '#ffe0e0', rim: '#fff27a' } },
+  { name: 'LAGOON', kind: 'sun',
+    sky: [[0, '#02102a'], [0.42, '#0a4a7a'], [0.76, '#2ad0c8'], [1, '#ffd0a0']],
+    orb: ['#fff8e0', '#ffb08a', '#ff5a8a'], stars: 0.1,
+    grid: 0x2ad0ff, edge: 0xff8ab0, dash: 0xfff27a, ground: 0x020a18, road: 0x10203a,
+    mtn: '#1a4a8a', mtnEdge: '#8afff0', city: '#06183a', win: ['#2ad0ff', '#ffb08a'], rim: '#2ad0ff', glow: '#ff8a8a',
+    plant: { leaf: ['#062a1a', '#1a7040', '#4ac060'], bark: ['#2a1a20', '#7a5a4a'], key: '#ffd0a0', rim: '#8afff0' } },
+  { name: 'POLAR NIGHT', kind: 'moon', flora: 'pine', snow: true, cityH: 0.5, aurora: ['#2affb0', '#b967ff'],
+    sky: [[0, '#000510'], [0.5, '#021030'], [0.85, '#0a2a50'], [1, '#1a4a70']],
+    orb: ['#ffffff', '#e0f0ff', '#90b8ff'], stars: 1,
+    grid: 0x2affb0, edge: 0x9fe8ff, dash: 0xb967ff, ground: 0x01040c, road: 0x0a1428,
+    mtn: '#1a2a4a', mtnEdge: '#d0f0ff', city: '#040a1a', win: ['#9fe8ff', '#2affb0'], rim: '#9fe8ff', glow: '#2a8aff',
+    plant: { leaf: ['#041418', '#0a3438', '#1a6a68'], bark: ['#100a14', '#3a2a3a'], key: '#d0f0ff', rim: '#2affb0' } },
+  { name: 'SYNTH CANYON', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
+    sky: [[0, '#0a0220'], [0.42, '#3a0a5a'], [0.76, '#c03a8a'], [1, '#ff9a6a']],
+    orb: ['#fff0c0', '#ff9a5a', '#e0306a'], stars: 0.35,
+    grid: 0xb967ff, edge: 0xff71ce, dash: 0xfff27a, ground: 0x08020e, road: 0x1a0e2e,
+    mtn: '#6a1a4a', mtnEdge: '#ffb08a', city: '#1a0420', win: ['#ff71ce', '#fff27a'], rim: '#ff71ce', glow: '#ff5a7a',
+    plant: { leaf: ['#0a2a24', '#1a6a50', '#4ab88a'], bark: ['#2a0a1a', '#fff27a'], key: '#ffc08a', rim: '#b967ff' } },
+  { name: 'NEBULA', kind: 'ring', stars: 1, aurora: ['#ff4fd8', '#00e5ff'],
+    sky: [[0, '#02000a'], [0.5, '#0a0630'], [0.85, '#2a0a5a'], [1, '#5a1a7a']],
+    orb: ['#e8f8ff', '#8ad8ff', '#5a4aff'],
+    grid: 0x00e5ff, edge: 0xff4fd8, dash: 0x00e5ff, ground: 0x02000a, road: 0x0e0a2a,
+    mtn: '#1a0a40', mtnEdge: '#8ad8ff', city: '#0a0420', win: ['#00e5ff', '#ff4fd8'], rim: '#00e5ff', glow: '#7a4aff',
+    plant: { leaf: ['#1a0a10', '#5a1a2a', '#b03a5a'], bark: ['#0a0614', '#3a2a5a'], key: '#e8f8ff', rim: '#00e5ff' } },
+  { name: 'ROSE QUARTZ', kind: 'sun',
+    sky: [[0, '#2a1a4a'], [0.42, '#8a4a8a'], [0.76, '#ffa0c0'], [1, '#fff0e0']],
+    orb: ['#ffffff', '#ffd0e0', '#ff7ab0'], stars: 0,
+    grid: 0xff7ab0, edge: 0xffd0e0, dash: 0x7ff6ff, ground: 0x140a1e, road: 0x2a1a3e,
+    mtn: '#6a4a9a', mtnEdge: '#ffe0f0', city: '#2a1440', win: ['#ffd0e0', '#7ff6ff'], rim: '#ff9ac8', glow: '#ff9ac8',
+    plant: { leaf: ['#0a2a30', '#1a6a6a', '#4ab8a8'], bark: ['#2a1a2a', '#8a5a6a'], key: '#fff0e0', rim: '#7ff6ff' } },
+  { name: 'STORM FRONT', kind: 'moon', flora: 'pine', cityH: 0.8, orbY: -150, orbS: 0.5,
+    sky: [[0, '#020608'], [0.5, '#0a1a20'], [0.85, '#1a3a40'], [1, '#3a5a5a']],
+    orb: ['#f0fff8', '#a0d8d0', '#4a8a8a'], stars: 0.2,
+    grid: 0x3affd8, edge: 0xd0fff0, dash: 0xfff27a, ground: 0x020608, road: 0x0c1a20,
+    mtn: '#14282e', mtnEdge: '#7affe0', city: '#060e12', win: ['#3affd8', '#fff27a'], rim: '#3affd8', glow: '#2a9a8a',
+    plant: { leaf: ['#040c10', '#0c2228', '#1e4a50'], bark: ['#0a0a10', '#2a2a34'], key: '#d0fff0', rim: '#fff27a' } },
+  { name: 'COPPER SKY', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.45,
+    sky: [[0, '#140806'], [0.42, '#4a1a10'], [0.76, '#c0602a'], [1, '#ffd090']],
+    orb: ['#fff8d0', '#ffb860', '#d05a20'], stars: 0.05,
+    grid: 0xff9a4a, edge: 0xffd090, dash: 0x7ff6ff, ground: 0x0e0604, road: 0x22140e,
+    mtn: '#6a3020', mtnEdge: '#ffc890', city: '#221008', win: ['#ffd090', '#7ff6ff'], rim: '#ffb860', glow: '#ff8a3c',
+    plant: { leaf: ['#142a14', '#2e6a2a', '#78b850'], bark: ['#2a140a', '#ff9ae6'], key: '#ffd090', rim: '#7ff6ff' } },
+  { name: 'MAGENTA MILE', kind: 'sun',
+    sky: [[0, '#140014'], [0.45, '#4a0040'], [0.78, '#d0108a'], [1, '#ff90d0']],
+    orb: ['#ffe0ff', '#ff5ad0', '#c0008a'], stars: 0.4,
+    grid: 0xff2bd6, edge: 0xffa0e8, dash: 0x00f0ff, ground: 0x0c000c, road: 0x200a24,
+    mtn: '#3a0040', mtnEdge: '#ff9ae6', city: '#1c0020', win: ['#ff2bd6', '#00f0ff'], rim: '#ff9ae6', glow: '#ff2bd6',
+    plant: { leaf: ['#04221e', '#0c5a48', '#26a880'], bark: ['#1c0a1c', '#5a2a4a'], key: '#ffe0ff', rim: '#00f0ff' } },
+  { name: 'COBALT COAST', kind: 'moon',
+    sky: [[0, '#00020e'], [0.5, '#020a3a'], [0.85, '#0a2a8a'], [1, '#2a5ad0']],
+    orb: ['#ffffff', '#c8d8ff', '#6a8aff'], stars: 0.85,
+    grid: 0x2a8aff, edge: 0x8ad8ff, dash: 0xff71ce, ground: 0x00020c, road: 0x08102e,
+    mtn: '#0a1a5a', mtnEdge: '#8ad8ff', city: '#020a2a', win: ['#8ad8ff', '#ff71ce'], rim: '#8ad8ff', glow: '#2a6aff',
+    plant: { leaf: ['#0a0a2a', '#2a1a6a', '#6a3ab8'], bark: ['#0a0a1a', '#2a2a4a'], key: '#e0e8ff', rim: '#ff71ce' } },
+  { name: 'SOLAR FLARE', kind: 'sun', flora: 'cactus', orbS: 1.3, orbY: -20, cityH: 0.7,
+    sky: [[0, '#1a0006'], [0.42, '#7a0a10'], [0.76, '#ff5a10'], [1, '#fff0a0']],
+    orb: ['#ffffff', '#ffe050', '#ff4a10'], stars: 0,
+    grid: 0xffe050, edge: 0xffffff, dash: 0xff2a6d, ground: 0x100004, road: 0x24081a,
+    mtn: '#5a0a1a', mtnEdge: '#ffe050', city: '#200408', win: ['#ffe050', '#ff2a6d'], rim: '#ffe050', glow: '#ff7a1a',
+    plant: { leaf: ['#102010', '#2a4a1a', '#6a9a2a'], bark: ['#200808', '#ffe050'], key: '#fff0a0', rim: '#ff2a6d' } },
+  { name: 'VAPOR TRAIL', kind: 'sun',
+    sky: [[0, '#1a1050'], [0.42, '#4a3a9a'], [0.76, '#ff8ad0'], [1, '#8affff']],
+    orb: ['#ffffff', '#ff9ae6', '#7a6aff'], stars: 0.2,
+    grid: 0x8affff, edge: 0xff9ae6, dash: 0xfff27a, ground: 0x0e0a2a, road: 0x221a4a,
+    mtn: '#3a2a8a', mtnEdge: '#8affff', city: '#1a1040', win: ['#8affff', '#ff9ae6'], rim: '#8affff', glow: '#ff9ae6',
+    plant: { leaf: ['#2a0a3a', '#6a2a8a', '#b060d0'], bark: ['#1a1030', '#5a4a7a'], key: '#ffffff', rim: '#8affff' } },
+  { name: 'LAST LIGHT', kind: 'sun', orbY: 30, stars: 0.6,
+    sky: [[0, '#04020e'], [0.45, '#140a30'], [0.82, '#5a1a4a'], [1, '#c04a3a']],
+    orb: ['#ffe0a0', '#ff7a3c', '#a01a3a'],
+    grid: 0xff6a5a, edge: 0xffa070, dash: 0x9ff6ff, ground: 0x04020a, road: 0x140c22,
+    mtn: '#1e0e30', mtnEdge: '#ff8a6a', city: '#0e0618', win: ['#ffa070', '#9ff6ff'], rim: '#ff8a6a', glow: '#c0402a',
+    plant: { leaf: ['#061418', '#0e3436', '#226a64'], bark: ['#140a14', '#4a2a34'], key: '#ffa070', rim: '#9ff6ff' } },
+  { name: 'NEON HORIZON', kind: 'sun', orbS: 1.15, cityH: 1.3,
+    sky: [[0, '#06001a'], [0.4, '#2a0a6a'], [0.74, '#ff2a8a'], [1, '#ffd060']],
+    orb: ['#fffbd0', '#ff9a3c', '#ff2a8a'], stars: 0.5,
+    grid: 0xff2bd6, edge: 0x00f0ff, dash: 0xfff27a, ground: 0x06000e, road: 0x1a0e38,
+    mtn: '#2a1070', mtnEdge: '#00f0ff', city: '#140630', win: ['#00f0ff', '#ff71ce', '#fff27a'], rim: '#00f0ff', glow: '#ff2a8a',
+    plant: { leaf: ['#062a22', '#0f6a4a', '#2fb878'], bark: ['#200a28', '#6a2a6a'], key: '#ffd060', rim: '#00f0ff' } }
 ];
 
 /* ------------------------------ storage ------------------------------ */
@@ -80,13 +237,17 @@ const store = {
    lead melody for the choruses, and runs through a form: intro, verse, chorus, breakdown, final
    chorus, then back to the verse. The kick ducks the synth bus (sidechain pump), snare, claps and
    toms go through a gated reverb, and every section starts with a crash and ends in a fill.
-   A level change waits for the bar line, rolls the snare into it and starts the next song from
-   its intro. The combo multiplier adds layers on top, and a hit muffles the band for a moment. */
+   At the finish line the song ends on its home chord, and a quiet two-chord vamp plays over the
+   results until the next level starts its song from the intro (see finish and setTrack). The
+   combo multiplier adds layers on top, and a hit muffles the band for a moment. */
 const Music = (() => {
   const beats = [], VOL = 0.5, f = m => 440 * Math.pow(2, (m - 69) / 12);
-  let ctx, master, music, muffle, duck, sweep, chorus, rev, gate, dly, noise, timer = null, next = 0;
+  let ctx, master, music, muffle, duck, sweep, chorus, ebus, rev, gate, dly, noise, strips, timer = null, next = 0;
   let muted = store.get('nh_muted', false), song = 0, want = 0, sec = 0, bar = 0, s16 = 0, steps = 0;
   let intensity = 0, cur = null, lastLead = null, held = false, lastErr = '';
+  // between songs: fin = an ending asked for ('big' or 'soft'), idle = the vamp is playing,
+  // cue = setTrack asked for the next song, ib = steps into the vamp, grp = the strip group voices go to
+  let fin = null, idle = false, cue = false, ib = 0, hush = 0, grp = 'band';
   const bags = {}, dealt = {};
   // errors are kept for the ?debug readout and logged once each, never allowed to stop the band
   const fail = e => { const m = String((e && e.message) || e); if (m !== lastErr) console.error('music:', e); lastErr = m; };
@@ -103,8 +264,11 @@ const Music = (() => {
 
   // Drum feels, as the 16ths of a bar that get a kick or a snare. four: four on the floor.
   // half: half time, the snare on beat 3 (heavy, with the drive bass keeping the speed).
-  // break: an electro kick that skips beat 2 and lands on the off-beats.
-  const DRUMS = { four: { kick: [0, 4, 8, 12], snare: [4, 12] }, half: { kick: [0, 10], snare: [8] }, break: { kick: [0, 6, 10], snare: [4, 12] } };
+  // break: an electro kick that skips beat 2 and lands on the off-beats. two: the kick on 1 and 3
+  // only, for the slower, laid-back songs. heavy: a syncopated rock kick (1, the 'a' of 1, 3 and its
+  // 'and') under a backbeat, for the secret songs.
+  const DRUMS = { four: { kick: [0, 4, 8, 12], snare: [4, 12] }, half: { kick: [0, 10], snare: [8] }, break: { kick: [0, 6, 10], snare: [4, 12] },
+    two: { kick: [0, 8], snare: [4, 12] }, heavy: { kick: [0, 3, 8, 10], snare: [4, 12] } };
   // Every song is checked as the page loads, so a bar that does not add up to 16 or a chord the
   // parser does not know stops the page (and the tests) instead of playing out of time.
   function makeSong(s) {
@@ -117,12 +281,20 @@ const Music = (() => {
       const n = b.reduce((a, e) => a + e[2], 0); if (n !== 16) no(`${k} bar ${i + 1} adds up to ${n}, not 16`); }));
     ['bass', 'arp'].concat(s.drive ? ['drive'] : []).forEach(k => s[k].length === 16 || no(k + ' needs 16 steps'));
     if (s.drums && !DRUMS[s.drums]) no('unknown drums ' + s.drums);
-    return { ...s, prog, hookT, melodyT };
+    // the vamp between songs: the home chord (the first verse chord unless home says otherwise),
+    // then the first verse chord that differs from it
+    const vn = s.verse.split(' '), home = s.home || vn[0], vamp = [home, vn.find(n => n !== home)].map(chord);
+    vamp.forEach((c, i) => c.iv || no('unknown home chord ' + home));
+    return { ...s, prog, hookT, melodyT, home: vamp[0], vamp };
   }
-  // Fourteen songs. level: which level theme's pool the song belongs to (see pick). drums: the feel
+  // Sixty-four songs and three secret ones. level: which level theme's pool the song belongs to (see
+  // pick): the first four themes have three or four songs each, and every other theme two or three of
+  // its own, written for it, so no two themes share a song. A secret song has level -1, so no pool
+  // deals it, and secret: 1 to 3, the easter egg that unlocks it (see the scene's SECRETS). drums: the feel
   // (DRUMS, default four). bass: semitones above the chord root per 16th (null = rest); drive: the
   // chorus bass if it differs, a rolling 16th line under the pump (songs without one keep bass);
-  // arp: index into the chord tones over two octaves per 16th; lead: the chorus synth patch.
+  // arp: index into the chord tones over two octaves per 16th; lead: the chorus synth patch;
+  // home: the chord the song ends on, when it is not the first verse chord.
   // Tempos sit around 118 to 128: the driving tracks in Ryan's reference mix run 125 to 130.
   const SONGS = [
     { // 1 SUNSET STRIP: bright outrun in A minor, i VI III VII
@@ -171,7 +343,7 @@ const Music = (() => {
       melody: 'B4:4 D5:4 G5:6 F#5:2 | E5:4 C#5:4 A4:8 | A4:4 C#5:4 F#5:6 E5:2 | D5:12 -:4 | B4:4 D5:4 G5:4 B5:4 | A5:6 G5:2 E5:8 | F#5:4 E5:2 D5:2 A4:8 | C#5:4 E5:4 A5:4 E5:4'
     },
     { // COASTLINE: city pop in C, a falling Fmaj7 Em7 Dm7 C verse over a funky octave bass
-      name: 'COASTLINE', level: 0, bpm: 120, verse: 'Fmaj7 Em7 Dm7 C', chorus: 'Fmaj7 G Em7 Am Dm7 G C C',
+      name: 'COASTLINE', level: 0, bpm: 120, verse: 'Fmaj7 Em7 Dm7 C', chorus: 'Fmaj7 G Em7 Am Dm7 G C C', home: 'Cmaj7',
       bass: [0, null, 12, 0, null, 12, 0, null, 0, null, 12, 0, null, 7, 12, null],
       arp: [0, null, 1, 2, null, 3, 2, 1, 0, null, 1, 2, null, 4, 3, 2],
       lead: { wave: 'square', cut: 2600, q: 2, vol: 0.75 }, hookVoice: 'pluck',
@@ -225,7 +397,7 @@ const Music = (() => {
     },
     // ---- more for the ultraviolet pool ----
     { // LASER LOVE: bright synth-pop in E, vi IV I V, a square brass lead
-      name: 'LASER LOVE', level: 3, bpm: 128, verse: 'C#m A E B', chorus: 'A B G#m C#m F#m B E E',
+      name: 'LASER LOVE', level: 3, bpm: 128, verse: 'C#m A E B', chorus: 'A B G#m C#m F#m B E E', home: 'E',
       bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 12, 0, 12],
       drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0],
       arp: [0, 2, 4, 6, 4, 2, 0, 2, 1, 3, 5, 3, 1, 3, 5, 6],
@@ -250,6 +422,487 @@ const Music = (() => {
       lead: { wave: 'square', cut: 1800, q: 9, vol: 0.62 }, hookVoice: 'bell',
       hook: 'E6:4 C#6:4 G#5:4 C#6:4 | E6:4 C#6:4 A5:4 C#6:4 | F#6:4 C#6:4 A5:4 C#6:4 | D#6:4 B#5:4 G#5:8',
       melody: 'E5:4 C#5:4 A4:6 B4:2 | D#5:4 F#5:4 B5:8 | G#5:6 E5:2 C#5:8 | C#5:12 -:4 | A5:4 F#5:4 C#5:6 D#5:2 | D#5:4 B#4:4 G#4:8 | E5:4 G#5:4 C#6:8 | B#5:4 G#5:4 D#5:4 B#4:4'
+    },
+    // ---- DESERT HEAT ----
+    { // SIDEWINDER: E phrygian dominant over an A minor andalusian chorus, a 3-3-2 bass
+      name: 'SIDEWINDER', level: 4, bpm: 126, verse: 'E F Dm E', chorus: 'Am G F E Dm Am F E',
+      bass: [0, null, null, 0, null, null, 12, null, 0, null, null, 0, null, null, 7, null],
+      drive: [0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 7, 0],
+      arp: [0, 1, 2, 1, 3, 2, 1, 2, 0, 1, 2, 1, 4, 3, 2, 1],
+      lead: { wave: 'sawtooth', cut: 2600, q: 5 }, hookVoice: 'pluck',
+      hook: 'E5:2 F5:2 G#5:4 B5:4 G#5:2 F5:2 | A5:2 G#5:2 F5:4 C5:4 F5:2 A5:2 | F5:2 E5:2 D5:4 A4:4 D5:2 F5:2 | G#5:4 B5:2 G#5:2 E5:8',
+      melody: 'E5:4 A5:6 G5:2 E5:4 | D5:4 G5:6 F5:2 D5:4 | C5:4 F5:6 E5:2 C5:4 | B4:4 G#4:4 E5:8 | F5:4 A5:4 D6:6 C6:2 | C6:6 B5:2 A5:4 E5:4 | A5:6 G#5:2 F5:4 C5:4 | B5:4 G#5:4 E5:8'
+    },
+    { // DUST DEVIL: D minor on the electro break, 3-3-2 stabs, an A major turnaround
+      name: 'DUST DEVIL', level: 4, bpm: 132, drums: 'break', verse: 'Dm C Bb A', chorus: 'Gm A Dm Bb Gm Bb A A',
+      bass: [0, null, 0, 12, null, 0, null, 0, 0, null, 0, 12, null, 0, 10, null],
+      drive: [0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 12],
+      arp: [0, 2, 1, 3, 2, 4, 3, 5, 0, 2, 1, 3, 2, 4, 3, 5],
+      lead: { wave: 'square', cut: 2400, q: 6, vol: 0.75 }, hookVoice: 'stab',
+      hook: 'D4:3 D4:3 F4:2 A4:3 D5:3 C5:2 | C4:3 C4:3 E4:2 G4:3 C5:3 Bb4:2 | Bb3:3 Bb3:3 D4:2 F4:3 Bb4:3 A4:2 | A3:3 A3:3 C#4:2 E4:3 A4:3 G4:2',
+      melody: 'Bb4:2 D5:2 G5:4 -:2 G5:2 Bb5:4 | A5:2 -:2 E5:2 C#5:2 E5:4 -:2 C#5:2 | F5:6 E5:2 D5:8 | D5:4 F5:4 Bb5:6 A5:2 | Bb5:6 A5:2 G5:4 D5:4 | F5:2 G5:2 F5:4 D5:4 Bb4:4 | C#5:4 E5:4 A5:8 | A5:4 E5:2 F5:2 E5:4 C#5:4'
+    },
+    { // HEATWAVE: lazy A major with a mixolydian G, half the kicks, brass lead
+      name: 'HEATWAVE', level: 4, bpm: 118, drums: 'two', verse: 'A G D A', chorus: 'D E C#m F#m D E A A',
+      bass: [0, null, null, null, 0, null, 12, null, 0, null, null, null, 7, null, 12, null],
+      arp: [0, null, 1, null, 2, null, 3, null, 4, null, 3, null, 2, null, 1, null],
+      lead: { wave: 'sawtooth', cut: 3400, q: 1, brass: true }, hookVoice: 'bell',
+      hook: 'E6:2 C#6:2 A5:4 C#6:2 E6:2 C#6:4 | D6:2 B5:2 G5:4 B5:2 D6:2 G6:4 | F#6:2 D6:2 A5:4 D6:2 F#6:2 D6:4 | E6:4 C#6:4 A5:8',
+      melody: 'A4:2 D5:2 F#5:6 E5:2 F#5:4 | G#5:6 F#5:2 E5:8 | E5:4 G#5:4 C#6:6 B5:2 | A5:8 F#5:4 C#5:4 | D5:2 F#5:2 A5:6 B5:2 A5:4 | B5:6 A5:2 G#5:4 E5:4 | C#6:6 B5:2 A5:8 | -:4 E5:4 A5:4 C#6:4'
+    },
+    // ---- ICE CIRCUIT ----
+    { // FROSTBITE: Bb minor on the break, a sparkling top-down arp, F major to turn round
+      name: 'FROSTBITE', level: 5, bpm: 122, drums: 'break', verse: 'Bbm Gb Db Ab', chorus: 'Gb Ab Fm Bbm Gb Ab Ebm F',
+      bass: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, null, 7, null],
+      drive: [0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 0, 0],
+      arp: [4, 2, 0, 2, 4, 5, 6, 5, 4, 2, 0, 2, 4, 5, 6, 5],
+      lead: { wave: 'square', cut: 2800, q: 3, vol: 0.75 }, hookVoice: 'bell',
+      hook: 'F6:2 Db6:2 Bb5:2 F5:2 Bb5:4 Db6:4 | Gb6:2 Db6:2 Bb5:2 Gb5:2 Bb5:4 Db6:4 | F6:2 Db6:2 Ab5:2 F5:2 Ab5:4 Db6:4 | Eb6:2 C6:2 Ab5:2 Eb5:2 C6:8',
+      melody: 'Bb4:2 Db5:2 Gb5:10 F5:2 | Eb5:8 C5:4 Ab4:4 | Ab4:2 C5:2 F5:10 Eb5:2 | Db5:8 Bb4:8 | Db6:4 Bb5:4 Gb5:4 Bb5:4 | C6:6 Bb5:2 Ab5:8 | Gb5:4 Bb5:4 Eb6:8 | A5:6 G5:2 F5:4 C5:4'
+    },
+    { // GLACIAL: slow G major sevenths, sparse bells, a muted square lead
+      name: 'GLACIAL', level: 5, bpm: 112, drums: 'two', verse: 'Em7 Cmaj7 Gmaj7 D', chorus: 'Cmaj7 D Bm7 Em7 Am7 Bm7 Cmaj7 D',
+      bass: [0, null, null, null, null, null, 0, null, null, null, 12, null, null, null, 7, null],
+      arp: [0, null, 2, null, 4, null, 3, null, 0, null, 2, null, 5, null, 3, null],
+      lead: { wave: 'square', cut: 1700, q: 1, vol: 0.8 }, hookVoice: 'bell',
+      hook: 'B5:4 -:2 G5:2 D6:6 E6:2 | B5:4 -:2 G5:2 E6:6 C6:2 | F#6:4 -:2 D6:2 B5:6 G5:2 | A5:4 -:2 F#5:2 D6:8',
+      melody: 'E5:4 G5:4 B5:6 A5:2 | A5:6 F#5:2 D5:8 | D5:4 F#5:4 A5:6 G5:2 | G5:8 E5:4 B4:4 | C5:2 E5:2 A5:4 G5:4 E5:4 | D5:2 F#5:2 B5:4 A5:4 F#5:4 | G5:6 E5:2 C5:4 B4:4 | A4:4 D5:4 F#5:8'
+    },
+    { // WHITEOUT: fast D# minor, running pluck eighths, an octave bounce under the chorus
+      name: 'WHITEOUT', level: 5, bpm: 136, verse: 'D#m B F# C#', chorus: 'B C# A#m D#m G#m C# B C#',
+      bass: [0, null, 0, null, 12, null, 0, 0, null, 0, null, 0, 12, null, 0, null],
+      drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 7, 12, 7],
+      arp: [0, 1, 2, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 2, 3],
+      lead: { wave: 'sawtooth', cut: 3600, q: 2 }, hookVoice: 'pluck',
+      hook: 'D#5:2 F#5:2 A#5:2 F#5:2 D#5:2 F#5:2 A#5:2 C#6:2 | D#5:2 F#5:2 B5:2 F#5:2 D#5:2 F#5:2 B5:2 C#6:2 | C#5:2 F#5:2 A#5:2 F#5:2 C#5:2 F#5:2 A#5:2 C#6:2 | C#5:2 E#5:2 G#5:2 E#5:2 C#6:4 G#5:4',
+      melody: 'F#5:4 D#5:2 F#5:2 B5:8 | G#5:4 E#5:2 G#5:2 C#6:8 | C#6:6 A#5:2 E#5:8 | F#5:4 D#5:4 A#4:8 | B4:2 D#5:2 G#5:6 F#5:2 D#5:4 | E#5:2 G#5:2 C#6:6 B5:2 G#5:4 | D#6:6 C#6:2 B5:8 | C#6:4 G#5:4 E#5:4 C#5:4'
+    },
+    // ---- RED PLANET ----
+    { // OLYMPUS MONS: E minor with C minor chords out of nowhere, the old science fiction move, half time
+      name: 'OLYMPUS MONS', level: 6, bpm: 132, drums: 'half', verse: 'Em Cm Em Cm', chorus: 'C D Bm Em C D Cm B',
+      bass: [0, null, 0, 0, null, 0, null, 0, 0, null, 0, 0, null, 7, null, 12],
+      drive: [0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12],
+      arp: [0, 3, 1, 4, 2, 5, 3, 6, 0, 3, 1, 4, 2, 5, 3, 6],
+      lead: { wave: 'sawtooth', cut: 2400, q: 8, vol: 0.85 }, hookVoice: 'bell',
+      hook: 'G5:4 B5:2 E6:2 -:4 B5:4 | G5:4 C6:2 Eb6:2 -:4 C6:4 | G5:4 B5:2 E6:2 -:4 G6:4 | Eb6:4 C6:2 G5:2 -:4 Eb5:4',
+      melody: 'E5:4 G5:4 C6:6 B5:2 | A5:4 F#5:4 D5:8 | D5:4 F#5:4 B5:6 A5:2 | G5:8 E5:8 | C6:6 B5:2 G5:4 E5:4 | F#5:6 E5:2 D5:4 A4:4 | G5:4 Eb5:4 C5:4 Eb5:4 | D#5:4 F#5:4 B5:8'
+    },
+    { // TERRAFORM: G# minor, i VII VI VII, a falling pluck figure and a brass lead
+      name: 'TERRAFORM', level: 6, bpm: 128, verse: 'G#m F# E F#', chorus: 'E F# G#m G#m E F# D# D#',
+      bass: [0, null, 7, null, 12, null, 7, null, 0, null, 7, null, 12, null, 7, 0],
+      drive: [0, 0, 7, 0, 12, 0, 7, 0, 0, 0, 7, 0, 12, 0, 7, 7],
+      arp: [0, 2, 3, 5, 6, 5, 3, 2, 0, 2, 3, 5, 6, 5, 3, 2],
+      lead: { wave: 'sawtooth', cut: 3000, q: 2, brass: true }, hookVoice: 'pluck',
+      hook: 'D#5:2 E5:2 D#5:2 B4:2 G#4:4 B4:4 | C#5:2 D#5:2 C#5:2 A#4:2 F#4:4 A#4:4 | B4:2 C#5:2 B4:2 G#4:2 E4:4 G#4:4 | A#4:2 C#5:2 F#5:4 A#5:4 C#6:4',
+      melody: 'G#5:4 B5:4 E6:6 D#6:2 | C#6:6 A#5:2 F#5:8 | B5:4 D#6:4 G#5:8 | D#5:6 E5:2 G#5:8 | E5:4 G#5:4 B5:4 G#5:4 | A#5:6 G#5:2 F#5:4 C#5:4 | D#5:4 G5:4 A#5:8 | A#5:4 G5:2 F5:2 D#5:8'
+    },
+    // ---- EMERALD BAY ----
+    { // TRADE WINDS: Bb major sevenths on the break, a lilting 3-3-2 pluck
+      name: 'TRADE WINDS', level: 7, bpm: 120, drums: 'break', verse: 'Bbmaj7 Dm7 Ebmaj7 F', chorus: 'Ebmaj7 F Dm7 Gm7 Cm7 Dm7 Ebmaj7 F',
+      bass: [0, null, 12, 0, null, 0, 12, null, null, 0, null, 12, 0, null, 7, null],
+      arp: [0, null, 1, 2, null, 3, null, 4, 0, null, 1, 2, null, 3, null, 5],
+      lead: { wave: 'square', cut: 3200, q: 2, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'F5:3 D5:3 F5:2 A5:3 F5:3 D5:2 | F5:3 C5:3 F5:2 A5:3 F5:3 C5:2 | G5:3 Eb5:3 G5:2 Bb5:3 G5:3 D5:2 | A5:3 F5:3 A5:2 C6:4 A5:4',
+      melody: 'Bb4:4 D5:4 G5:6 F5:2 | F5:6 C5:2 A4:8 | A4:4 C5:4 F5:8 | D5:6 Bb4:2 G4:8 | G4:2 Bb4:2 Eb5:4 G5:4 Eb5:4 | F5:2 A5:2 C6:4 A5:4 F5:4 | G5:6 F5:2 Eb5:4 Bb4:4 | A4:4 C5:4 F5:4 A5:4'
+    },
+    { // SEA GLASS: soft A major sevenths, bells in falling eighths, a triangle lead
+      name: 'SEA GLASS', level: 7, bpm: 116, verse: 'Amaj7 C#m7 Dmaj7 E', chorus: 'Dmaj7 E C#m7 F#m7 Bm7 E Amaj7 E',
+      bass: [0, null, null, 0, null, null, 0, null, 0, null, null, 7, null, null, 12, null],
+      arp: [0, 2, 4, 6, 8, 6, 4, 2, 1, 3, 5, 7, 8, 7, 5, 3],
+      lead: { wave: 'triangle', cut: 3000, q: 2 }, hookVoice: 'bell',
+      hook: 'E6:2 C#6:2 G#5:2 E5:2 G#5:2 C#6:2 E6:4 | E6:2 B5:2 G#5:2 E5:2 G#5:2 B5:2 E6:4 | F#6:2 C#6:2 A5:2 F#5:2 A5:2 C#6:2 F#6:4 | G#6:2 E6:2 B5:2 G#5:2 B5:8',
+      melody: 'F#5:4 A5:4 C#6:6 B5:2 | B5:6 G#5:2 E5:8 | E5:4 G#5:4 B5:8 | A5:6 F#5:2 C#5:8 | D5:2 F#5:2 A5:6 F#5:2 D5:4 | E5:2 G#5:2 B5:6 A5:2 G#5:4 | C#6:6 B5:2 A5:4 E5:4 | G#5:4 B5:4 E5:8'
+    },
+    // ---- GOLDEN HOUR ----
+    { // SUNDOWNER: G major, I iii IV V, brass lead and a rising stab figure
+      name: 'SUNDOWNER', level: 8, bpm: 124, verse: 'G Bm C D', chorus: 'Em D C G Em D C D',
+      bass: [0, null, 12, null, 0, 12, null, 12, 0, null, 12, null, 0, 12, 7, 12],
+      drive: [0, 0, 12, 0, 0, 0, 12, 12, 0, 0, 12, 0, 0, 0, 7, 12],
+      arp: [0, 1, 2, 4, 2, 1, 0, 1, 3, 4, 5, 4, 3, 2, 1, 2],
+      lead: { wave: 'sawtooth', cut: 3800, q: 1, brass: true }, hookVoice: 'stab',
+      hook: 'G4:2 B4:2 D5:2 G5:2 -:2 D5:2 B4:4 | F#4:2 B4:2 D5:2 F#5:2 -:2 D5:2 B4:4 | G4:2 C5:2 E5:2 G5:2 -:2 E5:2 C5:4 | A4:2 D5:2 F#5:2 A5:2 -:2 F#5:2 D5:4',
+      melody: 'B4:4 E5:4 G5:6 F#5:2 | F#5:4 D5:4 A4:8 | G4:4 C5:4 E5:6 D5:2 | D5:8 B4:8 | E5:2 G5:2 B5:6 A5:2 G5:4 | F#5:2 A5:2 D6:6 C6:2 A5:4 | G5:4 E5:2 G5:2 C6:8 | A5:4 F#5:2 E5:2 D5:8'
+    },
+    { // AMBER WAVES: unhurried Eb major, dotted melody, held bells
+      name: 'AMBER WAVES', level: 8, bpm: 114, drums: 'two', verse: 'Eb Cm Ab Bb', chorus: 'Ab Bb Gm Cm Fm Bb Eb Eb',
+      bass: [0, null, null, null, null, null, 0, null, 7, null, null, null, 12, null, null, null],
+      arp: [0, null, 2, null, 3, null, 2, null, 4, null, 2, null, 3, null, 5, null],
+      lead: { wave: 'sawtooth', cut: 2400, q: 1 }, hookVoice: 'bell',
+      hook: 'Bb5:6 G5:2 Eb6:8 | G5:6 Eb5:2 C6:8 | Ab5:6 Eb5:2 C6:8 | D6:6 Bb5:2 F5:8',
+      melody: 'Eb5:3 C5:3 Eb5:2 Ab5:6 G5:2 | F5:3 D5:3 F5:2 Bb5:8 | D5:3 Bb4:3 D5:2 G5:6 F5:2 | Eb5:12 -:4 | C5:3 F5:3 Ab5:2 C6:6 Bb5:2 | Bb5:3 F5:3 D5:2 F5:8 | G5:3 Bb5:3 Eb6:2 Bb5:4 G5:4 | Eb5:12 -:4'
+    },
+    // ---- ECLIPSE ----
+    { // TOTALITY: heavy half time in A minor, the F minor chord darkening the verse, a distorted lead
+      name: 'TOTALITY', level: 9, bpm: 138, drums: 'half', verse: 'Am Fm Am Fm', chorus: 'F G Am Am F G E E',
+      bass: [0, 0, null, 0, 0, null, 0, null, 0, 0, null, 0, 12, null, 0, null],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12],
+      arp: [0, null, 2, 1, null, 2, 0, null, 3, null, 2, 1, null, 2, 0, null],
+      lead: { wave: 'sawtooth', cut: 2000, q: 4, dist: 8 }, hookVoice: 'stab',
+      hook: 'A3:4 -:4 C4:2 E4:2 A4:4 | Ab3:4 -:4 C4:2 F4:2 Ab4:4 | A3:4 -:4 E4:2 A4:2 C5:4 | C4:4 -:4 F4:2 Ab4:2 C5:4',
+      melody: 'A4:8 C5:8 | D5:6 B4:2 G4:8 | E5:12 C5:4 | A4:16 | F5:8 A5:4 C6:4 | D6:6 B5:2 G5:8 | E5:4 G#5:4 B5:8 | G#5:8 E5:8'
+    },
+    { // CORONA: B minor, i iv i V, cold bells with gaps, a resonant square lead
+      name: 'CORONA', level: 9, bpm: 128, verse: 'Bm Em Bm F#', chorus: 'G A Bm Bm Em F# Bm F#',
+      bass: [0, null, 0, null, 0, null, 0, 12, 0, null, 0, null, 0, null, 7, 12],
+      drive: [0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12],
+      arp: [0, 1, 2, 1, 0, 1, 3, 1, 0, 1, 2, 1, 0, 1, 4, 1],
+      lead: { wave: 'square', cut: 2400, q: 7, vol: 0.7 }, hookVoice: 'bell',
+      hook: 'F#6:2 -:2 D6:2 -:2 B5:4 -:4 | G6:2 -:2 E6:2 -:2 B5:4 -:4 | F#6:2 -:2 D6:2 -:2 B5:2 C#6:2 D6:4 | A#5:2 -:2 C#6:2 -:2 F#6:8',
+      melody: '-:2 D5:2 G5:2 B5:4 A5:2 G5:4 | -:2 C#5:2 E5:2 A5:4 G5:2 E5:4 | F#5:6 D5:2 B4:8 | -:4 B4:2 C#5:2 D5:4 F#5:4 | G5:2 B5:2 E6:6 D6:2 B5:4 | C#5:2 F#5:2 A#5:6 G#5:2 F#5:4 | B5:6 A5:2 F#5:4 D5:4 | C#5:4 F#5:4 A#5:4 C#6:4'
+    },
+    { // UMBRA: C minor on the break, i v VI iv, a falling pluck and a syncopated lead
+      name: 'UMBRA', level: 9, bpm: 126, drums: 'break', verse: 'Cm Gm Ab Fm', chorus: 'Ab Bb Cm Cm Ab Bb Fm G',
+      bass: [0, null, 12, null, null, 0, null, 0, null, 0, 12, null, null, 0, 7, null],
+      drive: [0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 0, 0, 0, 7, 0],
+      arp: [2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5],
+      lead: { wave: 'square', cut: 2200, q: 4, vol: 0.7 }, hookVoice: 'pluck',
+      hook: 'G5:2 Eb5:2 C5:2 G4:2 C5:2 Eb5:2 G5:4 | G5:2 D5:2 Bb4:2 G4:2 Bb4:2 D5:2 G5:4 | Ab5:2 Eb5:2 C5:2 Ab4:2 C5:2 Eb5:2 Ab5:4 | F5:2 C5:2 Ab4:2 F4:2 Ab4:2 C5:2 F5:4',
+      melody: 'C5:3 Eb5:3 Ab5:4 G5:2 Eb5:4 | D5:3 F5:3 Bb5:6 F5:4 | G5:8 Eb5:4 C5:4 | C5:2 D5:2 Eb5:12 | Eb5:3 Ab5:3 C6:4 Bb5:2 Ab5:4 | F5:3 Bb5:3 D6:8 C6:2 | C6:4 Ab5:4 F5:4 Ab5:4 | B5:4 G5:4 D5:4 B4:4'
+    },
+    // ---- CHROME CITY ----
+    { // MAGLEV: F minor electro, robotic off-beat stabs, a repeated-note lead
+      name: 'MAGLEV', level: 10, bpm: 130, drums: 'break', verse: 'Fm Ab Eb Db', chorus: 'Bbm Eb Ab Db Bbm C Fm C',
+      bass: [0, 0, null, 12, null, 0, 0, null, 0, 0, null, 12, null, 0, 0, null],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0],
+      arp: [0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 4, 3, 2, 1, 0],
+      lead: { wave: 'sawtooth', cut: 3400, q: 3 }, hookVoice: 'stab',
+      hook: '-:2 F4:2 -:2 Ab4:2 -:2 C5:2 -:2 F5:2 | -:2 Ab4:2 -:2 C5:2 -:2 Eb5:2 -:2 Ab5:2 | -:2 G4:2 -:2 Bb4:2 -:2 Eb5:2 -:2 G5:2 | -:2 F4:2 -:2 Ab4:2 Db5:4 F5:4',
+      melody: 'F5:2 F5:2 -:2 Db5:2 Bb4:4 Db5:4 | G5:2 G5:2 -:2 Eb5:2 Bb4:4 Eb5:4 | Ab5:2 Ab5:2 -:2 Eb5:2 C5:4 Eb5:4 | F5:12 -:4 | Bb5:2 Bb5:2 -:2 F5:2 Db5:4 F5:4 | C6:2 C6:2 -:2 G5:2 E5:4 G5:4 | Ab5:6 G5:2 F5:8 | E5:4 G5:4 C6:8'
+    },
+    { // SKYLINE: bright B major synth-pop, I IV vi V, repeated-note pop melody
+      name: 'SKYLINE', level: 10, bpm: 124, verse: 'B E G#m F#', chorus: 'E F# D#m G#m C#m F# B F#',
+      bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 12, 7, 12],
+      drive: [0, 12, 12, 0, 0, 12, 12, 0, 0, 12, 12, 0, 0, 12, 7, 0],
+      arp: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 5],
+      lead: { wave: 'square', cut: 3600, q: 2, brass: true, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'D#5:2 F#5:2 B5:2 F#5:2 D#6:4 B5:4 | E5:2 G#5:2 B5:2 G#5:2 E6:4 B5:4 | D#5:2 G#5:2 B5:2 G#5:2 D#6:4 B5:4 | C#5:2 F#5:2 A#5:2 F#5:2 C#6:8',
+      melody: 'B4:2 B4:2 E5:2 G#5:4 F#5:2 E5:4 | C#5:2 C#5:2 F#5:2 A#5:4 G#5:2 F#5:4 | D#5:2 D#5:2 F#5:2 A#5:4 G#5:2 F#5:4 | G#5:8 -:4 D#5:4 | E5:2 G#5:2 C#6:6 B5:2 G#5:4 | F#5:2 A#5:2 C#6:6 B5:2 A#5:4 | B5:6 A#5:2 F#5:8 | C#6:4 A#5:4 F#5:4 C#5:4'
+    },
+    { // GLASS TOWERS: city pop in D minor sevenths, half the kicks, a funky pluck
+      name: 'GLASS TOWERS', level: 10, bpm: 116, drums: 'two', verse: 'Dm7 Gm7 C Fmaj7', chorus: 'Bbmaj7 C Am7 Dm7 Gm7 C Fmaj7 A',
+      bass: [0, null, null, 0, null, 12, null, 7, 0, null, null, 0, 7, null, 12, null],
+      arp: [0, null, 3, null, 2, null, 5, null, 4, null, 7, null, 6, null, 3, null],
+      lead: { wave: 'sawtooth', cut: 2200, q: 2 }, hookVoice: 'pluck',
+      hook: 'A4:2 C5:2 -:2 D5:2 -:2 F5:2 A5:2 F5:2 | Bb4:2 D5:2 -:2 F5:2 -:2 G5:2 Bb5:2 G5:2 | G4:2 C5:2 -:2 E5:2 -:2 G5:2 C6:2 G5:2 | A4:2 C5:2 -:2 E5:2 F5:8',
+      melody: 'D5:4 F5:2 A5:8 G5:2 | G5:4 E5:2 C5:8 D5:2 | E5:4 C5:2 A4:8 G4:2 | A4:4 D5:4 F5:8 | Bb5:4 G5:2 F5:6 D5:4 | E5:4 G5:2 C6:8 Bb5:2 | A5:4 E5:4 C5:4 F5:4 | E5:4 C#5:4 A4:8'
+    },
+    // ---- CRIMSON NIGHT ----
+    { // BLOOD MOON: G minor, i III iv V, galloping stabs and a gritty lead
+      name: 'BLOOD MOON', level: 11, bpm: 130, verse: 'Gm Bb Cm D', chorus: 'Eb F Gm Gm Cm D Gm D',
+      bass: [0, null, 0, 0, 0, null, 0, 0, 0, null, 0, 0, 12, null, 12, 12],
+      drive: [0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 12, 0, 7, 0],
+      arp: [0, 1, 2, 1, 0, 1, 2, 1, 3, 4, 5, 4, 3, 4, 5, 6],
+      lead: { wave: 'sawtooth', cut: 2400, q: 5, dist: 4 }, hookVoice: 'stab',
+      hook: 'G4:2 G4:1 G4:1 Bb4:2 D5:2 G5:2 G5:1 G5:1 D5:2 Bb4:2 | F4:2 F4:1 F4:1 Bb4:2 D5:2 F5:2 F5:1 F5:1 D5:2 Bb4:2 | G4:2 G4:1 G4:1 C5:2 Eb5:2 G5:2 G5:1 G5:1 Eb5:2 C5:2 | F#4:2 F#4:1 F#4:1 A4:2 D5:2 F#5:2 F#5:1 F#5:1 D5:2 A4:2',
+      melody: 'G5:4 Bb5:4 Eb6:8 | C6:4 A5:4 F5:6 G5:2 | Bb5:6 A5:2 G5:8 | D5:4 G5:4 Bb5:6 A5:2 | Eb5:2 G5:2 C6:10 Bb5:2 | A5:4 F#5:4 D5:8 | G5:4 Bb5:4 D6:8 | D6:4 A5:4 F#5:4 D5:4'
+    },
+    { // SCARLET: half time in F# minor, the andalusian descent, bells over a distorted square
+      name: 'SCARLET', level: 11, bpm: 136, drums: 'half', verse: 'F#m E D C#', chorus: 'D E F#m D Bm C# F#m C#',
+      bass: [0, null, 0, 0, null, 0, 0, null, 0, null, 0, 0, null, 7, 12, null],
+      drive: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 12, 7, 7],
+      arp: [0, null, null, 2, null, null, 4, null, 0, null, null, 2, null, null, 5, null],
+      lead: { wave: 'square', cut: 1800, q: 3, dist: 5, vol: 0.8 }, hookVoice: 'bell',
+      hook: 'F#6:4 C#6:4 A5:8 | E6:4 B5:4 G#5:8 | D6:4 A5:4 F#5:8 | C#6:4 G#5:4 E#5:8',
+      melody: 'A4:8 D5:4 F#5:4 | G#5:8 B5:4 G#5:4 | A5:12 C#5:4 | F#5:8 D5:8 | B5:8 F#5:4 D6:4 | C#6:8 G#5:4 E#5:4 | F#5:4 A5:4 C#6:8 | E#5:8 G#5:4 C#5:4'
+    },
+    // ---- LAGOON ----
+    { // SANDBAR: F major, I IV ii V, skipping bells, a lilting tied melody
+      name: 'SANDBAR', level: 12, bpm: 122, verse: 'F Bb Gm C', chorus: 'Bb C Am Dm Gm C F C',
+      bass: [0, null, 7, null, 0, 12, null, 7, 0, null, 7, null, 0, 12, 7, null],
+      drive: [0, 0, 7, 0, 0, 12, 0, 7, 0, 0, 7, 0, 0, 12, 7, 12],
+      arp: [0, 2, 4, 2, 0, 2, 4, 2, 1, 3, 5, 3, 1, 3, 5, 6],
+      lead: { wave: 'sawtooth', cut: 3600, q: 1 }, hookVoice: 'bell',
+      hook: 'A5:2 C6:2 F6:4 C6:2 A5:2 F5:4 | Bb5:2 D6:2 F6:4 D6:2 Bb5:2 F5:4 | Bb5:2 D6:2 G6:4 D6:2 Bb5:2 G5:4 | C6:2 E6:2 G6:4 E6:4 C6:4',
+      melody: 'F5:3 D5:3 Bb4:2 D5:4 F5:4 | E5:3 C5:3 G4:2 C5:4 E5:4 | E5:3 C5:3 A4:2 C5:4 E5:4 | F5:3 D5:3 A4:2 D5:8 | G5:3 Bb5:3 D6:2 Bb5:4 G5:4 | G5:3 C6:3 E6:2 C6:4 G5:4 | A5:6 G5:2 F5:8 | E5:4 G5:4 C6:8'
+    },
+    { // SUNKISSED: Ab major sevenths on the break, a bouncing pluck, a melody that starts off the beat
+      name: 'SUNKISSED', level: 12, bpm: 118, drums: 'break', verse: 'Abmaj7 Fm7 Dbmaj7 Eb', chorus: 'Dbmaj7 Eb Cm7 Fm7 Bbm7 Eb Abmaj7 Eb',
+      bass: [0, null, 0, null, null, 0, null, 12, null, 0, null, 0, null, null, 7, null],
+      arp: [0, null, 2, 3, null, 2, 4, null, 0, null, 2, 3, null, 2, 5, null],
+      lead: { wave: 'square', cut: 3000, q: 1, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'C5:2 Eb5:2 G5:2 Ab5:2 -:2 G5:2 Eb5:4 | C5:2 Eb5:2 F5:2 Ab5:2 -:2 F5:2 Eb5:4 | C5:2 Db5:2 F5:2 Ab5:2 -:2 F5:2 Db5:4 | Bb4:2 Eb5:2 G5:2 Bb5:2 -:2 G5:2 Eb5:4',
+      melody: '-:2 F5:2 Ab5:2 C6:8 Ab5:2 | -:2 G5:2 Bb5:2 Eb6:6 Bb5:4 | G5:6 Eb5:2 C5:8 | Ab5:6 F5:2 Eb5:8 | -:2 Db5:2 F5:2 Ab5:6 F5:4 | -:2 Eb5:2 G5:2 Bb5:6 G5:4 | C6:4 G5:4 Eb5:4 C5:4 | Bb4:4 Eb5:4 G5:8'
+    },
+    // ---- POLAR NIGHT ----
+    { // AURORA: F minor, slow-moving lead over bells that cycle in threes
+      name: 'AURORA', level: 13, bpm: 120, drums: 'break', verse: 'Fm Db Ab Eb', chorus: 'Db Eb Cm Fm Bbm Db Eb Eb',
+      bass: [0, null, null, null, 0, null, null, 0, null, null, 12, null, 0, null, null, null],
+      arp: [0, 2, 4, 5, 6, 5, 4, 2, 1, 3, 4, 6, 5, 4, 3, 1],
+      lead: { wave: 'square', cut: 1900, q: 2, vol: 0.8 }, hookVoice: 'bell',
+      hook: 'C6:2 Ab5:2 F5:2 C6:2 Ab5:2 F5:2 C6:4 | Db6:2 Ab5:2 F5:2 Db6:2 Ab5:2 F5:2 Db6:4 | Eb6:2 C6:2 Ab5:2 Eb6:2 C6:2 Ab5:2 Eb6:4 | G5:2 Bb5:2 Eb6:2 G6:2 Eb6:8',
+      melody: 'F5:8 Ab5:8 | G5:8 Bb5:4 Eb5:4 | G5:12 Eb5:4 | F5:4 Ab5:4 C6:8 | Db6:8 Bb5:4 F5:4 | Ab5:8 F5:4 Db5:4 | Eb5:4 G5:4 Bb5:8 | G5:16'
+    },
+    { // PERMAFROST: driving A minor, i v VI iv, a stab ostinato on a pedal note
+      name: 'PERMAFROST', level: 13, bpm: 134, verse: 'Am Em F Dm', chorus: 'F G Am Em F G Dm E',
+      bass: [0, null, 0, 12, 0, null, 0, 12, 0, null, 0, 12, 0, null, 7, 12],
+      drive: [0, 12, 0, 0, 12, 0, 0, 12, 0, 12, 0, 0, 12, 0, 7, 0],
+      arp: [0, 1, 2, 4, 2, 1, 0, 1, 2, 4, 5, 4, 2, 1, 0, 1],
+      lead: { wave: 'sawtooth', cut: 2800, q: 6 }, hookVoice: 'stab',
+      hook: 'A4:2 E4:2 A4:2 C5:2 A4:2 E4:2 A4:2 E5:2 | G4:2 E4:2 G4:2 B4:2 G4:2 E4:2 G4:2 B4:2 | A4:2 F4:2 A4:2 C5:2 A4:2 F4:2 A4:2 C5:2 | A4:2 D4:2 A4:2 D5:2 F5:4 A4:4',
+      melody: 'C5:4 F5:4 A5:6 G5:2 | B5:4 G5:2 D5:2 G5:8 | C6:6 B5:2 E5:8 | E5:4 G5:4 B5:8 | A5:3 F5:3 C5:2 F5:4 A5:4 | B5:3 G5:3 D5:2 G5:4 B5:4 | A5:3 F5:3 D5:2 F5:4 A5:4 | G#5:4 B5:4 E5:8'
+    },
+    // ---- SYNTH CANYON ----
+    { // TUMBLEWEED: C# minor, boom-chick bass, a twangy pluck riff and a lonesome lead
+      name: 'TUMBLEWEED', level: 14, bpm: 112, drums: 'two', verse: 'C#m B C#m G#', chorus: 'A B C#m C#m F#m G# A G#',
+      bass: [0, null, null, null, 7, null, null, null, 0, null, null, null, 7, null, null, null],
+      arp: [0, null, null, 1, null, null, 2, null, 3, null, null, 2, null, null, 1, null],
+      lead: { wave: 'sawtooth', cut: 2400, q: 2, dist: 1.5 }, hookVoice: 'pluck',
+      hook: 'C#4:2 -:1 C#4:1 E4:2 G#4:2 C#5:4 G#4:2 E4:2 | B3:2 -:1 B3:1 D#4:2 F#4:2 B4:4 F#4:2 D#4:2 | C#4:2 -:1 C#4:1 E4:2 G#4:2 C#5:4 E5:4 | G#3:2 -:1 G#3:1 B#3:2 D#4:2 G#4:8',
+      melody: 'E5:6 C#5:2 A4:8 | F#5:6 D#5:2 B4:8 | G#5:8 E5:4 C#5:4 | C#5:12 -:4 | A5:6 F#5:2 C#5:4 F#5:4 | G#5:6 D#5:2 B#4:8 | C#6:4 A5:4 E5:4 C#5:4 | D#5:8 G#5:8'
+    },
+    { // RIMROCK: Db major, the I vi IV V of the fifties, bright bells and a brass lead
+      name: 'RIMROCK', level: 14, bpm: 128, verse: 'Db Bbm Gb Ab', chorus: 'Gb Ab Fm Bbm Gb Ab Db Ab',
+      bass: [0, null, 12, 0, null, 12, 0, 12, 0, null, 12, 0, null, 12, 7, null],
+      drive: [0, 0, 12, 0, 0, 12, 0, 12, 0, 0, 12, 0, 0, 12, 7, 0],
+      arp: [0, 2, 1, 2, 3, 5, 4, 5, 6, 5, 4, 5, 3, 2, 1, 2],
+      lead: { wave: 'sawtooth', cut: 3200, q: 2, brass: true }, hookVoice: 'bell',
+      hook: 'F5:2 Ab5:2 Db6:2 F6:2 -:4 Db6:4 | F5:2 Bb5:2 Db6:2 F6:2 -:4 Bb5:4 | Gb5:2 Bb5:2 Db6:2 Gb6:2 -:4 Db6:4 | Ab5:2 C6:2 Eb6:2 Ab6:2 -:4 Eb6:4',
+      melody: 'Db5:4 Db5:2 Gb5:2 Bb5:8 | C5:4 C5:2 Eb5:2 Ab5:8 | Ab5:4 Ab5:2 F5:2 C5:8 | Db5:4 F5:4 Bb4:8 | Gb5:4 Gb5:2 Bb5:2 Db6:8 | Eb6:4 C6:2 Ab5:2 Eb5:8 | F5:6 Eb5:2 Db5:8 | C5:4 Eb5:4 Ab5:8'
+    },
+    { // SLOT CANYON: F# major on the break, echoing pluck calls that bounce off the walls
+      name: 'SLOT CANYON', level: 14, bpm: 122, drums: 'break', verse: 'F# G# A#m D#m', chorus: 'B C# A#m D#m G#m B C# C#',
+      bass: [0, null, null, 0, null, null, 12, null, null, 0, null, null, 7, null, 12, null],
+      arp: [0, null, 4, null, 2, null, 5, null, 1, null, 4, null, 2, null, 6, null],
+      lead: { wave: 'square', cut: 2600, q: 5, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'A#5:4 C#6:2 A#5:2 F#5:8 | B#5:4 D#6:2 B#5:2 G#5:8 | C#6:4 E#6:2 C#6:2 A#5:8 | A#5:4 F#5:2 D#5:2 F#5:8',
+      melody: 'D#5:2 F#5:2 B5:4 -:2 B5:2 D#6:4 | E#5:2 G#5:2 C#6:4 -:2 C#6:2 E#6:4 | C#6:6 A#5:2 E#5:8 | F#5:6 D#5:2 A#4:8 | B4:2 D#5:2 G#5:4 -:2 G#5:2 B5:4 | D#5:2 F#5:2 B5:4 -:2 B5:2 D#6:4 | E#5:4 G#5:4 C#6:6 B5:2 | G#5:16'
+    },
+    // ---- NEBULA ----
+    { // QUASAR: E flat dorian, bells climbing two octaves, ending on a major Bb
+      name: 'QUASAR', level: 15, bpm: 132, verse: 'Ebm Ab Ebm Bbm', chorus: 'Gb Ab Bbm Ebm Gb Ab Bb Bb',
+      bass: [0, null, 12, null, 0, null, 12, null, 0, 12, null, 12, 0, null, 12, null],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12, 0, 0, 12, 0],
+      arp: [0, 3, 6, 3, 1, 4, 5, 4, 2, 5, 6, 5, 3, 4, 5, 6],
+      lead: { wave: 'sawtooth', cut: 3600, q: 3, brass: true }, hookVoice: 'bell',
+      hook: 'Bb5:2 Gb5:2 Eb5:2 Gb5:2 Bb5:2 Eb6:2 Gb6:4 | C6:2 Ab5:2 Eb5:2 Ab5:2 C6:2 Eb6:2 Ab6:4 | Bb5:2 Gb5:2 Eb5:2 Gb5:2 Bb5:2 Db6:2 Eb6:4 | Db6:2 Bb5:2 F5:2 Bb5:2 Db6:2 F6:2 Db6:4',
+      melody: 'Db5:2 Gb5:2 Bb5:2 Db6:2 Bb5:4 Gb5:4 | C6:2 Ab5:2 Eb5:2 C5:2 Eb5:8 | Db5:2 F5:2 Bb5:2 Db6:2 F6:4 Db6:4 | Bb5:12 -:4 | Gb5:4 Bb5:4 Db6:6 C6:2 | C6:6 Bb5:2 Ab5:8 | F5:4 Bb5:4 D6:8 | D6:6 C6:2 Bb5:8'
+    },
+    { // GRAVITY WELL: D lydian, the major second chord floating, half time with a dark resonant lead
+      name: 'GRAVITY WELL', level: 15, bpm: 128, drums: 'half', verse: 'Dmaj7 E Dmaj7 E', chorus: 'Bm7 C#m7 Dmaj7 E Bm7 C#m7 F#m7 E',
+      bass: [0, null, null, null, null, null, 0, null, 0, null, 7, null, null, null, 12, null],
+      drive: [0, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 7, 0, 0, 0],
+      arp: [0, 4, 8, 4, 1, 5, 7, 5, 2, 6, 8, 6, 3, 7, 8, 7],
+      lead: { wave: 'sawtooth', cut: 1800, q: 7, vol: 0.85 }, hookVoice: 'bell',
+      hook: 'C#6:4 A5:4 F#5:4 A5:4 | B5:4 G#5:4 E5:4 G#5:4 | C#6:4 A5:4 F#5:4 D6:4 | B5:4 G#5:4 E6:8',
+      melody: 'F#5:8 D5:8 | G#5:8 E5:8 | A5:8 C#6:8 | B5:12 G#5:4 | D6:8 A5:4 F#5:4 | E6:8 B5:4 G#5:4 | C#6:8 A5:4 E5:4 | G#5:16'
+    },
+    // ---- ROSE QUARTZ ----
+    { // HEARTLINE: F# major synth-pop, I iii vi IV, a dotted, singable lead
+      name: 'HEARTLINE', level: 16, bpm: 120, verse: 'F# A#m D#m B', chorus: 'B C# D#m A#m B C# F# C#',
+      bass: [0, null, 12, null, 0, 12, null, 12, 0, null, 12, null, 0, 12, 0, 12],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 12],
+      arp: [0, 2, 4, 2, 0, 2, 4, 6, 5, 3, 1, 3, 5, 3, 1, 3],
+      lead: { wave: 'square', cut: 3400, q: 1, brass: true, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'C#6:2 A#5:2 F#5:2 A#5:2 C#6:4 F#6:4 | C#6:2 A#5:2 E#5:2 A#5:2 C#6:4 E#6:4 | A#5:2 F#5:2 D#5:2 F#5:2 A#5:4 D#6:4 | B5:2 F#5:2 D#5:2 F#5:2 B5:8',
+      melody: 'F#5:3 F#5:3 D#5:2 F#5:4 B5:4 | G#5:3 G#5:3 E#5:2 G#5:4 C#6:4 | A#5:3 A#5:3 F#5:2 D#5:8 | C#5:12 -:4 | B5:3 B5:3 A#5:2 F#5:8 | C#6:3 C#6:3 B5:2 G#5:8 | A#5:4 C#6:4 F#5:8 | E#5:4 G#5:4 C#6:8'
+    },
+    { // ROSEWATER: B minor on the break, i VI III VII, sweet bells and an off-beat lead
+      name: 'ROSEWATER', level: 16, bpm: 116, drums: 'break', verse: 'Bm G D A', chorus: 'G A F#m Bm Em A D A',
+      bass: [0, null, 0, null, null, 0, null, 12, null, 0, null, null, 0, null, 7, null],
+      arp: [0, null, 1, 2, null, 4, null, 2, 0, null, 1, 2, null, 5, null, 3],
+      lead: { wave: 'square', cut: 2400, q: 2, vol: 0.8 }, hookVoice: 'bell',
+      hook: 'D6:6 C#6:2 B5:8 | B5:6 A5:2 G5:8 | A5:6 G5:2 F#5:8 | E5:6 F#5:2 A5:8',
+      melody: '-:2 B4:2 D5:2 G5:4 F#5:2 D5:4 | -:2 C#5:2 E5:2 A5:4 G5:2 E5:4 | -:2 A4:2 C#5:2 F#5:4 E5:2 C#5:4 | D5:8 B4:8 | G5:3 B5:3 E6:4 D6:2 B5:4 | A5:3 C#6:3 E6:4 D6:2 C#6:4 | F#5:3 A5:3 D6:8 C#6:2 | C#6:4 A5:4 E5:8'
+    },
+    // ---- STORM FRONT ----
+    { // THUNDERHEAD: B flat minor half time, a chugging low stab and a heavily distorted lead
+      name: 'THUNDERHEAD', level: 17, bpm: 140, drums: 'half', verse: 'Bbm Bbm Gb F', chorus: 'Gb Ab Bbm Bbm Ebm F Bbm F',
+      bass: [0, null, 0, 0, null, 0, 0, null, 0, null, 0, 0, null, 0, 0, null],
+      drive: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 12],
+      arp: [0, null, 2, null, 1, null, 2, null, 0, null, 2, null, 1, null, 3, null],
+      lead: { wave: 'sawtooth', cut: 2200, q: 3, dist: 7 }, hookVoice: 'stab',
+      hook: 'Bb3:2 Bb3:2 -:2 Bb3:2 Db4:2 -:2 F4:4 | Bb3:2 Bb3:2 -:2 Bb3:2 F4:2 -:2 Db4:4 | Gb3:2 Gb3:2 -:2 Gb3:2 Bb3:2 -:2 Db4:4 | F3:2 F3:2 -:2 F3:2 A3:2 -:2 C4:4',
+      melody: 'Bb4:8 Db5:4 Gb5:4 | C5:8 Eb5:4 Ab5:4 | F5:12 Db5:4 | Bb4:16 | Gb5:8 Bb5:4 Eb6:4 | F5:8 A5:4 C6:4 | Db6:6 C6:2 Bb5:8 | A5:8 F5:4 C5:4'
+    },
+    { // SQUALL LINE: G# minor on the break, sixteenth-note plucks falling like rain
+      name: 'SQUALL LINE', level: 17, bpm: 134, drums: 'break', verse: 'G#m E C#m D#', chorus: 'E F# G#m G#m C#m D# E D#',
+      bass: [0, null, 0, 12, null, 0, null, 0, 0, null, 0, 12, null, 0, 7, null],
+      drive: [0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 0, 12],
+      arp: [0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 4, 5, 4, 3, 2, 1],
+      lead: { wave: 'sawtooth', cut: 3000, q: 4 }, hookVoice: 'pluck',
+      hook: 'D#5:1 B4:1 G#4:1 B4:1 D#5:1 B4:1 G#4:1 B4:1 D#5:1 B4:1 G#4:1 B4:1 D#5:2 G#5:2 | E5:1 B4:1 G#4:1 B4:1 E5:1 B4:1 G#4:1 B4:1 E5:1 B4:1 G#4:1 B4:1 E5:2 G#5:2 | E5:1 C#5:1 G#4:1 C#5:1 E5:1 C#5:1 G#4:1 C#5:1 E5:1 C#5:1 G#4:1 C#5:1 E5:2 G#5:2 | D#5:1 A#4:1 G4:1 A#4:1 D#5:1 A#4:1 G4:1 A#4:1 D#5:2 G5:2 A#5:4',
+      melody: 'B4:4 E5:4 G#5:8 | A#5:6 C#6:2 F#5:8 | B5:6 A#5:2 G#5:8 | D#5:6 F#5:2 G#5:8 | E5:3 G#5:3 C#6:8 B5:2 | D#5:3 G5:3 A#5:8 G5:2 | G#5:3 B5:3 E6:10 | D#6:4 A#5:4 G5:4 D#5:4'
+    },
+    // ---- COPPER SKY ----
+    { // COPPERHEAD: C mixolydian, the flat seventh Bb, stabs and a warm crunchy lead
+      name: 'COPPERHEAD', level: 18, bpm: 126, verse: 'C Bb F C', chorus: 'F G Am F Dm G C G',
+      bass: [0, null, 12, null, 7, null, 12, 0, 0, null, 12, null, 7, null, 12, 7],
+      drive: [0, 0, 12, 0, 7, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0],
+      arp: [0, 1, 2, 3, 2, 1, 0, 2, 4, 3, 2, 4, 5, 4, 3, 2],
+      lead: { wave: 'sawtooth', cut: 3000, q: 2, dist: 2.5 }, hookVoice: 'stab',
+      hook: 'E4:2 G4:2 C5:2 -:2 C5:2 Bb4:2 G4:4 | D4:2 F4:2 Bb4:2 -:2 Bb4:2 A4:2 F4:4 | C4:2 F4:2 A4:2 -:2 A4:2 G4:2 F4:4 | E4:2 G4:2 C5:2 -:2 E5:4 G5:4',
+      melody: 'C5:2 F5:2 A5:4 A5:2 G5:2 F5:4 | B4:2 D5:2 G5:4 G5:2 F5:2 D5:4 | C5:2 E5:2 A5:4 A5:2 G5:2 E5:4 | F5:12 -:4 | D5:2 F5:2 A5:6 C6:2 A5:4 | B5:6 A5:2 G5:8 | E5:4 G5:4 C6:6 Bb5:2 | B5:4 G5:4 D5:8'
+    },
+    { // RED ROCK: C# dorian, half the kicks, a slow bell call and an unhurried lead
+      name: 'RED ROCK', level: 18, bpm: 112, drums: 'two', verse: 'C#m7 F# C#m7 F#', chorus: 'Amaj7 B G#m7 C#m7 Amaj7 B C#m7 C#m7',
+      bass: [0, null, null, null, null, null, 0, null, null, null, 12, null, 7, null, 12, null],
+      arp: [0, null, 2, null, 3, null, 2, null, 4, null, 2, null, 3, null, 5, null],
+      lead: { wave: 'sawtooth', cut: 2000, q: 1, vol: 0.9 }, hookVoice: 'bell',
+      hook: 'G#5:2 B5:2 E6:4 -:2 C#6:2 B5:4 | A#5:2 C#6:2 F#6:4 -:2 C#6:2 A#5:4 | G#5:2 B5:2 E6:4 -:2 G#6:2 E6:4 | F#5:2 A#5:2 C#6:4 -:2 A#5:2 F#5:4',
+      melody: 'C#5:4 E5:4 G#5:4 A5:4 | F#5:6 D#5:2 B4:8 | B4:4 D#5:4 F#5:4 G#5:4 | E5:12 -:4 | A5:3 G#5:3 E5:2 C#5:8 | B5:3 A#5:3 F#5:2 D#5:8 | G#5:3 E5:3 C#5:2 B4:8 | C#5:16'
+    },
+    // ---- MAGENTA MILE ----
+    { // LIGHTSPEED: euphoric Bb major, vi IV I V, octaves rolling under a brass lead
+      name: 'LIGHTSPEED', level: 19, bpm: 138, verse: 'Gm Eb Bb F', chorus: 'Eb F Dm Gm Eb F Bb F',
+      bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, null, 12, null],
+      drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12],
+      arp: [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 3, 4, 5, 6, 5],
+      lead: { wave: 'sawtooth', cut: 3800, q: 2, brass: true }, hookVoice: 'bell',
+      hook: 'D6:2 Bb5:2 G5:2 Bb5:2 D6:2 G6:2 D6:2 Bb5:2 | Eb6:2 Bb5:2 G5:2 Bb5:2 Eb6:2 G6:2 Eb6:2 Bb5:2 | D6:2 Bb5:2 F5:2 Bb5:2 D6:2 F6:2 D6:2 Bb5:2 | C6:2 A5:2 F5:2 A5:2 C6:4 F6:4',
+      melody: 'Bb4:2 Eb5:2 G5:4 Bb5:4 G5:4 | A4:2 C5:2 F5:4 A5:4 F5:4 | F5:2 A5:2 D6:6 C6:2 A5:4 | Bb5:8 G5:8 | Bb4:2 Eb5:2 G5:4 Bb5:4 Eb6:4 | C6:6 A5:2 F5:8 | D6:6 C6:2 Bb5:8 | F5:4 A5:4 C6:8'
+    },
+    { // HOT PINK: C dorian funk, short stabs with gaps, a busy pop lead
+      name: 'HOT PINK', level: 19, bpm: 128, verse: 'Cm7 F Cm7 F', chorus: 'Abmaj7 Bb Gm7 Cm7 Abmaj7 Bb Cm7 F',
+      bass: [0, null, 12, 0, null, 12, 0, null, 12, 0, null, 12, 0, null, 7, 12],
+      arp: [0, null, 3, null, 2, null, 1, null, 4, null, 3, null, 2, null, 1, null],
+      lead: { wave: 'square', cut: 3000, q: 3, brass: true, vol: 0.7 }, hookVoice: 'stab',
+      hook: 'Eb5:1 -:1 G5:1 -:3 Bb5:2 -:2 G5:2 Eb5:2 -:2 | F5:1 -:1 A5:1 -:3 C6:2 -:2 A5:2 F5:2 -:2 | G5:1 -:1 Bb5:1 -:3 C6:2 -:2 Bb5:2 G5:2 -:2 | A5:1 -:1 C6:1 -:3 F5:2 -:2 A5:4 -:2',
+      melody: 'C5:2 Eb5:2 G5:2 Ab5:4 G5:2 Eb5:4 | D5:2 F5:2 Bb5:2 C6:4 Bb5:2 F5:4 | Bb4:2 D5:2 F5:2 G5:4 F5:2 D5:4 | C5:2 Eb5:2 G5:12 | Eb6:2 C6:2 Ab5:2 G5:4 Ab5:2 C6:4 | D6:2 Bb5:2 F5:2 D5:4 F5:2 Bb5:4 | Bb5:2 G5:2 Eb5:2 C5:4 Eb5:2 G5:4 | A5:4 F5:4 C5:8'
+    },
+    { // REDLINE: the fastest song, F# minor, syncopated pluck and a lead that keeps climbing
+      name: 'REDLINE', level: 19, bpm: 140, verse: 'F#m E D E', chorus: 'D E C#m F#m Bm C#m D E',
+      bass: [0, null, 0, 12, 0, null, 0, 12, 0, null, 0, 12, 0, null, 7, 12],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0],
+      arp: [0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 3, 4, 2, 3, 1],
+      lead: { wave: 'sawtooth', cut: 3400, q: 3 }, hookVoice: 'pluck',
+      hook: 'F#5:2 C#5:2 F#5:2 A5:2 -:2 G#5:2 A5:2 C#6:2 | E5:2 B4:2 E5:2 G#5:2 -:2 F#5:2 G#5:2 B5:2 | D5:2 A4:2 D5:2 F#5:2 -:2 E5:2 F#5:2 A5:2 | E5:2 B4:2 E5:2 G#5:2 B5:8',
+      melody: 'F#5:4 A5:4 D6:8 | B5:4 G#5:4 E5:8 | C#5:4 E5:4 G#5:4 E5:4 | A5:6 G#5:2 F#5:8 | D6:2 C#6:2 B5:4 F#5:4 D5:4 | E6:2 D6:2 C#6:4 G#5:4 E5:4 | F#5:2 A5:2 D6:6 E6:2 D6:4 | B5:4 G#5:4 E6:8'
+    },
+    // ---- COBALT COAST ----
+    { // LOW TIDE: slow G minor sevenths, half the kicks, a triangle lead drifting down
+      name: 'LOW TIDE', level: 20, bpm: 110, drums: 'two', verse: 'Gm7 Ebmaj7 Bbmaj7 F', chorus: 'Cm7 Dm7 Ebmaj7 F Cm7 Dm7 Ebmaj7 D',
+      bass: [0, null, null, null, null, null, null, 0, 7, null, null, null, null, null, 12, null],
+      arp: [0, null, 2, null, 3, null, 1, null, 4, null, 2, null, 3, null, 5, null],
+      lead: { wave: 'triangle', cut: 3000, q: 1 }, hookVoice: 'bell',
+      hook: 'F5:4 Bb5:4 D6:8 | D6:4 Bb5:4 G5:8 | A5:4 D6:4 F6:8 | C6:4 A5:4 F5:8',
+      melody: 'G5:3 Eb5:3 C5:2 Bb4:8 | A5:3 F5:3 D5:2 C5:8 | Bb5:3 G5:3 Eb5:2 D5:8 | C6:6 A5:2 F5:8 | Eb5:4 G5:4 Bb5:6 G5:2 | F5:4 A5:4 C6:6 A5:2 | G5:4 Bb5:4 D6:8 | F#5:4 A5:4 D6:8'
+    },
+    { // BLUE HOUR: night drive in D# minor, a rocking pluck and a long-held climb in the chorus
+      name: 'BLUE HOUR', level: 20, bpm: 120, verse: 'D#m B G#m A#', chorus: 'B C# A#m D#m G#m C# B A#',
+      bass: [0, null, 0, null, 12, null, 0, null, 0, null, 0, null, 12, null, 7, null],
+      drive: [0, 0, 0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 7, 0],
+      arp: [0, 1, 2, 4, 5, 4, 2, 1, 0, 1, 2, 4, 6, 4, 2, 1],
+      lead: { wave: 'square', cut: 2600, q: 2, vol: 0.8 }, hookVoice: 'pluck',
+      hook: 'A#4:2 D#5:2 F#5:4 D#5:2 A#4:2 F#5:4 | B4:2 D#5:2 F#5:4 D#5:2 B4:2 F#5:4 | B4:2 D#5:2 G#5:4 D#5:2 B4:2 G#5:4 | A#4:2 D5:2 E#5:4 A#5:8',
+      melody: 'D#5:4 F#5:2 B5:8 A#5:2 | E#5:4 G#5:2 C#6:8 B5:2 | C#6:4 A#5:4 E#5:8 | F#5:4 D#5:4 A#4:8 | B4:2 D#5:2 G#5:4 B5:4 G#5:4 | C#5:2 E#5:2 G#5:4 C#6:4 G#5:4 | F#5:2 B5:2 D#6:12 | D6:4 A#5:4 E#5:4 D5:4'
+    },
+    // ---- SOLAR FLARE ----
+    { // PLASMA: E minor electro, an acid-ish stab figure and a gritty climbing lead
+      name: 'PLASMA', level: 21, bpm: 136, drums: 'break', verse: 'Em C Em D', chorus: 'G D Am C G D B B',
+      bass: [0, null, 0, 12, 0, null, 0, 12, 0, null, 0, 12, 0, 12, 7, 12],
+      drive: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0],
+      arp: [6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3],
+      lead: { wave: 'sawtooth', cut: 3200, q: 5, dist: 3 }, hookVoice: 'stab',
+      hook: 'E4:1 E4:1 G4:2 E4:1 E4:1 B4:2 E4:1 E4:1 G4:2 E5:4 | C4:1 C4:1 E4:2 C4:1 C4:1 G4:2 C4:1 C4:1 E4:2 C5:4 | E4:1 E4:1 G4:2 E4:1 E4:1 B4:2 E4:1 E4:1 B4:2 G4:4 | D4:1 D4:1 F#4:2 D4:1 D4:1 A4:2 D5:4 F#5:4',
+      melody: 'D5:2 G5:2 B5:6 A5:2 G5:4 | F#5:2 A5:2 D6:6 C6:2 A5:4 | E5:2 A5:2 C6:6 B5:2 A5:4 | G5:8 E5:8 | B5:4 D6:4 G5:8 | A5:4 F#5:4 D5:8 | D#5:4 F#5:4 B5:8 | B5:4 F#5:4 D#5:8'
+    },
+    { // SUNSPOT: D major, a chorus that climbs a step at a time from Em to A, bright brass
+      name: 'SUNSPOT', level: 21, bpm: 132, verse: 'D F#m G A', chorus: 'Em F#m G A Em F#m Bm A',
+      bass: [0, null, 12, 0, 0, null, 12, 0, 0, null, 12, 0, 0, null, 12, 7],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12, 0],
+      arp: [0, 2, 4, 6, 4, 2, 0, 2, 1, 3, 5, 6, 5, 3, 1, 3],
+      lead: { wave: 'sawtooth', cut: 4000, q: 1, brass: true }, hookVoice: 'bell',
+      hook: 'A5:2 D6:2 F#6:2 D6:2 A5:4 F#5:4 | A5:2 C#6:2 F#6:2 C#6:2 A5:4 F#5:4 | B5:2 D6:2 G6:2 D6:2 B5:4 G5:4 | A5:2 C#6:2 E6:2 C#6:2 A5:8',
+      melody: 'G5:4 E5:2 G5:2 B5:8 | A5:4 F#5:2 A5:2 C#6:8 | B5:4 G5:2 B5:2 D6:8 | C#6:6 B5:2 A5:8 | B5:4 G5:2 E5:2 G5:8 | C#6:4 A5:2 F#5:2 A5:8 | D6:4 B5:2 F#5:2 B5:8 | A5:4 C#6:4 E6:8'
+    },
+    // ---- VAPOR TRAIL ----
+    { // CLOUD NINE: slow Db major sevenths, dotted-eighth arps and a sine lead like a flute
+      name: 'CLOUD NINE', level: 22, bpm: 104, drums: 'two', verse: 'Dbmaj7 Fm7 Gbmaj7 Ebm7', chorus: 'Gbmaj7 Ab Fm7 Bbm7 Ebm7 Ab Dbmaj7 Ab',
+      bass: [0, null, null, null, null, null, null, null, 7, null, null, null, 12, null, null, null],
+      arp: [0, null, null, 2, null, null, 4, null, null, 6, null, null, 8, null, null, null],
+      lead: { wave: 'sine', cut: 4000, q: 1, vol: 1.0 }, hookVoice: 'bell',
+      hook: 'C6:6 Ab5:2 F5:8 | C6:6 Ab5:2 Eb5:8 | Bb5:6 F5:2 Db5:8 | Bb5:6 Gb5:2 Db6:8',
+      melody: 'F5:4 Db5:4 Bb4:8 | C5:4 Eb5:4 Ab5:8 | Ab5:4 Eb5:4 C5:8 | Db5:12 -:4 | Gb5:4 Bb5:4 Db6:8 | C6:6 Bb5:2 Ab5:8 | F5:4 Ab5:4 C6:8 | Eb5:16'
+    },
+    { // STATIC: A minor sevenths on the break, choppy plucks, the chorus stepping up from Dm7
+      name: 'STATIC', level: 22, bpm: 112, drums: 'break', verse: 'Am7 Fmaj7 Am7 Fmaj7', chorus: 'Dm7 Em7 Fmaj7 G Dm7 Em7 Fmaj7 E',
+      bass: [0, null, null, 0, null, null, 12, null, null, 0, null, 7, null, 12, null, null],
+      arp: [0, null, 3, 2, null, 4, null, 3, 0, null, 3, 2, null, 5, null, 6],
+      lead: { wave: 'square', cut: 2000, q: 2, vol: 0.8 }, hookVoice: 'pluck',
+      hook: 'E5:2 -:2 C5:2 -:2 G5:2 E5:2 -:2 A5:2 | E5:2 -:2 C5:2 -:2 A5:2 F5:2 -:2 E5:2 | E5:2 -:2 C5:2 -:2 G5:2 E5:2 -:2 C6:2 | C6:2 -:2 A5:2 -:2 E5:4 F5:4',
+      melody: 'A4:2 C5:2 D5:2 F5:4 D5:2 C5:4 | B4:2 D5:2 E5:2 G5:4 E5:2 D5:4 | C5:2 E5:2 F5:2 A5:4 F5:2 E5:4 | D5:2 G5:2 B5:12 | C6:4 A5:4 F5:4 D5:4 | D6:4 B5:4 G5:4 E5:4 | E6:4 C6:4 A5:4 F5:4 | G#5:4 E5:4 B4:8'
+    },
+    // ---- LAST LIGHT ----
+    { // EMBERS: E major with a borrowed A minor, the sigh before the chorus
+      name: 'EMBERS', level: 23, bpm: 118, verse: 'E G#m A Am', chorus: 'C#m B A E C#m B A B',
+      bass: [0, null, 12, null, 0, null, 12, null, 7, null, 12, null, 0, null, 12, null],
+      arp: [0, 1, 2, 3, 4, 3, 2, 1, 0, 2, 4, 2, 0, 2, 4, 6],
+      lead: { wave: 'sawtooth', cut: 2600, q: 1, brass: true }, hookVoice: 'bell',
+      hook: 'B5:4 G#5:4 E5:4 G#5:4 | B5:4 G#5:4 D#5:4 G#5:4 | C#6:4 A5:4 E5:4 A5:4 | C6:4 A5:4 E5:4 C5:4',
+      melody: 'E5:3 G#5:3 C#6:6 G#5:4 | D#5:3 F#5:3 B5:6 F#5:4 | C#5:3 E5:3 A5:6 E5:4 | G#5:12 -:4 | G#5:4 C#6:4 E6:4 C#6:4 | F#5:4 B5:4 D#6:4 B5:4 | E5:4 A5:4 C#6:6 B5:2 | B5:16'
+    },
+    { // HOMEWARD: gentle C major, I vi ii V, a plain singable tune over half the kicks
+      name: 'HOMEWARD', level: 23, bpm: 110, drums: 'two', verse: 'C Am Dm G', chorus: 'Am Em F C Dm Em F G',
+      bass: [0, null, null, null, 7, null, null, null, 0, null, null, 7, null, null, 12, null],
+      arp: [0, null, 2, null, 1, null, 2, null, 3, null, 2, null, 1, null, 2, null],
+      lead: { wave: 'square', cut: 1800, q: 1, vol: 0.85 }, hookVoice: 'pluck',
+      hook: 'G4:2 C5:2 E5:2 G5:2 E5:4 C5:4 | A4:2 C5:2 E5:2 A5:2 E5:4 C5:4 | A4:2 D5:2 F5:2 A5:2 F5:4 D5:4 | B4:2 D5:2 G5:2 B5:2 G5:8',
+      melody: 'C5:4 C5:2 D5:2 E5:8 | B4:4 B4:2 C5:2 B4:4 G4:4 | A4:4 A4:2 G4:2 F4:4 A4:4 | G4:12 -:4 | F5:4 F5:2 E5:2 D5:4 A4:4 | G5:4 G5:2 F5:2 E5:4 B4:4 | A5:4 A5:2 G5:2 F5:4 C5:4 | D5:4 G5:4 B5:8'
+    },
+    { // AFTERIMAGE: C# minor sevenths on the break, every chorus phrase starting after the beat
+      name: 'AFTERIMAGE', level: 23, bpm: 122, drums: 'break', verse: 'C#m7 Amaj7 E B', chorus: 'Amaj7 B G#m7 C#m7 F#m7 G#m7 Amaj7 B',
+      bass: [0, null, 0, null, null, 0, null, 7, null, 0, null, 0, null, null, 12, null],
+      drive: [0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 0, 7, 0, 0, 12, 0],
+      arp: [0, 2, 4, 3, 1, 5, 4, 2, 0, 2, 4, 3, 1, 5, 6, 7],
+      lead: { wave: 'square', cut: 2400, q: 6, vol: 0.7 }, hookVoice: 'pluck',
+      hook: 'G#5:2 E5:2 C#5:2 B4:2 C#5:2 E5:2 G#5:4 | G#5:2 E5:2 C#5:2 A4:2 C#5:2 E5:2 G#5:4 | G#5:2 E5:2 B4:2 G#4:2 B4:2 E5:2 G#5:4 | F#5:2 D#5:2 B4:2 F#4:2 B4:2 D#5:2 F#5:4',
+      melody: '-:4 C#5:2 E5:2 G#5:6 E5:2 | -:4 D#5:2 F#5:2 B5:6 F#5:2 | -:4 B4:2 D#5:2 F#5:6 D#5:2 | E5:12 -:4 | -:4 A5:2 C#6:2 E6:6 C#6:2 | -:4 G#5:2 B5:2 D#6:6 B5:2 | C#6:6 B5:2 A5:4 G#5:4 | F#5:8 D#5:8'
+    },
+    // ---- NEON HORIZON ----
+    { // VICTORY LAP: G major fanfare, I vi IV V, stabs like brass and a lead that soars
+      name: 'VICTORY LAP', level: 24, bpm: 136, verse: 'G Em C D', chorus: 'C D Em C Am D G D',
+      bass: [0, null, 12, null, 0, 12, 0, 12, 0, null, 12, null, 0, 12, 7, 12],
+      drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12],
+      arp: [0, 1, 2, 3, 4, 5, 6, 5, 4, 5, 6, 5, 4, 3, 2, 1],
+      lead: { wave: 'sawtooth', cut: 3600, q: 2, brass: true }, hookVoice: 'stab',
+      hook: 'G4:2 G4:2 B4:2 D5:2 G5:4 D5:4 | G4:2 G4:2 B4:2 E5:2 G5:4 E5:4 | G4:2 G4:2 C5:2 E5:2 G5:4 C5:4 | F#4:2 F#4:2 A4:2 D5:2 F#5:2 A5:2 D6:4',
+      melody: 'G5:4 E5:2 G5:2 C6:6 B5:2 | A5:4 F#5:2 A5:2 D6:8 | B5:6 A5:2 G5:4 E5:4 | G5:4 E5:4 C5:8 | A5:4 C6:4 E6:6 D6:2 | D6:4 A5:4 F#5:4 A5:4 | B5:6 C6:2 D6:8 | A5:4 F#5:4 D5:8'
+    },
+    { // HORIZON LINE: B minor on the break, i III VII VI, wide bells and a dotted lead
+      name: 'HORIZON LINE', level: 24, bpm: 128, drums: 'break', verse: 'Bm D A G', chorus: 'G A D A Bm G Em F#',
+      bass: [0, null, 0, 0, 12, null, 0, null, 0, 0, null, 0, 12, null, 7, null],
+      drive: [0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 7, 12],
+      arp: [0, 1, 2, 3, 4, 3, 2, 1, 2, 3, 4, 5, 6, 5, 4, 3],
+      lead: { wave: 'sawtooth', cut: 3000, q: 4 }, hookVoice: 'bell',
+      hook: 'F#6:2 D6:2 B5:2 F#5:2 B5:2 D6:2 F#6:4 | F#6:2 D6:2 A5:2 F#5:2 A5:2 D6:2 F#6:4 | E6:2 C#6:2 A5:2 E5:2 A5:2 C#6:2 E6:4 | D6:2 B5:2 G5:2 D5:2 G5:2 B5:2 D6:4',
+      melody: 'D5:3 G5:3 B5:6 G5:4 | E5:3 A5:3 C#6:6 A5:4 | F#5:3 A5:3 D6:6 A5:4 | E6:8 C#6:8 | D6:3 C#6:3 B5:2 F#5:8 | D6:3 B5:3 G5:2 D5:8 | E5:3 G5:3 B5:2 E6:8 | C#6:4 A#5:4 F#5:8'
+    },
+    { // ENDLESS NIGHT: D minor to finish the loop, i VI VII V, a running pluck and a brass square
+      name: 'ENDLESS NIGHT', level: 24, bpm: 130, verse: 'Dm Bb C A', chorus: 'Bb C Dm Dm Gm A Bb A',
+      bass: [0, null, 12, null, 0, null, 12, 0, 0, null, 12, null, 0, null, 7, 0],
+      drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 7, 0],
+      arp: [0, 2, 1, 3, 2, 4, 3, 5, 4, 3, 2, 1, 0, 1, 2, 3],
+      lead: { wave: 'square', cut: 3000, q: 3, brass: true, vol: 0.75 }, hookVoice: 'pluck',
+      hook: 'D5:2 A4:2 D5:2 F5:2 A5:2 F5:2 D5:2 A4:2 | D5:2 Bb4:2 D5:2 F5:2 Bb5:2 F5:2 D5:2 Bb4:2 | E5:2 C5:2 E5:2 G5:2 C6:2 G5:2 E5:2 C5:2 | E5:2 C#5:2 E5:2 A5:2 C#6:8',
+      melody: 'F5:6 D5:2 Bb4:4 D5:4 | G5:6 E5:2 C5:4 E5:4 | A5:6 F5:2 D5:8 | F5:6 E5:2 A5:8 | Bb5:6 A5:2 G5:4 D5:4 | C#6:6 A5:2 E5:8 | D6:4 Bb5:4 F5:4 D5:4 | E5:4 A5:4 C#6:8'
+    },
+    // ---- secret songs: never dealt to a level, unlocked by the easter eggs (see SECRETS) ----
+    { // SIGNAL LOST: nu-metal weight on a synthwave frame, a broken-chord bell over a 16th chug
+      name: 'SIGNAL LOST', level: -1, secret: 1, bpm: 112, drums: 'heavy', verse: 'C#m A E G#', chorus: 'A B C#m C#m A B G# G#',
+      bass: [0, 0, null, 0, 0, null, 0, 0, null, 0, 0, null, 0, 0, 12, 0],
+      drive: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      arp: [0, null, null, null, 2, null, null, null, 1, null, null, null, 2, null, 3, null],
+      lead: { wave: 'sawtooth', cut: 2400, q: 2, dist: 9 }, hookVoice: 'bell',
+      hook: 'G#5:2 C#6:2 E6:2 C#6:2 G#5:2 C#6:2 E6:2 G#6:2 | A5:2 C#6:2 E6:2 C#6:2 A5:2 C#6:2 E6:2 C#6:2 | G#5:2 B5:2 E6:2 B5:2 G#5:2 B5:2 E6:2 G#6:2 | G#5:2 B#5:2 D#6:2 B#5:2 G#5:4 D#6:4',
+      melody: 'E5:8 C#5:4 E5:4 | F#5:8 D#5:4 F#5:4 | G#5:12 E5:4 | C#5:16 | A5:8 E5:4 A5:4 | B5:8 F#5:4 B5:4 | B#5:8 G#5:4 D#5:4 | D#5:8 G#4:8'
+    },
+    { // FAULT LINE: a low stab riff in D minor that chugs like a downtuned guitar
+      name: 'FAULT LINE', level: -1, secret: 2, bpm: 120, drums: 'heavy', verse: 'Dm Dm Bb C', chorus: 'Bb C Dm Dm Bb C A A',
+      bass: [0, null, 0, 0, null, 0, 0, null, 0, null, 0, 0, null, 0, 0, null],
+      drive: [0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 12, 0],
+      arp: [0, null, null, 2, null, null, 1, null, 0, null, null, 2, null, null, 3, null],
+      lead: { wave: 'sawtooth', cut: 2800, q: 2, dist: 10 }, hookVoice: 'stab',
+      hook: 'D3:2 D3:1 D3:1 -:2 D3:2 F3:2 -:2 D3:2 C3:2 | D3:2 D3:1 D3:1 -:2 D3:2 A3:2 -:2 F3:2 D3:2 | Bb2:2 Bb2:1 Bb2:1 -:2 Bb2:2 D3:2 -:2 F3:2 Bb2:2 | C3:2 C3:1 C3:1 -:2 C3:2 E3:2 -:2 G3:2 C4:2',
+      melody: 'D5:4 F5:4 Bb5:8 | C6:6 G5:2 E5:8 | F5:6 E5:2 D5:8 | A4:4 D5:4 F5:8 | F5:4 Bb5:4 D6:8 | E6:4 C6:4 G5:8 | E5:8 C#5:4 E5:4 | A5:16'
+    },
+    { // OVERCLOCK: half-time G minor, a glitchy sixteenth pluck and a distorted square
+      name: 'OVERCLOCK', level: -1, secret: 3, bpm: 138, drums: 'half', verse: 'Gm Gm Eb D', chorus: 'Eb F Gm Gm Cm D Eb D',
+      bass: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0],
+      drive: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 12, 0],
+      arp: [0, 2, 1, 2, 0, 2, 1, 2, 3, 5, 4, 5, 3, 5, 4, 5],
+      lead: { wave: 'square', cut: 2600, q: 3, dist: 7, vol: 0.8 }, hookVoice: 'pluck',
+      hook: 'G4:1 G4:1 Bb4:1 G4:1 D5:2 G4:2 Bb4:1 G4:1 D5:1 G4:1 G5:2 D5:2 | G4:1 G4:1 Bb4:1 G4:1 D5:2 G4:2 Bb4:1 G4:1 D5:1 G4:1 Bb5:2 A5:2 | G4:1 G4:1 Bb4:1 G4:1 Eb5:2 G4:2 Bb4:1 G4:1 Eb5:1 G4:1 G5:2 Eb5:2 | F#4:1 F#4:1 A4:1 F#4:1 D5:2 F#4:2 A4:1 F#4:1 D5:1 F#4:1 F#5:2 A5:2',
+      melody: 'Bb4:4 Eb5:4 G5:8 | A5:6 F5:2 C5:8 | D5:4 G5:4 Bb5:8 | G5:2 F5:2 D5:12 | Eb5:4 G5:4 C6:8 | D6:6 A5:2 F#5:8 | G5:6 Bb5:2 Eb6:8 | D6:8 A5:4 F#5:4'
     }
   ].map(makeSong);
 
@@ -275,18 +928,38 @@ const Music = (() => {
     for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * shape(i / len); }
     const cv = ctx.createConvolver(); cv.buffer = ir; return cv;
   }
-  // a voice's dry signal into a bus, plus sends to the hall, the gated room and the echo
+  // A voice's dry signal into a bus, plus sends to the hall, the gated room and the echo. Voices
+  // with the same routing share one strip: an input gain feeding the bus and the sends, made the
+  // first time it is needed. Strips belong to the group in grp, so a whole group can be faded at
+  // once, sends included: 'band' (the song), 'end' (the last chord and the vamp) and 'fx' (sound
+  // effects, never faded). The end group skips the pump and the sweep: it goes to ebus instead.
   function out(node, bus, dry, r = 0, g = 0, d = 0) {
-    [[bus, dry], [rev, r], [gate, g], [dly, d]].forEach(([to, v]) => { if (v) { const s = gain(v); node.connect(s); s.connect(to); } });
+    if (grp === 'end' && (bus === duck || bus === chorus)) bus = ebus;
+    let m = strips.get(bus); if (!m) strips.set(bus, m = new Map());
+    const k = [grp, dry, r, g, d].join(' ');
+    let s = m.get(k);
+    if (!s) {
+      s = gain(1); s.grp = grp; m.set(k, s);
+      [[bus, dry], [rev, r], [gate, g], [dly, d]].forEach(([to, v]) => { if (v) { const x = gain(v); s.connect(x); x.connect(to); } });
+    }
+    node.connect(s);
+  }
+  // set (no tc) or fade (time constant tc) every strip of one group, from time t
+  function fade(name, t, v, tc) {
+    for (const m of strips.values()) for (const s of m.values()) if (s.grp === name) {
+      const p = s.gain; p.cancelScheduledValues(t); tc ? p.setTargetAtTime(v, t, tc) : p.setValueAtTime(v, t);
+    }
   }
   function init(c) {
     ctx = c || new (window.AudioContext || window.webkitAudioContext)();
+    strips = new Map(); grp = 'band';
     master = gain(muted ? 0 : VOL);
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
     master.connect(comp); comp.connect(ctx.destination);
     music = gain(1); muffle = filter('lowpass', 20000); music.connect(muffle); muffle.connect(master);
     duck = gain(1); sweep = filter('lowpass', 20000); duck.connect(sweep); sweep.connect(music);
+    ebus = gain(1); ebus.connect(music);
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     // hall: 2.4 s tail with a short pre-delay
@@ -430,9 +1103,14 @@ const Music = (() => {
   const arpTones = c => { const b = low(c.pc, 57); return c.iv.concat(c.iv.map(i => i + 12), [24]).map(i => b + i); };
 
   function play(t) {
-    if (s16 === 0 && (want !== song || !steps)) {   // the first step, or a level change landing on the bar line
+    grp = 'band';
+    if (fin && s16 % 4 === 0) { ending(t, fin === 'big'); fin = null; }
+    // after a soft ending the vamp plays at least a bar before the next song, so the band's held
+    // notes are gone before its group is faded up again (a run started while a song plays in the garage)
+    if (idle) { const wait = hush > 0; if (wait) hush--; if (!cue || wait) return between(t); begin(t); }
+    if (s16 === 0 && (want !== song || !steps)) {   // the first step, or a song change landing on the bar line
       if (steps) crash(t);
-      song = want; sec = 0; bar = 0; lastLead = null;
+      song = want; sec = 0; bar = 0; lastLead = null; cue = false;
       const S = 60 / SONGS[song].bpm / 4; dly.l.delayTime.setValueAtTime(S * 3, t); dly.r.delayTime.setValueAtTime(S * 3, t);
     }
     const SG = SONGS[song], id = FORM[sec], X = SECTIONS[id], S = 60 / SG.bpm / 4, s = s16, q = s % 4 === 0;
@@ -510,6 +1188,45 @@ const Music = (() => {
       }
     }
   }
+  // The end of a song, on a beat. The band's strips fade out in a moment, so nothing it was holding
+  // rings on under the last chord. A big ending (the finish line) lands on the home chord with a
+  // crash, the kick, the root in the bass and a run up two octaves, and lets it ring for two bars
+  // before the vamp; a soft one (quitting to the title) goes straight to the vamp.
+  function ending(t, big) {
+    fade('band', t, 0, 0.04); fade('end', t, 1);
+    idle = true; ib = big ? -32 : 0; hush = big ? 0 : 16; lastLead = null;
+    const SG = SONGS[song], h = cur = SG.home, S = 60 / SG.bpm / 4;
+    if (!big) return;
+    grp = 'end';
+    crash(t); kick(t, 1); beats.push([t, 1]); if (beats.length > 8) beats.shift();
+    bass(t, low(h.pc, 33), S * 8, 1, 0.6);
+    pad(t, voicing(h), S * 32, 3000);
+    const b = low(h.pc, 60), iv = h.iv.slice(0, 3);
+    [0, 1, 2, 3, 4, 5, 6].forEach(k => {
+      const m = b + 12 * Math.floor(k / 3) + iv[k % 3], t0 = t + k * 0.06, d = k === 6 ? 0.6 : 0.16;
+      const o = osc('square', f(m), t0, t0 + d + 0.05), g = gain(0);
+      env(g, t0, 0.05, 0.003, d); o.connect(g); out(g, music, 1, 0.25, 0, 0.4);
+    });
+  }
+  // Between songs: the home chord and one other, two bars each, as dark pads, with the song's
+  // arpeggio thinned to eighths and played soft into the echo. The visuals keep a gentle pulse.
+  function between(t) {
+    grp = 'end';
+    const SG = SONGS[song], k = ib++, S = 60 / SG.bpm / 4;
+    if (k < 0) return;
+    const s = k % 16, c = cur = SG.vamp[Math.floor(k / 32) % 2];
+    if (k % 32 === 0) pad(t, voicing(c), S * 32, 1100);
+    const ai = SG.arp[s];
+    if (ai !== null && s % 2 === 0) { const tones = arpTones(c); arp(t, tones[ai % tones.length], 0.4, 1500); }
+    if (s % 4 === 0) { beats.push([t, 0.3]); if (beats.length > 8) beats.shift(); }
+  }
+  // the next song from its intro, straight away: the vamp fades out over about a second as the
+  // intro's filter opens. The echo time glides to the new tempo rather than jumping.
+  function begin(t) {
+    idle = false; cue = false; grp = 'band'; fade('band', t, 1); fade('end', t, 0, 0.25);
+    song = want; sec = bar = s16 = 0; lastLead = null;
+    const S = 60 / SONGS[song].bpm / 4; dly.l.delayTime.setTargetAtTime(S * 3, t, 0.03); dly.r.delayTime.setTargetAtTime(S * 3, t, 0.03);
+  }
   function advance() {
     steps++;
     if (++s16 < 16) return; s16 = 0;
@@ -528,7 +1245,7 @@ const Music = (() => {
   }
 
   function effect(kind) {
-    const t = ctx.currentTime;
+    const t = ctx.currentTime; grp = 'fx';
     if (kind === 'hit') {
       const n = noiseSrc(t, t + 0.5), lp = filter('lowpass', 2400), g = gain(0);
       lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(150, t + 0.45);
@@ -539,10 +1256,29 @@ const Music = (() => {
       // the band goes muffled for a moment, as if the knock rattled the speakers
       const mf = muffle.frequency; mf.cancelScheduledValues(t); mf.setValueAtTime(20000, t);
       mf.exponentialRampToValueAtTime(450, t + 0.05); mf.setTargetAtTime(20000, t + 0.35, 0.25);
+    } else if (kind === 'wreck') {
+      // a longer, lower crunch than a hit, and the band sinks under the muffle and stays there
+      // until release() (a retry or the title screen)
+      const n = noiseSrc(t, t + 1.1), lp = filter('lowpass', 3000), g = gain(0);
+      lp.frequency.setValueAtTime(3000, t); lp.frequency.exponentialRampToValueAtTime(120, t + 1);
+      env(g, t, 0.6, 0.003, 1); n.connect(lp); lp.connect(g); out(g, master, 1, 0.4);
+      const o = osc('sine', 110, t, t + 0.9), og = gain(0);
+      o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.85);
+      env(og, t, 0.7, 0.003, 0.85); o.connect(og); out(og, master, 1);
+      const mf = muffle.frequency; mf.cancelScheduledValues(t); mf.setValueAtTime(20000, t);
+      mf.exponentialRampToValueAtTime(380, t + 0.05); mf.setTargetAtTime(240, t + 0.1, 0.5);
     } else if (kind === 'skid') {
       const n = noiseSrc(t, t + 0.4), bp = filter('bandpass', 3200, 4), g = gain(0);
       bp.frequency.setValueAtTime(3200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.3);
       env(g, t, 0.07, 0.02, 0.3); n.connect(bp); bp.connect(g); out(g, master, 1, 0.15);
+    } else if (kind === 'horn') {
+      // the garage horn: two buzzy tones a major third apart through a boxy bandpass, like a car horn
+      [370, 466].forEach(fr => {
+        const o = osc('sawtooth', fr, t, t + 0.42), bp = filter('bandpass', 950, 1.4), g = gain(0);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.012);
+        g.gain.setValueAtTime(0.16, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+        o.connect(bp); bp.connect(g); out(g, master, 1, 0.12);
+      });
     } else {
       // the pickup blip arpeggiates whatever chord the band is playing, so it is always in key
       const c = cur || chord('Am'), b = low(c.pc, 72);
@@ -568,12 +1304,23 @@ const Music = (() => {
     resume() { held = false; if (ctx && timer) wake(); },
     // one line for the ?debug readout
     get info() {
-      return (ctx ? `audio ${ctx.state}${held ? ' (paused)' : ''}  ${ctx.sampleRate} Hz  step ${steps}  ${SONGS[song].name}` : 'audio not started') +
+      return (ctx ? `audio ${ctx.state}${held ? ' (paused)' : ''}  ${ctx.sampleRate} Hz  step ${steps}  ${SONGS[song].name}${idle ? ' (ended)' : ''}` : 'audio not started') +
         (muted ? '  MUTED' : '') + '\n' + (lastErr ? lastErr.slice(0, 140) : 'no audio errors');
     },
-    // the next song starts at the next bar line, after a snare roll
-    setTrack(n) { want = n % SONGS.length; },
-    // the next song for a level theme (0 to 3): each theme shuffles its own pool and deals it out
+    // The next song. Between songs (after finish) it starts from its intro on the next 16th;
+    // otherwise it waits for the bar line and the snare rolls into it.
+    setTrack(n) { want = n % SONGS.length; cue = idle || !!fin; },
+    // End the song on the next beat: big at the finish line, soft when quitting to the garage.
+    // The vamp plays until setTrack. Works muted too, so the band is never left mid-song.
+    finish(big) { if (ctx && !idle) fin = big ? 'big' : 'soft'; },
+    // The garage: start the audio if it is not going yet and play the vamp, of the song that was
+    // playing (ended softly) or, before any song has played, of the first.
+    lounge() {
+      this.start();
+      if (!ctx || idle) return;
+      if (!steps) { idle = true; ib = 0; cur = SONGS[song].home; } else fin = 'soft';
+    },
+    // the next song for a level theme (0 to 24): each theme shuffles its own pool and deals it out
     // like a bag, so a song only comes round again once the rest of its pool has played, and never
     // twice in a row across a reshuffle
     pick(theme) {
@@ -586,7 +1333,9 @@ const Music = (() => {
       return dealt[theme] = b.pop();
     },
     get title() { return SONGS[want].name; },
-    get songs() { return SONGS.map(S => ({ name: S.name, level: S.level, bpm: S.bpm })); },   // for the tests
+    get songs() { return SONGS.map(S => ({ name: S.name, level: S.level, bpm: S.bpm, secret: S.secret || 0 })); },   // for the tests
+    // the index of secret song k (1 to 3), for setTrack
+    secret(k) { return SONGS.findIndex(S => S.secret === k); },
     // layers that follow the combo: 1 = sixteenth hats in the verse, 2 = arpeggio doubled an
     // octave up, 3 = lead doubled in the first chorus too and a high bell over the verse hook
     setIntensity(n) { intensity = Math.max(0, Math.min(3, n)); },
@@ -608,16 +1357,42 @@ const Music = (() => {
       if (!ctx || muted) return;
       try { effect(kind); } catch (e) { fail(e); }
     },
+    // opens the band back up after a wreck; runs even when muted, so it is never left muffled
+    release() {
+      if (!ctx) return;
+      try { const t = ctx.currentTime, mf = muffle.frequency; mf.cancelScheduledValues(t); mf.setValueAtTime(mf.value, t); mf.setTargetAtTime(20000, t, 0.3); } catch (e) { fail(e); }
+    },
     // test only: render a song's whole form (intro to the end of the final chorus) offline,
     // with the combo layers at the given intensity. Replaces the live graph.
     async render(n, level = 0, sr = 22050) {
       const SG = SONGS[n % SONGS.length], bars = FORM.reduce((a, k) => a + SECTIONS[k].bars, 0);
       const secs = bars * 240 / SG.bpm + 3, off = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
       init(off); song = want = n % SONGS.length; sec = bar = s16 = steps = 0; intensity = level; lastLead = null; beats.length = 0;
-      master.gain.value = VOL; next = 0.05;
+      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05;
       const S = 60 / SG.bpm / 4;
       for (let k = 0; k < bars * 16; k++) { play(next); next += S; advance(); }
       return { buffer: await off.startRendering(), bars, bpm: SG.bpm };
+    },
+    // test only: a level change. Song n's final chorus, finished two and a half beats into its
+    // fourth bar, the last chord and the vamp, then song m cued mid-bar and played from its intro
+    // into the verse. marks: where each part starts, in seconds. Replaces the live graph.
+    async renderEnd(n, m, sr = 22050) {
+      n %= SONGS.length; m %= SONGS.length;
+      const pre = 16 * 3 + 10, vamp = 16 * 8 + 6, post = 16 * 6, SA = 60 / SONGS[n].bpm / 4, SB = 60 / SONGS[m].bpm / 4;
+      const secs = (pre + vamp) * SA + post * SB + 4, off = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
+      init(off); song = want = n; sec = FORM.indexOf('E'); bar = s16 = 0; steps = 1; intensity = 0; lastLead = null; beats.length = 0;
+      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05;
+      const marks = [['final chorus', next]];
+      for (let k = 0; k < pre + vamp + post; k++) {
+        if (k === pre) fin = 'big';
+        if (k === pre + vamp) { want = m; cue = true; }
+        if (fin && s16 % 4 === 0) marks.push(['last chord', next]);
+        if (idle && ib === 0 && !cue) marks.push(['vamp', next]);
+        if (idle && cue) marks.push(['next intro', next]);
+        if (!idle && song === m && sec === 1 && bar === 0 && s16 === 0) marks.push(['next verse', next]);
+        play(next); next += 60 / SONGS[song].bpm / 4; advance();
+      }
+      return { buffer: await off.startRendering(), marks, stop: next, bpm: SONGS[n].bpm };
     }
   };
 })();
@@ -779,6 +1554,9 @@ function buildCar(p) {
       F.push({ pts: [[x0, y0 + 6, 2], [x1, y0 + 6, 2], [x1, y0 + 6, 26], [x0, y0 + 6, 26]], mat: 'body', n: [0, 1, 0] });
     });
     [-1, 1].forEach(sd => F.push({ pts: [[sd * W * 0.6 - 3, p.deck - 2, 12], [sd * W * 0.6 + 3, p.deck - 2, 12], [sd * W * 0.6 + 3, y0, 8], [sd * W * 0.6 - 3, y0, 8]], mat: 'lower', n: [0, 0, -1] }));
+    // end plates, so the wing shows from the side (the playable cars; traffic keeps its old wing)
+    if (p.fins) [-1, 1].forEach(sd => { const x = sd * (W - 7);
+      F.push({ pts: [[x, p.deck - 6, -1], [x, p.deck - 6, 36], [x, y0 + 10, 30], [x, y0 + 10, 0]], mat: 'body', n: [sd, 0, 0], decal: true, edges: [[2, 3, p.rim]] }); });
   }
   // wheels: 12-sided prisms with a coloured rim on the outer face
   const wheels = [[p.rear ?? 76, 21], [p.len - 82, 20]];
@@ -842,9 +1620,13 @@ function renderCar(c, w, h, spec, model, yaw, camX) {
       case 'tire': fill = rgbStr([34, 28, 48], 0.85 + 0.5 * lit); break;
       case 'rimc': fill = spec.wheel || '#7a5cff'; break;
       case 'hub': fill = '#2a1a5a'; break;
+      case 'trailer': fill = rgbStr(hexRGB(spec.trailer), 0.5 + 0.7 * lit); break;
+      case 'chrome': fill = rgbStr([196, 192, 220], 0.6 + 0.6 * lit); break;
+      case 'stripe': fill = spec.rim2; break;
+      case 'amber': fill = '#ffb000'; break;
     }
     c.beginPath(); scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath();
-    if (fc.mat === 'light') { c.save(); c.shadowColor = '#ff2a3c'; c.shadowBlur = 14; c.fillStyle = fill; c.fill(); c.restore(); }
+    if (fc.mat === 'light' || fc.mat === 'amber') { c.save(); c.shadowColor = fill; c.shadowBlur = 14; c.fillStyle = fill; c.fill(); c.restore(); }
     else { c.fillStyle = fill; c.fill(); }
     if (fc.mat === 'louver') { c.save(); c.clip(); c.fillStyle = 'rgba(4,2,16,0.9)'; const ys = scr.map(q => q[1]);
       for (let y = Math.min(...ys) + 3; y < Math.max(...ys); y += 5) c.fillRect(0, y, w, 2.5); c.restore(); }
@@ -854,7 +1636,8 @@ function renderCar(c, w, h, spec, model, yaw, camX) {
   // where the exhaust pipes and the outer rear lights landed, relative to the sprite's bottom centre
   // (its origin in the scene)
   const at = q => { const [x, y] = proj(rot(q)); return [x - w / 2, y - h]; };
-  return { pipes: [-1, 1].map(sd => at([sd * spec.w / 2 * 0.6, 14, -1.1])), lamps: [-1, 1].map(sd => at([sd * (spec.w / 2 - 30), 37, -1.1])) };
+  const [lx, ly] = spec.lamp || [spec.w / 2 - 30, 37];
+  return { pipes: [-1, 1].map(sd => at([sd * spec.w / 2 * 0.6, 14, -1.1])), lamps: [-1, 1].map(sd => at([sd * lx, ly, -1.1])) };
 }
 
 const CAR_BASE = { w: 176, len: 420, deck: 58, roof: 94, rs: 70, rt: 150, ft: 240, fb: 290, nose: 30, cb: 0.66, ct: 0.6, rim: '#6ff0ff', rim2: '#ff4fd8' };
@@ -866,6 +1649,273 @@ const TRAFFIC = {
   pearl:  Object.assign({}, CAR_BASE, { w: 172, roof: 90, rs: 90, rt: 160, ft: 220, fb: 260, body: '#e8e6f4', lower: '#8a86a8', rim: '#ffffff', rim2: '#b967ff', lights: 'round', wheel: '#9a96b8' }),
   night:  Object.assign({}, CAR_BASE, { w: 180, roof: 90, body: '#3a3a52', lower: '#16161e', rim: '#ffd166', rim2: '#ff4fd8', lights: 'seg', louvers: true, wing: true, wheel: '#ffd166' })
 };
+// Trucks: a box trailer seen from behind, with the cab ahead of it. From straight behind only the
+// doors show; the long side comes into view when a truck is close in the next lane.
+const TRUCKS = {
+  haulA: { w: 214, len: 760, box: 250, body: '#3a2a8a', lower: '#141020', trailer: '#d4d0ea', rim: '#00f0ff', rim2: '#ff4fd8', wheel: '#9a96b8', lamp: [82, 64] },
+  haulB: { w: 214, len: 760, box: 250, body: '#c02040', lower: '#200810', trailer: '#2e2848', rim: '#ff71ce', rim2: '#00f0ff', wheel: '#c8c4d8', lamp: [82, 64] }
+};
+function buildTruck(p) {
+  const F = [], W = p.w / 2, B = p.box, y0 = 52, tz = p.len - 170;   // trailer floor height, trailer length
+  const quad = (pts, mat, n, extra) => F.push(Object.assign({ pts, mat, n }, extra || {}));
+  // a box with no bottom: z0 is its back, z1 its front
+  const box = (x0, x1, ya, yb, z0, z1, mat, extra = {}) => {
+    quad([[x0, ya, z0], [x1, ya, z0], [x1, yb, z0], [x0, yb, z0]], mat, [0, 0, -1], extra.back);
+    quad([[x0, ya, z0], [x0, yb, z0], [x0, yb, z1], [x0, ya, z1]], mat, [-1, 0, 0], extra.left);
+    quad([[x1, ya, z0], [x1, ya, z1], [x1, yb, z1], [x1, yb, z0]], mat, [1, 0, 0], extra.right);
+    quad([[x0, yb, z0], [x1, yb, z0], [x1, yb, z1], [x0, yb, z1]], mat, [0, 1, 0]);
+    quad([[x0, ya, z1], [x0, yb, z1], [x1, yb, z1], [x1, ya, z1]], mat, [0, 0, 1]);
+  };
+  box(-W, W, y0, B, 0, tz, 'trailer', { back: { tail: true, edges: [[0, 1, p.rim], [1, 2, p.rim], [2, 3, p.rim], [3, 0, p.rim]] },
+    left: { edges: [[1, 2, p.rim], [0, 3, p.rim]] }, right: { edges: [[2, 3, p.rim], [0, 1, p.rim]] } });
+  box(-W + 6, W - 6, 30, 200, tz + 14, p.len, 'body', { left: { edges: [[1, 2, p.rim2]] }, right: { edges: [[2, 3, p.rim2]] } });
+  // a neon stripe down each side of the trailer and a window in each cab door
+  [-1, 1].forEach(sd => {
+    const x = sd * (W + 0.8), xc = sd * (W - 5);
+    quad([[x, 118, 24], [x, 118, tz - 24], [x, 128, tz - 24], [x, 128, 24]], 'stripe', [sd, 0, 0], { decal: true });
+    quad([[xc, 130, tz + 70], [xc, 130, tz + 140], [xc, 186, tz + 140], [xc, 186, tz + 70]], 'glass', [sd, 0, 0], { decal: true });
+  });
+  // the doors: a seam, lock rods, a neon band, tail lights low on the corners, amber markers along the
+  // top and an underride bar below
+  const z = -0.8, back = [0, 0, -1]; let layer = 1;
+  const rq = (x0, ya, x1, yb, mat, zz) => quad([[x0, ya, zz ?? z], [x1, ya, zz ?? z], [x1, yb, zz ?? z], [x0, yb, zz ?? z]], mat, back, { decal: true, rear: layer++ });
+  rq(-W + 8, y0 + 6, W - 8, B - 8, 'panel');
+  rq(-W + 12, y0 + 10, -3, B - 12, 'trailer', z - 0.3); rq(3, y0 + 10, W - 12, B - 12, 'trailer', z - 0.3);
+  [-W + 30, -24, 24, W - 30].forEach(x => rq(x - 2.5, y0 + 16, x + 2.5, B - 16, 'chrome', z - 0.6));
+  rq(-W + 12, y0 + 30, W - 12, y0 + 38, 'stripe', z - 0.9);
+  [-1, 1].forEach(sd => { const x = sd * (W - 24); rq(x - 16, y0 + 6, x + 16, y0 + 20, 'light', z - 1.2); });
+  [-W + 18, -14, 0, 14, W - 18].forEach(x => rq(x - 4, B - 14, x + 4, B - 8, 'amber', z - 1.2));
+  rq(-W + 20, 14, W - 20, 24, 'lower', -14);
+  rq(-16, 26, 16, 38, 'plate', -14.5);
+  // dual wheels on two trailer axles and one on the cab, as 12-sided prisms
+  [[70, 24, 52], [150, 24, 52], [p.len - 80, 24, 26]].forEach(([wz, r, dw]) => [-1, 1].forEach(sd => {
+    const xo = sd * (W - 2), xi = sd * (W - 2 - dw), seg = 12, P = i => [Math.cos(i * Math.PI * 2 / seg) * r, Math.sin(i * Math.PI * 2 / seg) * r];
+    for (let i = 0; i < seg; i++) { const [z0, y0_] = P(i), [z1, y1] = P(i + 1), a = (i + 0.5) * Math.PI * 2 / seg;
+      F.push({ pts: [[xi, r + y0_, wz + z0], [xo, r + y0_, wz + z0], [xo, r + y1, wz + z1], [xi, r + y1, wz + z1]], mat: 'tire', n: [0, Math.sin(a), Math.cos(a)] }); }
+    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo, r + yy, wz + zz]; }), mat: 'tire', n: [sd, 0, 0], wheelFace: 1 });
+    F.push({ pts: Array.from({ length: seg }, (_, i) => { const [zz, yy] = P(i); return [xo + sd * 0.6, r + yy * 0.58, wz + zz * 0.58]; }), mat: 'rimc', n: [sd, 0, 0], decal: true, wheelFace: 2 });
+  }));
+  return F;
+}
+
+// The six cars you can drive, in the order the garage shows them. stars is the total of stars won
+// (out of 75) that unlocks each one. They differ only in looks.
+const CARS = [
+  { id: 'nightshade', name: 'NIGHTSHADE', stars: 0, spec: Object.assign({}, PLAYER, { side: 'strakes', rims: 'star' }) },
+  { id: 'afterburn', name: 'AFTERBURN', stars: 5, spec: Object.assign({}, CAR_BASE, { w: 180, len: 440, roof: 86, rs: 120, rt: 185, ft: 255, fb: 300, nose: 26,
+    body: '#ff2a8a', lower: '#8a0a4a', rim: '#fff27a', rim2: '#ff9a3c', lights: 'bar', wing: true, fins: true, wheel: '#fff27a', side: 'duct', rims: 'turbine' }) },
+  { id: 'voltage', name: 'VOLTAGE', stars: 12, spec: Object.assign({}, CAR_BASE, { w: 186, len: 390, roof: 96, rs: 56, rt: 124, ft: 214, fb: 266, deck: 62, nose: 34, cb: 0.72, ct: 0.64,
+    body: '#2ee070', lower: '#0a6a3a', rim: '#00f0ff', rim2: '#fff27a', lights: 'round', wheel: '#00f0ff', side: 'scoop', rims: 'mesh', rear: 72 }) },
+  { id: 'sunburst', name: 'SUNBURST', stars: 22, spec: Object.assign({}, CAR_BASE, { w: 178, len: 460, roof: 88, rs: 54, rt: 104, ft: 186, fb: 232, nose: 28, ct: 0.58,
+    body: '#ff8a1a', lower: '#8a3a00', rim: '#fff6c0', rim2: '#ff2a6d', lights: 'seg', wheel: '#ffe08a', side: 'vents', rims: 'dial' }) },
+  { id: 'glacier', name: 'GLACIER', stars: 35, spec: Object.assign({}, CAR_BASE, { w: 178, len: 430, roof: 84, rs: 100, rt: 170, ft: 250, fb: 300, nose: 24, ct: 0.56,
+    body: '#7fe8ff', lower: '#1a5a8a', rim: '#ffffff', rim2: '#b967ff', lights: 'bar', louvers: true, wheel: '#ffffff', side: 'duct', rims: 'star' }) },
+  { id: 'obsidian', name: 'OBSIDIAN', stars: 50, spec: Object.assign({}, CAR_BASE, { w: 190, len: 440, roof: 86, rs: 96, rt: 166, ft: 246, fb: 292, nose: 26,
+    body: '#2a2238', lower: '#0e0a16', rim: '#ff4fd8', rim2: '#ffd166', lights: 'grille', louvers: true, wing: true, fins: true, wheel: '#ff4fd8', side: 'strakes', rims: 'turbine' }) }
+];
+window.__cars = CARS;   // test handle (tests/icon.cjs draws the app icon's car from it)
+// The fifteen frames of one car (five yaw steps from three lane views), made when it is first driven.
+function carFrames(scene, car) {
+  if (scene.textures.exists('p' + car.id + '2C')) return;
+  const m = buildCar(car.spec);
+  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => { const key = 'p' + car.id + k + v;
+    tex(scene, key, 340, 180, (c, w, h) => { PIPES[key] = renderCar(c, w, h, car.spec, m, -yw, cx).pipes; }); }));
+}
+/* ---------- garage side views ----------
+   Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
+   as a slab on small wheels (Ryan, 2026-12-19). The proportions are those of 80s wedge supercars and
+   of the spec-sheet art in Lotus Esprit Turbo Challenge (docs/research.md, pass 9), as shares of the
+   roof height H: wheels 0.56 across, the window line at 0.70, arch tops near 0.6, the sill at 0.12.
+   The light follows the horizon line of car rendering: the upper flank reflects the sky and gets
+   brighter down to a sharp dark band, the horizon, and the lower flank reflects the ground. Cabin
+   stations, colours, lights and wing come from the car's spec; side ('strakes', 'duct', 'scoop' or
+   'vents') and rims ('star', 'dial', 'turbine' or 'mesh') pick the details. The car faces right. */
+const SIDE = { w: 500, h: 184, g: 172 };   // texture size and the ground line the tyres stand on
+function drawSide(c, w, h, p) {
+  const L = p.len * 0.94, H = p.roof * 1.05, x0 = (w - L) / 2, G = SIDE.g;
+  const X = f => x0 + f * L, Y = f => G - f * H, P = (f, y) => [X(f), Y(y)];
+  const OUT = '#0a0614', SKY = mix('#ffeefa', p.rim, 0.25), body = p.body;
+  const fs = p.rs / p.len, ft = p.rt / p.len, ff = p.ft / p.len, fb = p.fb / p.len;
+  const belt = 0.7, deck = fs > 0.2 ? 0.74 : 0.72, hood = 0.67, sill = 0.12;
+  // wheels: [share of length, radius]; arches 13% wider than the tyre, centred on the axle
+  const A = [[Math.max(0.17, (p.rear ?? 76) / p.len), 0.28 * H * 1.03], [Math.min(0.8, (p.len - 82) / p.len), 0.28 * H]]
+    .map(([f, r]) => ({ f, cx: X(f), cy: G - r, r, ra: r * 1.13 }));
+  const fender = (G - (A[1].cy - A[1].ra)) / H + 0.05, hoodAt = Math.max(hood - 0.03, fender);
+
+  // the silhouette, tail to nose along the top, then back along the sill around both arches
+  const pts = [];
+  const q = (a, k, b, n = 12) => { for (let i = pts.length ? 1 : 0; i <= n; i++) { const t = i / n, u = 1 - t;
+    pts.push([u * u * a[0] + 2 * u * t * k[0] + t * t * b[0], u * u * a[1] + 2 * u * t * k[1] + t * t * b[1]]); } };
+  q(P(0.004, 0.2), P(-0.006, 0.45), P(0.006, deck - 0.05));
+  q(P(0.006, deck - 0.05), P(0.01, deck), P(0.04, deck));
+  const topFrom = pts.length - 1;
+  q(P(0.04, deck), P((0.04 + fs) / 2, deck + 0.012), P(fs, deck + 0.02));
+  q(P(fs, deck + 0.02), P(fs + (ft - fs) * 0.35, 0.975), P(ft, 1));
+  q(P(ft, 1), P((ft + ff) / 2, 1.025), P(ff, 0.99));
+  q(P(ff, 0.99), P(ff + (fb - ff) * 0.45, 0.935), P(fb, hood));
+  q(P(fb, hood), P((fb + A[1].f) / 2, Math.max(hood, hoodAt) + 0.005), P(A[1].f, hoodAt));
+  q(P(A[1].f, hoodAt), P(0.95, hoodAt - 0.015), P(0.985, 0.47));
+  const topTo = pts.length - 1;
+  q(P(0.985, 0.47), P(1.006, 0.44), P(1, 0.36));
+  q(P(1, 0.36), P(1.002, 0.22), P(0.985, 0.15));
+  pts.push(P(0.965, sill + 0.01));
+  for (const a of [A[1], A[0]]) {
+    const t0 = Math.asin((a.cy - Y(sill)) / a.ra);
+    for (let i = 0; i <= 20; i++) { const t = t0 + (Math.PI - 2 * t0) * i / 20; pts.push([a.cx + a.ra * Math.cos(t), a.cy - a.ra * Math.sin(t)]); }
+  }
+  pts.push(P(0.03, sill + 0.01));
+  const shape = new Path2D(); pts.forEach(([x, y], i) => i ? shape.lineTo(x, y) : shape.moveTo(x, y)); shape.closePath();
+
+  // ground: a shadow under the car, then the underglow in the sill neon colour
+  c.save(); c.fillStyle = 'rgba(0,0,0,0.6)'; c.beginPath(); c.ellipse(X(0.5), G + 1, L * 0.5, 7, 0, 0, Math.PI * 2); c.fill();
+  c.globalCompositeOperation = 'lighter';
+  c.save(); c.translate(X(0.5), G); c.scale(1, 0.05);
+  const ug = c.createRadialGradient(0, 0, 0, 0, 0, L * 0.4);
+  ug.addColorStop(0, rgba(p.rim2, 0.7)); ug.addColorStop(0.7, rgba(p.rim2, 0.35)); ug.addColorStop(1, rgba(p.rim2, 0));
+  c.fillStyle = ug; c.beginPath(); c.arc(0, 0, L * 0.4, 0, Math.PI * 2); c.fill(); c.restore(); c.restore();
+
+  // wheel wells, dark above the sill line, then the wheels
+  A.forEach(a => {
+    c.save(); c.beginPath(); c.rect(0, 0, w, Y(sill) + 2); c.clip();
+    c.fillStyle = '#07040c'; c.beginPath(); c.arc(a.cx, a.cy, a.ra, 0, Math.PI * 2); c.fill(); c.restore();
+    c.fillStyle = 'rgba(0,0,0,0.75)'; c.beginPath(); c.ellipse(a.cx, G, a.r * 0.95, 4, 0, 0, Math.PI * 2); c.fill();
+    drawWheel(c, a.cx, a.cy, a.r, p);
+  });
+
+  // the body: horizon-line reflections from roof to sill, with hard stops at the horizon
+  c.save(); c.clip(shape);
+  const top = Y(1.03), bot = G, at = f => Math.max(0, Math.min(1, (Y(f) - top) / (bot - top)));
+  const up = mix(shade(body, 1.18), SKY, 0.2), hi = mix(body, SKY, 0.62), hor = shade(body, 0.38);
+  const low = mix(shade(body, 0.72), '#3a1650', 0.22), rock = shade(p.lower, 0.85), under = shade(p.lower, 0.45);
+  const gr = c.createLinearGradient(0, top, 0, bot);
+  [[1.03, up], [deck + 0.01, up], [deck - 0.005, hi], [belt - 0.03, up], [0.56, body], [0.485, mix(up, SKY, 0.3)], [0.47, hor],
+   [0.43, low], [0.3, mix(low, body, 0.25)], [0.255, shade(body, 0.5)], [0.245, rock], [0.17, rock], [0.12, under], [0, under]]
+    .forEach(([f, col]) => gr.addColorStop(at(f), col));
+  c.fillStyle = gr; c.fillRect(0, 0, w, h);
+  // the ends turn away from the light
+  const sideG = c.createLinearGradient(X(0), 0, X(1), 0);
+  sideG.addColorStop(0, 'rgba(0,0,0,0.35)'); sideG.addColorStop(0.07, 'rgba(0,0,0,0)'); sideG.addColorStop(0.9, 'rgba(0,0,0,0)'); sideG.addColorStop(1, 'rgba(0,0,0,0.4)');
+  c.fillStyle = sideG; c.fillRect(0, 0, w, h);
+  // light catchers over the arches
+  c.lineWidth = 3; c.strokeStyle = rgba(hi, 0.85);
+  A.forEach(a => { c.beginPath(); c.arc(a.cx, a.cy, a.ra + 4, Math.PI * 1.18, Math.PI * 1.82); c.stroke(); });
+
+  // glass: door window and a rear quarter window behind the B-pillar
+  const fw = ff + (fb - ff) * ((0.99 - belt) / (0.99 - hood));
+  const gA = [X(fw) - 8, Y(belt) - 1], gT = [X(ff) + 2, Y(0.99) + 6], gR = [X(ft) + 9, Y(1) + 6], gC = [X(fs + (ft - fs) * 0.62), Y(belt) - 1];
+  const glass = new Path2D(); glass.moveTo(...gA); glass.lineTo(...gT);
+  glass.quadraticCurveTo(X((ft + ff) / 2), Y(1.025) + 6, ...gR); glass.lineTo(...gC); glass.closePath();
+  const gg = c.createLinearGradient(0, Y(1), 0, Y(belt));
+  gg.addColorStop(0, mix('#3a3d80', p.rim, 0.15)); gg.addColorStop(0.42, '#1a1840'); gg.addColorStop(0.46, '#07061a'); gg.addColorStop(1, '#100c26');
+  c.fillStyle = gg; c.fill(glass);
+  c.save(); c.clip(glass); c.fillStyle = 'rgba(255,255,255,0.2)';
+  const sx = X(ft + (fw - ft) * 0.55);
+  poly(c, [[sx, Y(1.05)], [sx + 16, Y(1.05)], [sx - 14, Y(belt)], [sx - 30, Y(belt)]], 'rgba(255,255,255,0.2)');
+  poly(c, [[sx + 24, Y(1.05)], [sx + 30, Y(1.05)], [sx, Y(belt)], [sx - 6, Y(belt)]], 'rgba(255,255,255,0.12)');
+  c.restore();
+  const bx = X(ft + (fw - ft) * 0.26);
+  if (bx - gC[0] < 16) { c.fillStyle = shade(body, 0.8); c.fill(new Path2D(`M${bx + 3} ${Y(1.05)} L${gC[0] - 30} ${Y(1.05)} L${gC[0] - 2} ${Y(belt)} L${bx} ${Y(belt)} Z`)); }
+  poly(c, [[bx + 2, Y(1) + 4], [bx + 8, Y(1) + 4], [bx + 4, Y(belt)], [bx - 2, Y(belt)]], OUT);
+  c.strokeStyle = OUT; c.lineWidth = 3; c.stroke(glass);
+
+  // door, handle and mirror
+  const doorF = Math.min(X(fw) - 3, A[1].cx - A[1].ra - 8);
+  c.lineWidth = 2.6; c.strokeStyle = shade(body, 0.3);
+  line(c, [[X(fw) - 4, Y(belt) + 1], [doorF, Y(0.32)], [doorF + 2, Y(0.2)]]);
+  line(c, [[bx + 1, Y(belt) + 1], [bx - 2, Y(0.32)], [bx + 2, Y(0.2)]]);
+  rr(c, bx + 10, Y(0.6) - 2, 18, 5, 2); c.fillStyle = OUT; c.fill();
+  c.fillStyle = rgba(hi, 0.9); c.fillRect(bx + 11, Y(0.6) + 3.5, 16, 2);
+  const mx = X(fw) - 16, my = Y(belt) - 12;
+  c.fillStyle = shade(body, 0.6); c.fillRect(mx + 8, my + 7, 4, 7);
+  rr(c, mx, my, 20, 10, 4); c.fillStyle = body; c.fill(); c.strokeStyle = OUT; c.lineWidth = 2.5; c.stroke();
+  c.fillStyle = hi; c.fillRect(mx + 3, my + 2, 13, 2.5);
+
+  // the side's own detail on the rear quarter, from the rear arch forward to the B-pillar (vents sit
+  // behind the front wheel instead). Recesses are dark with a lit lower lip, since the light is above.
+  const q0 = A[0].cx + A[0].ra + 4, q1 = bx + 4, ql = q1 - q0;
+  const recess = (pts, lip, col) => { poly(c, pts, col || OUT); c.strokeStyle = rgba(hi, 0.9); c.lineWidth = 2.6; line(c, lip); };
+  if (p.side === 'strakes') for (let i = 0; i < 5; i++) { const y = Y(0.6 - i * 0.07);
+    c.fillStyle = OUT; c.fillRect(q0, y, ql + 6, 3.5); c.fillStyle = rgba(hi, 0.8); c.fillRect(q0, y + 3.5, ql + 6, 2.5); }
+  if (p.side === 'duct') { const d = Math.min(72, ql - 10), n = q1 - 8;   // a NACA duct: narrow end forward
+    recess([[n, Y(0.625)], [n - d, Y(0.665)], [n - d + 6, Y(0.53)]], [[n, Y(0.62)], [n - d + 6, Y(0.525)]]); }
+  if (p.side === 'scoop') { const d = Math.min(58, ql - 6);              // a scoop dished into the flank, open at its rear end
+    recess([[q0, Y(0.6)], [q0 + d, Y(0.53)], [q0 + d, Y(0.5)], [q0, Y(0.4)]], [[q0, Y(0.395)], [q0 + d, Y(0.495)]], shade(body, 0.45));
+    c.fillStyle = OUT; c.fillRect(q0 - 1, Y(0.6), 6, Y(0.4) - Y(0.6)); }
+  if (p.side === 'vents') for (let i = 0; i < 3; i++) { const x = A[1].cx - A[1].ra - 14 - i * 12;
+    recess([[x, Y(0.57)], [x + 6, Y(0.57)], [x - 2, Y(0.37)], [x - 8, Y(0.37)]], [[x - 8, Y(0.36)], [x - 2, Y(0.36)]]); }
+
+  // neon: a pinstripe along the shoulder and a glowing sill line, both kept to the body
+  c.shadowBlur = 8; c.lineWidth = 2.6;
+  c.shadowColor = c.strokeStyle = p.rim; line(c, [[X(-0.02), Y(belt - 0.05)], [X(1.02), Y(belt - 0.05)]]);
+  c.shadowColor = c.strokeStyle = p.rim2; c.lineWidth = 3; line(c, [[X(-0.02), Y(0.2)], [X(1.02), Y(0.2)]]);
+  c.shadowBlur = 0;
+
+  // lights: the tail lamps wrap round the rear corner, an amber marker at the nose
+  c.shadowColor = '#ff2a4a'; c.shadowBlur = 10; c.fillStyle = '#ff2a4a';
+  const ly0 = Y(deck - 0.07), ly1 = Y(p.lights === 'bar' ? deck - 0.13 : deck - 0.21);
+  c.fillRect(X(0) - 2, ly0, 15, ly1 - ly0); c.shadowBlur = 0;
+  c.fillStyle = '#ffb0bc'; c.fillRect(X(0) - 2, ly0 + 2, 10, Math.max(2.5, (ly1 - ly0) * 0.3));
+  if (p.lights === 'seg' || p.lights === 'grille') { c.fillStyle = OUT; for (let y = ly0 + (ly1 - ly0) * 0.45; y < ly1 - 1; y += 5) c.fillRect(X(0) - 2, y, 15, 2); }
+  if (p.lights === 'round') { c.fillStyle = OUT; c.fillRect(X(0) - 2, (ly0 + ly1) / 2 - 1, 15, 2.5); }
+  c.shadowColor = '#ffb020'; c.shadowBlur = 6; c.fillStyle = '#ffb020'; c.fillRect(X(0.985) - 12, Y(0.36), 11, 6); c.shadowBlur = 0;
+  c.restore();
+
+  // the outline and a sky glint along the top edges
+  c.strokeStyle = OUT; c.lineWidth = 3; c.stroke(shape);
+  c.save(); c.clip(shape); c.translate(0, 2.6); c.strokeStyle = rgba(SKY, 0.9); c.lineWidth = 2.6;
+  line(c, pts.slice(topFrom, topTo + 1)); c.restore();
+
+  // the wing: two pylons and an airfoil over the tail, end plates when the spec has fins
+  if (p.wing) {
+    // the airfoil: blunt leading edge forward, sharp trailing edge, tilted nose down a little
+    const wy = Y(deck + 0.13), a0 = X(-0.012), a1 = X(0.13);
+    c.strokeStyle = OUT; c.lineWidth = 2.5;
+    [[0.035, -0.01], [0.085, 0.01]].forEach(([f, lean]) => poly(c, [[X(f), wy + 4], [X(f) + 5, wy + 4], [X(f + lean) + 6, Y(deck) + 2], [X(f + lean) + 1, Y(deck) + 2]], shade(body, 0.4)));
+    c.beginPath(); c.moveTo(a0, wy + 1); c.quadraticCurveTo(X(0.08), wy - 3, a1, wy + 2); c.quadraticCurveTo(a1 + 4, wy + 5, a1, wy + 7);
+    c.quadraticCurveTo(X(0.07), wy + 8, a0, wy + 4); c.closePath(); c.fillStyle = shade(body, 1.08); c.fill(); c.stroke();
+    c.fillStyle = rgba(SKY, 0.85); c.fillRect(X(0.02), wy - 0.5, X(0.11) - X(0.02), 2.5);
+    // end plates: a swept plate over the end of the wing, neon along its top
+    if (p.fins) {
+      const pl = [[a0 - 3, wy - 5], [a1 - 8, wy - 8], [a1 + 5, wy + 2], [a1 - 4, wy + 12], [a0 + 2, wy + 11]];
+      poly(c, pl, shade(body, 0.75)); c.beginPath(); pl.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.stroke();
+      c.strokeStyle = p.rim; c.shadowColor = p.rim; c.shadowBlur = 6; c.lineWidth = 2.6; line(c, [[a0 - 1, wy - 3.5], [a1 - 10, wy - 6.5]]); c.shadowBlur = 0;
+    }
+  }
+}
+// A wheel seen side on: tyre, sidewall, a dished rim shaded the opposite way to the body (lit from
+// below), the brake disc and caliper behind the spokes, and a centre cap.
+function drawWheel(c, cx, cy, r, p) {
+  const rim = p.wheel, rr2 = r * 0.64, OUT = '#0a0614';
+  c.fillStyle = '#16131e'; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#2e2a3c'; c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, r - 3, Math.PI * 1.15, Math.PI * 1.85); c.stroke();
+  c.fillStyle = '#24202e'; c.beginPath(); c.arc(cx, cy, r * 0.9, 0, Math.PI * 2); c.fill();
+  const g = c.createLinearGradient(cx - rr2, cy - rr2, cx + rr2, cy + rr2);
+  g.addColorStop(0, shade(rim, 0.55)); g.addColorStop(1, shade(rim, 1.2));
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rr2, 0, Math.PI * 2); c.fill();
+  // the openings between the spokes
+  const holes = new Path2D(), n = { star: 5, dial: 5, turbine: 10, mesh: 10 }[p.rims] || 5;
+  for (let k = 0; k < n; k++) {
+    const a = k * Math.PI * 2 / n - Math.PI / 2;
+    if (p.rims === 'dial') { holes.moveTo(cx + Math.cos(a) * rr2 * 0.56 + rr2 * 0.24, cy + Math.sin(a) * rr2 * 0.56); holes.arc(cx + Math.cos(a) * rr2 * 0.56, cy + Math.sin(a) * rr2 * 0.56, rr2 * 0.24, 0, Math.PI * 2); continue; }
+    const wo = p.rims === 'star' ? 0.42 : p.rims === 'turbine' ? 0.2 : 0.14, wi = p.rims === 'star' ? 0.22 : 0.1, tw = p.rims === 'turbine' ? 0.35 : 0;
+    const ri = rr2 * (p.rims === 'mesh' ? 0.36 : 0.3), ro = rr2 * 0.84;
+    holes.moveTo(cx + Math.cos(a - wi) * ri, cy + Math.sin(a - wi) * ri);
+    holes.lineTo(cx + Math.cos(a - wo + tw) * ro, cy + Math.sin(a - wo + tw) * ro);
+    holes.lineTo(cx + Math.cos(a + wo + tw) * ro, cy + Math.sin(a + wo + tw) * ro);
+    holes.lineTo(cx + Math.cos(a + wi) * ri, cy + Math.sin(a + wi) * ri); holes.closePath();
+  }
+  c.fillStyle = '#0c0a12'; c.fill(holes);
+  c.save(); c.clip(holes);
+  c.fillStyle = '#4a4656'; c.beginPath(); c.arc(cx, cy, rr2 * 0.8, 0, Math.PI * 2); c.arc(cx, cy, rr2 * 0.45, 0, Math.PI * 2, true); c.fill();
+  c.fillStyle = p.rim2; c.beginPath(); c.arc(cx, cy, rr2 * 0.86, Math.PI * 1.1, Math.PI * 1.45); c.arc(cx, cy, rr2 * 0.5, Math.PI * 1.45, Math.PI * 1.1, true); c.fill();
+  c.restore();
+  if (p.rims === 'mesh') { c.strokeStyle = shade(rim, 0.9); c.lineWidth = 2.5; c.beginPath(); c.arc(cx, cy, rr2 * 0.62, 0, Math.PI * 2); c.stroke(); }
+  c.strokeStyle = mix(rim, '#ffffff', 0.55); c.lineWidth = 3; c.beginPath(); c.arc(cx, cy, rr2 - 1.5, 0, Math.PI * 2); c.stroke();
+  c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, rr2 + 1, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = mix(rim, '#ffffff', 0.3); c.beginPath(); c.arc(cx, cy, rr2 * 0.24, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = OUT; c.lineWidth = 2; c.stroke();
+  c.fillStyle = p.rim; c.beginPath(); c.arc(cx, cy, rr2 * 0.09, 0, Math.PI * 2); c.fill();
+}
 const YAW = [-0.3, -0.15, 0, 0.15, 0.3];   // about 17 and 9 degrees each way
 const VIEW = { L: 90, C: 0, R: -90 };      // camera offset: car in left lane shows its right flank
 const PIPES = {};                          // player frame key -> exhaust pipe offsets, filled by makeArt
@@ -952,6 +2002,124 @@ function drawFrond(c, cx, cy, f, leaf, lit, rim) {
   c.save(); c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 5; c.lineWidth = 2.4; c.lineJoin = 'round'; c.lineCap = 'round'; line(c, spine.slice(0, N)); c.restore();
 }
 
+// A saguaro (three shapes) or a clump of barrel cacti, drawn for the left of the road like the palms:
+// lit by the warm key light on the side facing the road and rimmed by the sky on the other. Each tube is
+// a rounded column in three bands of the leaf ramp with ribs down it; bark[1] is the colour of the
+// blossoms on top.
+function drawCactus(c, w, h, L, j, r) {
+  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2;
+  const tube = (x, y0, y1, tw) => {
+    c.save(); rr(c, x - tw / 2, y0, tw, y1 - y0, tw / 2); c.fillStyle = leaf[1]; c.fill(); c.clip();
+    c.fillStyle = leaf[0]; c.fillRect(x - tw / 2, y0, tw * 0.3, y1 - y0);
+    c.fillStyle = leaf[2]; c.fillRect(x + tw * 0.18, y0, tw * 0.22, y1 - y0);
+    c.strokeStyle = shade(leaf[0], 0.7); c.lineWidth = 2.6;
+    [-0.3, 0, 0.3].forEach(f => { c.beginPath(); c.moveTo(x + f * tw, y0 + tw * 0.3); c.lineTo(x + f * tw, y1); c.stroke(); });
+    c.restore();
+    c.save(); c.lineWidth = 2.6; c.strokeStyle = key; c.shadowColor = key; c.shadowBlur = 6;
+    c.beginPath(); c.moveTo(x + tw / 2 - 1, y1); c.lineTo(x + tw / 2 - 1, y0 + tw / 2); c.arc(x, y0 + tw / 2, tw / 2 - 1, 0, -Math.PI / 2, true); c.stroke();
+    c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 4; c.lineWidth = 2.2; c.globalAlpha = 0.7;
+    c.beginPath(); c.moveTo(x - tw / 2 + 1, y1); c.lineTo(x - tw / 2 + 1, y0 + tw / 2); c.stroke(); c.restore();
+  };
+  const bloom = (x, y) => { c.save(); c.fillStyle = bark[1]; c.shadowColor = bark[1]; c.shadowBlur = 6; c.beginPath(); c.arc(x, y, 5, 0, Math.PI * 2); c.fill(); c.restore(); };
+  // an arm leaves the trunk sideways at y, runs out, then turns up to its own rounded top
+  const arm = (dir, y, out, up, aw) => {
+    const ex = cx + dir * out;
+    c.save(); rr(c, Math.min(cx, ex) - aw / 2, y - aw / 2, Math.abs(ex - cx) + aw, aw, aw / 2); c.fillStyle = leaf[1]; c.fill(); c.clip();
+    c.fillStyle = leaf[2]; c.fillRect(0, y - aw / 2, w, aw * 0.25); c.fillStyle = leaf[0]; c.fillRect(0, y + aw * 0.2, w, aw * 0.3); c.restore();
+    tube(ex, y - up, y + aw / 2, aw);
+    if (r() < 0.6) bloom(ex, y - up + 4);
+  };
+  if (j === 3) {   // a clump of barrel cacti
+    [[-46, 46, 0.9], [40, 40, 0.8], [0, 64, 1]].forEach(([dx, s, k]) => {
+      const x = cx + dx, tw = s * 1.3;
+      tube(x, by - s * 1.5 * k, by, tw);
+      bloom(x - 6, by - s * 1.5 * k + 6); bloom(x + 7, by - s * 1.5 * k + 8);
+    });
+    return;
+  }
+  const shapes = [
+    { h: 250, tw: 40, arms: [[-1, 0.55, 46, 70], [1, 0.42, 50, 96]] },
+    { h: 190, tw: 36, arms: [[1, 0.5, 44, 60]] },
+    { h: 285, tw: 44, arms: [[-1, 0.62, 52, 64], [1, 0.5, 48, 100], [-1, 0.32, 40, 60]] }
+  ], S = shapes[j], top = by - S.h;
+  S.arms.forEach(([dir, f, out, up]) => arm(dir, by - S.h * (1 - f), out * (0.9 + r() * 0.2), up * (0.85 + r() * 0.3), S.tw * 0.62));
+  tube(cx, top, by, S.tw);
+  bloom(cx - 5, top + 6); if (r() < 0.6) bloom(cx + 8, top + 10);
+}
+
+// A conifer in stacked tiers, each a triangle with a ragged hem. The left half of each tier is in
+// shadow, a lit wedge runs down the road side, and on a snowy theme each tier wears a white cap.
+function drawPine(c, w, h, L, j, r) {
+  const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2;
+  const S = [{ h: 300, w: 128, n: 7 }, { h: 236, w: 150, n: 6 }, { h: 176, w: 164, n: 5 }, { h: 276, w: 112, n: 6 }][j];
+  const trunk = 34;
+  c.fillStyle = bark[0]; c.fillRect(cx - 8, by - trunk - 10, 16, trunk + 10);
+  c.fillStyle = bark[1]; c.fillRect(cx + 2, by - trunk - 10, 5, trunk + 10);
+  const step = (S.h - trunk) / (S.n + 0.6);
+  for (let k = 0; k < S.n; k++) {
+    const yb = by - trunk * 0.7 - k * step, th = step * 1.75, top = yb - th;
+    const hw = S.w / 2 * (1 - 0.78 * k / S.n) * (0.9 + r() * 0.2);
+    const hem = [];
+    for (let m = 0; m <= 6; m++) hem.push([cx + hw - m * hw / 3, yb + (m % 2 ? 9 : 0) * (m === 0 || m === 6 ? 0 : 1)]);
+    poly(c, [[cx, top], ...hem], leaf[1]);
+    poly(c, [[cx, top], [cx - hw, yb], [cx - hw * 0.5, yb + 9], [cx, yb]], leaf[0]);
+    poly(c, [[cx, top], [cx + hw, yb], [cx + hw * 0.45, yb + 6]], leaf[2]);
+    // snow lies along the shoulders of the tier, the part the tier above leaves showing (the very
+    // top gets a cap too)
+    if (L.snow) {
+      const at = y => (y - top) / th, f1 = Math.max(0, at(yb - step * 1.05)), f2 = at(yb - step * 0.3);
+      [-1, 1].forEach(sd => {
+        const pts = [];
+        for (let m = 0; m <= 4; m++) { const f = f1 + (f2 - f1) * m / 4; pts.push([cx + sd * hw * f, top + th * f]); }
+        for (let m = 4; m >= 0; m--) { const f = f1 + (f2 - f1) * m / 4; pts.push([cx + sd * (hw * f - 9 - (m % 2) * 4), top + th * f + 5]); }
+        poly(c, pts, sd > 0 ? '#ffffff' : '#b8c8e8');
+      });
+      if (k === S.n - 1) poly(c, [[cx, top - 1], [cx + hw * 0.3, top + th * 0.3], [cx, top + th * 0.36], [cx - hw * 0.3, top + th * 0.3]], '#e8f2ff');
+    }
+    c.save(); c.lineWidth = 2.6; c.strokeStyle = key; c.shadowColor = key; c.shadowBlur = 6; line(c, [[cx, top], [cx + hw, yb]]);
+    c.strokeStyle = rim; c.shadowColor = rim; c.shadowBlur = 4; c.lineWidth = 2.2; c.globalAlpha = 0.7; line(c, [[cx, top], [cx - hw, yb]]); c.restore();
+  }
+}
+
+// A ringed planet or an eclipse, for themes whose sky is not a striped sun or a moon. The planet is
+// banded like a gas giant, with the far half of its ring behind it and the near half in front. The
+// eclipse is a dark disc in a corona of streamers, with one bright bead of light on its rim.
+function drawOrb(c, cx, cy, L) {
+  const o = L.orb;
+  if (L.kind === 'ring') {
+    const rad = 92, tilt = -0.32;
+    const ring = (from, to) => {
+      c.save(); c.translate(cx, cy); c.rotate(tilt);
+      [[172, 7, o[0], 0.9], [158, 5, o[1], 0.75], [146, 4, o[0], 0.5], [134, 3, o[2], 0.6]].forEach(([rx, lw, col, a]) => {
+        c.globalAlpha = a; c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); c.ellipse(0, 0, rx, rx * 0.24, 0, from, to); c.stroke(); });
+      c.restore();
+    };
+    ring(Math.PI, Math.PI * 2);
+    c.save(); c.shadowColor = o[1]; c.shadowBlur = 50;
+    const g = c.createRadialGradient(cx - 26, cy - 30, 8, cx, cy, rad); g.addColorStop(0, o[0]); g.addColorStop(0.65, o[1]); g.addColorStop(1, o[2]);
+    c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.fill(); c.restore();
+    c.save(); c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.clip(); c.translate(cx, cy); c.rotate(tilt);
+    [[-50, 10], [-22, 6], [8, 12], [38, 7], [62, 9]].forEach(([y, hgt], k) => { c.fillStyle = k % 2 ? rgba(o[2], 0.35) : rgba(o[0], 0.25); c.fillRect(-rad, y, rad * 2, hgt); });
+    c.restore();
+    ring(0, Math.PI);
+    return;
+  }
+  const rad = 100;
+  c.save(); c.translate(cx, cy);
+  for (let k = 0; k < 14; k++) {
+    const a = k * Math.PI * 2 / 14 + (k % 3) * 0.2, len = rad + 40 + (k % 4) * 18;
+    c.fillStyle = rgba(o[1], 0.28); c.beginPath();
+    c.moveTo(Math.cos(a - 0.16) * rad, Math.sin(a - 0.16) * rad); c.lineTo(Math.cos(a) * len, Math.sin(a) * len); c.lineTo(Math.cos(a + 0.16) * rad, Math.sin(a + 0.16) * rad); c.fill();
+  }
+  c.restore();
+  const g = c.createRadialGradient(cx, cy, rad * 0.95, cx, cy, rad * 1.7);
+  g.addColorStop(0, rgba(o[1], 0.95)); g.addColorStop(0.35, rgba(o[2], 0.45)); g.addColorStop(1, rgba(o[2], 0));
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, rad * 1.7, 0, Math.PI * 2); c.fill();
+  c.save(); c.strokeStyle = o[0]; c.shadowColor = o[0]; c.shadowBlur = 18; c.lineWidth = 5; c.beginPath(); c.arc(cx, cy, rad, 0, Math.PI * 2); c.stroke(); c.restore();
+  c.fillStyle = '#05000a'; c.beginPath(); c.arc(cx, cy, rad - 2, 0, Math.PI * 2); c.fill();
+  c.save(); c.fillStyle = '#ffffff'; c.shadowColor = o[0]; c.shadowBlur = 24; c.beginPath(); c.arc(cx + Math.cos(-0.7) * rad, cy + Math.sin(-0.7) * rad, 9, 0, Math.PI * 2); c.fill(); c.restore();
+}
+
 // roadworks arrow board on a small trailer: a dot-matrix arrow pointing to the open lane, lit or dark
 function drawBoard(c, w, h, dir, lit) {
   c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 62, 7, 0, 0, Math.PI * 2); c.fill();
@@ -972,9 +2140,41 @@ function drawBoard(c, w, h, dir, lit) {
   c.restore();
 }
 
-function makeArt(scene) {
-  LEVELS.forEach((L, i) => {
-    const r = rng(1000 + i * 77);
+// The finish gate: two posts just outside the road and a banner across the top. The banner sits higher
+// than the camera (D, 620 px at depth 1), so it climbs the screen and passes overhead as the car
+// drives under it, where anything lower would come down over the car.
+function drawGate(c, w, h) {
+  [[24, 1], [w - 24, -1]].forEach(([x, sd]) => {
+    c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(x, h - 6, 34, 6, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1a1024'; c.fillRect(x - 10, 120, 20, h - 126); c.fillRect(x - 18, h - 16, 36, 12);
+    c.save(); c.shadowColor = '#ff2bd6'; c.shadowBlur = 16; c.fillStyle = '#ff71ce'; c.fillRect(x + sd * 6 - 3, 130, 6, h - 152); c.restore();
+  });
+  const bx = 8, by = 8, bw = w - 16, bh = 108, sq = 14;
+  c.fillStyle = '#0c0614'; c.fillRect(bx, by, bw, bh);
+  [by, by + sq, by + bh - 2 * sq, by + bh - sq].forEach((y, r) => {
+    for (let x = bx, k = 0; x < bx + bw; x += sq, k++) { c.fillStyle = (k + r) % 2 ? '#f4f0ff' : '#140a20'; c.fillRect(x, y, Math.min(sq, bx + bw - x), sq); }
+  });
+  c.save(); c.font = '40px "Press Start 2P", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.shadowColor = '#ff2bd6'; c.shadowBlur = 14; c.fillStyle = '#fff27a'; c.fillText('FINISH', w / 2, by + bh / 2 + 2); c.restore();
+  c.save(); c.shadowColor = '#00f0ff'; c.shadowBlur = 12; c.strokeStyle = '#00f0ff'; c.lineWidth = 5; c.strokeRect(bx, by, bw, bh); c.restore();
+}
+function drawStar(c, w, h, on) {
+  c.beginPath();
+  for (let k = 0; k < 10; k++) { const r = k % 2 ? 15 : 36, a = -Math.PI / 2 + k * Math.PI / 5; c.lineTo(w / 2 + Math.cos(a) * r, h / 2 + 3 + Math.sin(a) * r); }
+  c.closePath(); c.lineWidth = 3;
+  if (on) { c.save(); c.shadowColor = '#ffb000'; c.shadowBlur = 12; c.fillStyle = '#fff27a'; c.fill(); c.restore(); c.strokeStyle = '#ff9a3c'; c.stroke(); }
+  else { c.fillStyle = '#1c1030'; c.fill(); c.strokeStyle = '#5a4a7a'; c.stroke(); }
+}
+
+// Everything drawn for one theme. Made the first time the theme is shown (a level or the garage
+// preview) and dropped again when another takes over, since 25 themes' worth would be over 100 MB
+// of textures on a phone. Each theme has its own random seed, so it looks the same every time.
+const THEME_KEYS = ['sky', 'orb', 'mtn', 'city', 'palmA', 'palmB', 'palmC', 'palmD', 'bush', 'refl', 'lamp', 'pool', 'glow'];
+function dropTheme(scene, i) { THEME_KEYS.forEach(k => scene.textures.exists(k + i) && scene.textures.remove(k + i)); }
+function themeArt(scene, i) {
+  if (scene.textures.exists('sky' + i)) return;
+  const L = LEVELS[i], r = rng(1000 + i * 77);
+  {
     // sky with stars
     tex(scene, 'sky' + i, W, HY + 40, (c, w, h) => {
       const g = c.createLinearGradient(0, 0, 0, h); L.sky.forEach(([p, col]) => g.addColorStop(p, col));
@@ -997,10 +2197,25 @@ function makeArt(scene) {
         c.globalAlpha = 0.9; c.fillStyle = L.glow; c.fillRect(cx - cw / 2, cy + 6, cw, 2);
       }
       c.globalAlpha = 1;
+      // curtains of light: wavy bands of short vertical streaks, bright at the bottom edge and fading
+      // upward, in two colours. Its own seed, so themes without it keep their old stars and clouds.
+      if (L.aurora) {
+        const ra = rng(5000 + i);
+        for (let k = 0; k < 3; k++) {
+          const y0 = 60 + k * 46 + ra() * 30, amp = 14 + ra() * 18, fr = 0.008 + ra() * 0.01, ph = ra() * 6, len = 50 + ra() * 50;
+          for (let x = 0; x < w; x += 3) {
+            const y = y0 + Math.sin(x * fr + ph) * amp + Math.sin(x * fr * 2.7 + ph * 2) * amp * 0.35, a = 0.2 + 0.35 * Math.pow(Math.sin(x * 0.011 + k + ph), 2);
+            const g = c.createLinearGradient(0, y - len, 0, y);
+            g.addColorStop(0, rgba(L.aurora[k % 2], 0)); g.addColorStop(0.75, rgba(L.aurora[k % 2], a)); g.addColorStop(1, rgba(L.aurora[(k + 1) % 2], a * 1.4));
+            c.fillStyle = g; c.fillRect(x, y - len, 3, len);
+          }
+        }
+      }
     });
     // sun or moon
     tex(scene, 'orb' + i, 360, 360, (c) => {
       const cx = 180, cy = 180, rad = 128;
+      if (L.kind === 'ring' || L.kind === 'eclipse') return drawOrb(c, cx, cy, L);
       c.save(); c.shadowColor = L.orb[1]; c.shadowBlur = 60;
       let g;
       if (L.kind === 'sun') { g = c.createLinearGradient(0, cy - rad, 0, cy + rad); g.addColorStop(0, L.orb[0]); g.addColorStop(0.55, L.orb[1]); g.addColorStop(1, L.orb[2]); }
@@ -1034,12 +2249,17 @@ function makeArt(scene) {
         }
         const lo = Math.min(...hs), hi = Math.max(...hs);
         // the power sharpens summits and flattens valleys; taller toward the screen edges, lower behind the city and sun
+        // mesas: the height snaps to three terraces with only a slight slope on each, so the ranges
+        // read as flat-topped buttes with cliffs between them
+        const lift = t => { if (!L.mesa) return Math.pow(t, 1.5); const m = Math.min(1, t * 1.4), st = Math.floor(m * 3) / 3; return st + (m - st) * 0.18; };
         const pts = hs.map((v, k) => { const x = k * w / SEG, e = 0.4 + 0.6 * Math.pow(Math.abs(x / w * 2 - 1), edge);
-          return [x, h - base - amp * e * Math.pow((v - lo) / (hi - lo), 1.5)]; });
+          return [x, h - base - amp * e * lift((v - lo) / (hi - lo))]; });
         const outline = () => { c.beginPath(); c.moveTo(0, h); pts.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w, h); c.closePath(); };
         outline(); c.fillStyle = col; c.fill();
         c.save(); outline(); c.clip(); c.fillStyle = lit;
-        for (let k = 3; k < SEG - 2; k++) {
+        // layered rock on a mesa instead of a lit face per peak
+        if (L.mesa) { c.strokeStyle = lit; c.globalAlpha = 0.55; c.lineWidth = 2.5; for (let y = h - 6; y > h - base - amp; y -= 13) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y + 3); c.stroke(); } c.globalAlpha = 1; }
+        for (let k = 3; k < SEG - 2 && !L.mesa; k++) {
           const [px, py] = pts[k];
           if ([-3, -2, -1, 1, 2, 3].some(d => pts[k + d][1] < py)) continue;      // only the main peaks
           const dir = px < w / 2 ? 1 : -1;
@@ -1066,11 +2286,12 @@ function makeArt(scene) {
       range(48, 0, 0.68, near, mix(near, L.mtnEdge, 0.25), 0.75, 1.6);
     });
     // city skyline
-    tex(scene, 'city' + i, W, 200, (c, w, h) => {
+    const cityH = L.cityH ?? 1;
+    tex(scene, 'city' + i, W, Math.round(200 * Math.max(1, cityH)), (c, w, h) => {
       let x = 40;
       while (x < w - 40) {
         const bw = 16 + r() * 34, mid = 1 - Math.abs(x + bw / 2 - w / 2) / (w / 2);
-        const bh = 30 + mid * mid * 130 + r() * 30;
+        const bh = (30 + mid * mid * 130 + r() * 30) * cityH;
         c.fillStyle = L.city; c.fillRect(x, h - bh, bw, bh);
         for (let wy = h - bh + 6; wy < h - 4; wy += 7) for (let wx = x + 3; wx < x + bw - 3; wx += 6)
           if (r() < 0.28) { c.fillStyle = L.win[Math.floor(r() * L.win.length)]; c.globalAlpha = 0.45 + r() * 0.55; c.fillRect(wx, wy, 3, 3); }
@@ -1082,14 +2303,17 @@ function makeArt(scene) {
         x += bw + 1 + r() * 4;
       }
     });
-    // palms: four shapes per level (see PALMS and drawPalm)
-    PALMS.forEach(p => tex(scene, p.k + i, 320, 340, (c, w, h) => drawPalm(c, w, h, L, p, r)));
+    // roadside trees: four shapes per theme, palms unless the theme has cacti or pines. The keys stay
+    // palmA to palmD whatever is drawn, so the scenery code never needs to know.
+    PALMS.forEach((p, j) => tex(scene, p.k + i, 320, 340, (c, w, h) =>
+      L.flora === 'cactus' ? drawCactus(c, w, h, L, j, r) : L.flora === 'pine' ? drawPine(c, w, h, L, j, r) : drawPalm(c, w, h, L, p, r)));
     // desert scrub in the same plant palette as the palms, lit on top
     tex(scene, 'bush' + i, 130, 64, (c, w, h) => {
       const P = L.plant, blobs = []; for (let k = 0; k < 9; k++) blobs.push([18 + r() * (w - 36), h - 8 - r() * 26, 8 + r() * 14]);
       c.fillStyle = P.leaf[0]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, 0, Math.PI * 2); c.fill(); });
       c.fillRect(8, h - 14, w - 16, 14);
       c.fillStyle = P.leaf[1]; blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x - 1, y - s * 0.35, s * 0.6, 0, Math.PI * 2); c.fill(); });
+      if (L.snow) { c.fillStyle = '#dceaff'; blobs.forEach(([x, y, s]) => { c.beginPath(); c.ellipse(x, y - s * 0.62, s * 0.72, s * 0.34, 0, 0, Math.PI * 2); c.fill(); }); }
       c.save(); c.strokeStyle = P.leaf[2]; c.shadowColor = P.leaf[2]; c.shadowBlur = 6; c.lineWidth = 2.4;
       blobs.forEach(([x, y, s]) => { c.beginPath(); c.arc(x, y, s, Math.PI * 1.15, Math.PI * 1.75); c.stroke(); }); c.restore();
     });
@@ -1125,12 +2349,17 @@ function makeArt(scene) {
       g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, L.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
       c.globalAlpha = 0.55; c.fillStyle = g; c.fillRect(0, 0, w, h);
     });
-  });
+  }
+}
+function makeArt(scene) {
+  themeArt(scene, 0);
 
-  const pm = buildCar(PLAYER);
-  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 'pc' + k + v, 340, 180, (c, w, h) => { PIPES['pc' + k + v] = renderCar(c, w, h, PLAYER, pm, -yw, cx).pipes; })));
   Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
     Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
+  Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
+    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, 300, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
+  // every playable car side on, nose to the right, for the garage
+  CARS.forEach(car => tex(scene, 'side_' + car.id, SIDE.w, SIDE.h, (c, w, h) => drawSide(c, w, h, car.spec)));
   // shooting star, chrome logo, CRT scanlines and vignette
   tex(scene, 'streak', 120, 6, (c, w, h) => { const g = c.createLinearGradient(0, 0, w, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, '#ffffff'); c.fillStyle = g; c.fillRect(0, 1, w, 4); });
   tex(scene, 'logo', 540, 290, (c, w, h) => {
@@ -1181,17 +2410,44 @@ function makeArt(scene) {
   // arrow board frames: lit and dark for each direction, flashed by the scene
   [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
     tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
-  tex(scene, 'tape', 96, 66, (c, w, h) => {
-    c.save(); c.shadowColor = '#00f0ff'; c.shadowBlur = 14; c.strokeStyle = '#00f0ff'; c.lineWidth = 3;
-    c.fillStyle = 'rgba(0,240,255,0.14)'; rr(c, 6, 6, w - 12, h - 12, 7); c.fill(); c.stroke(); c.restore();
-    c.fillStyle = '#ff71ce'; rr(c, 14, 13, w - 28, 12, 2); c.fill();
-    c.strokeStyle = '#fff'; c.lineWidth = 2;
-    [w / 2 - 18, w / 2 + 18].forEach(x => { c.beginPath(); c.arc(x, 40, 8, 0, Math.PI * 2); c.stroke(); });
-    c.strokeStyle = 'rgba(255,255,255,0.6)'; c.strokeRect(w / 2 - 11, 35, 22, 10);
-  }, true);
+  // The tape is the one thing on the road worth driving into, so it has to read on all 25 themes.
+  // It used to be a see-through cyan outline, which far off shrank to a thin cyan frame that matched
+  // the grid and lane dashes of half the themes. Now it is solid: a white shell (every road is dark),
+  // an 80s sunset-stripe label, a dark window with the reels, and a warm halo. Light, saturated and
+  // dark together, inside the dark outline, so it stands off any background.
+  // The gold tape (an easter egg, rare) is the same cassette in a gold shell with a cool label.
+  [['tape', '#fff1b8', '#ffffff', '#cfc8ec', ['#ff2a8a', '#ff7a2a', '#ffd23c']],
+   ['tapeG', '#ffd23c', '#fff6c0', '#e09a10', ['#ff2a8a', '#b967ff', '#00e5ff']]].forEach(([key, halo, top, bot, label]) => tex(scene, key, 108, 76, (c, w, h) => {
+    const x = 10, y = 10, cw = w - 20, ch = h - 20;
+    c.save(); c.shadowColor = halo; c.shadowBlur = 16; rr(c, x, y, cw, ch, 8); c.fillStyle = top; c.fill(); c.restore();
+    const g = c.createLinearGradient(0, y, 0, y + ch); g.addColorStop(0, top); g.addColorStop(1, bot);
+    rr(c, x, y, cw, ch, 8); c.fillStyle = g; c.fill();
+    // the label: three stripes with the window cut through the middle
+    c.save(); rr(c, x + 7, y + 6, cw - 14, 30, 3); c.clip();
+    label.forEach((col, k) => { c.fillStyle = col; c.fillRect(x + 7, y + 6 + [0, 11, 21][k], cw - 14, 11); });
+    c.restore();
+    rr(c, w / 2 - 24, y + 14, 48, 15, 4); c.fillStyle = '#1a1030'; c.fill();
+    [w / 2 - 13, w / 2 + 13].forEach(cx => { c.beginPath(); c.arc(cx, y + 21.5, 5.5, 0, Math.PI * 2); c.fillStyle = '#ffffff'; c.fill();
+      c.beginPath(); c.arc(cx, y + 21.5, 2.2, 0, Math.PI * 2); c.fillStyle = '#1a1030'; c.fill(); });
+    // the head opening along the bottom edge
+    poly(c, [[w / 2 - 28, y + ch], [w / 2 - 21, y + ch - 13], [w / 2 + 21, y + ch - 13], [w / 2 + 28, y + ch]], mix(bot, '#5a4a8a', 0.4));
+    [w / 2 - 12, w / 2 + 12].forEach(cx => { c.fillStyle = '#2a2040'; c.fillRect(cx - 3, y + ch - 9, 6, 6); });
+  }, true));
+  tex(scene, 'gate', 760, 800, drawGate);
+  tex(scene, 'star', 84, 84, (c, w, h) => drawStar(c, w, h, true));
+  tex(scene, 'starO', 84, 84, (c, w, h) => drawStar(c, w, h, false));
 }
 
 /* ------------------------------ game scene ------------------------------ */
+// Easter eggs, each unlocking one of the three secret songs (Music.secret). 1: the old cheat code in
+// the garage, up up down down left right left right, on the arrow keys or as swipes (the left and right
+// steps change the car or level and change it back). 2: a gold tape, about one tape in 80 from level 3
+// on, worth ten times a tape. 3: the horn, honked five times inside 2.5 s by tapping the car in the
+// garage (or H). Found in the garage, the song plays there at once, and the egg replays it later; the
+// gold tape's song plays at the next level. After that, any level has a 1 in 10 chance of dealing a
+// secret song that has been found instead of its own.
+const SECRETS = { code: 'UUDDLRLR', gold: 1 / 80, goldFrom: 2, honks: 5, chance: 0.1 };
+const HELP = 'TAP OR SWIPE TO STEER\nARROWS OR A D ON KEYBOARD\nDODGE CARS AND CONES\nTHREE HITS AND YOU ARE OUT\nTAPES BUILD COMBOS AND REPAIRS';
 class Drive extends Phaser.Scene {
   constructor() { super('drive'); }
 
@@ -1199,12 +2455,25 @@ class Drive extends Phaser.Scene {
     makeArt(this);
     this.cameras.main.setZoom(0.5).centerOn(W / 2, H / 2);
     this.best = Math.max(store.get('nh_best', 0), boot.data.best || 0);
-    this.state = 'title';          // title | play | paused
-    this.level = 0; this.theme = LEVELS[0];
+    // title | garage (pick a level and a car) | play | paused | clear (results after the finish) | wrecked
+    this.state = 'title';
+    this.level = 0; this.theme = LEVELS[0]; this.themeI = 0; this.ramp = ramp(0);
     this.dist = 0; this.levelDist = 0; this.nextSpawn = 14; this.worksEnd = 0;
     this.nextPalm = [0, 1.3]; this.nextBush = [0, 0.6]; this.nextLamp = 3;   // scenery schedules, [left, right]
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.carX = 0; this.lane = 1; this.objs = []; this.palms = [];
+    this.keep = [];   // lanes a roadworks closure keeps clear of hazards: { li, a, b } in this.dist (see spawnWorks)
+    this.v = 4.5; this.gate = null; this.waitUntil = 0; this.newLevel();
+    this.starsWon = store.get('nh_stars', {});   // best stars per level number, 1 to 3
+    this.lvBest = store.get('nh_lvbest', {});    // best score within each level, by level number
+    this.secrets = store.get('nh_secret', []);   // the secret songs found (see SECRETS)
+    this.code = ''; this.honks = []; this.secretNext = 0;
+    // the garage's picks: the last level chosen and the car, if it is still unlocked
+    this.lvlSel = Math.min(store.get('nh_pick', 0), LEVELS.length - 1);
+    if (!this.levelOpen(this.lvlSel)) this.lvlSel = 0;
+    this.carSel = Math.max(0, CARS.findIndex(c => c.id === store.get('nh_car', 'nightshade')));
+    if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
+    carFrames(this, CARS[this.carSel]); this.carKey = 'p' + CARS[this.carSel].id;
 
     this.sky = this.add.image(CX, 0, 'sky0').setOrigin(0.5, 0).setDepth(0);
     this.orb = this.add.image(CX, HY - 40, 'orb0').setDepth(1);
@@ -1218,13 +2487,18 @@ class Drive extends Phaser.Scene {
     this.vig = this.add.image(CX, H / 2, 'vig').setDepth(1801);
     this.orbBase = 1; this.nextStar = 3000;
     this.yawI = 2;
-    this.car = this.add.image(CX, CAR_Y, 'pc2C').setOrigin(0.5, 1).setDepth(1000 - ZCAR * 10);
+    this.car = this.add.image(CX, CAR_Y, this.carKey + '2C').setOrigin(0.5, 1).setDepth(1000 - ZCAR * 10);
     // drawn over the car: the flame comes out of the pipe toward the camera
     this.flames = [-1, 1].map(() => this.add.image(0, 0, 'flame').setOrigin(0.5, 6 / 40).setDepth(this.car.depth + 0.4));
 
     this.buildHud();
+    this.buildGarage();
     this.bindInput();
   }
+  // a level is open once the one before it has been cleared; cars unlock with the stars won over the
+  // first time round the 25 levels
+  levelOpen(i) { return i === 0 || (this.starsWon[i - 1] || 0) > 0; }
+  totalStars() { let n = 0; for (let i = 0; i < LEVELS.length; i++) n += this.starsWon[i] || 0; return n; }
 
   /* ---------- HUD and overlays ---------- */
   txt(x, y, s, size, color, shadow) {
@@ -1234,7 +2508,8 @@ class Drive extends Phaser.Scene {
   buildHud() {
     this.scoreT = this.txt(16, 16, '0', 32, '#ffffff', '#b0006a');
     this.multT = this.txt(16, 60, '', 16, '#00f0ff', '#003a6a');
-    this.lvlT = this.txt(CX, 100, '', 16, '#ffd1ff', '#6a0080').setOrigin(0.5, 0);
+    this.lvlT = this.txt(CX, 116, '', 16, '#ffd1ff', '#6a0080').setOrigin(0.5, 0);
+    this.hud = this.add.graphics().setDepth(2000).setVisible(false);   // shield, repair count, progress (drawHud)
     this.mphT = this.txt(W - 16, 64, '', 16, '#fff27a', '#6a3a00').setOrigin(1, 0);
     this.pauseB = this.txt(W - 16, 16, 'II', 32, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
     // the pause glyph spans W-80..W-16, so this ends 32 px short of it (still inside the tap dead zone)
@@ -1251,15 +2526,142 @@ class Drive extends Phaser.Scene {
     this.titleT = this.txt(CX, 180, 'PAUSED', 48, '#ff71ce', '#5b0aa0').setOrigin(0.5).setVisible(false);
     this.logo = this.add.image(CX, 190, 'logo').setDepth(2000);
     this.tweens.add({ targets: this.logo, y: 182, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    this.subT = this.txt(CX, 520, 'TAP TO DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
-    this.helpT = this.txt(CX, 610, 'TAP OR SWIPE TO STEER\nARROWS OR A D ON KEYBOARD\nDODGE CARS AND CONES\nGRAB TAPES FOR COMBOS', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(14);
+    this.subT = this.txt(CX, 520, 'TAP TO START', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    this.helpT = this.txt(CX, 626, HELP, 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(12);
     this.bestT = this.txt(CX, 730, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
     this.refreshBest();
     this.tweens.add({ targets: this.subT, alpha: 0.35, duration: 800, yoyo: true, repeat: -1 });
 
     this.banner = this.txt(CX, 300, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
-    // with fourteen songs, the name of the one starting (so it can be asked about)
-    this.trackT = this.txt(CX, 384, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5).setAlpha(0);
+    // with 64 songs, the name of the one starting (so it can be asked about)
+    this.trackT = this.txt(CX, 384, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0.25).setAlpha(0).setLineSpacing(14);
+    // results: stars for a finish, a way out after a wreck
+    this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 112, 296, 'starO').setDepth(2001).setVisible(false));
+    // padded so the tap target is bigger than the 16 px text
+    this.quitB = this.txt(CX, 640, 'QUIT TO GARAGE', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setPadding(32, 20).setVisible(false).setInteractive({ useHandCursor: true });
+    this.quitB.on('pointerdown', (p, x, y, e) => { e.stopPropagation();
+      if (this.state === 'paused' || ((this.state === 'wrecked' || this.state === 'clear') && this.time.now >= this.waitUntil)) this.toGarage(); });
+  }
+  // The garage, between the title and a run: a car shown side on above, a level below, each with
+  // arrows either side (or a swipe across it), and DRIVE. The road behind runs in the chosen level's
+  // theme. Locked cars show as a silhouette with the stars they need; a locked level still shows its
+  // theme, with the level to clear first.
+  buildGarage() {
+    const G = this.gar = {};
+    const btn = (x, y, label, size, col, sh, fn) => {
+      const t = this.txt(x, y, label, size, col, sh).setOrigin(0.5).setPadding(24, 16).setInteractive({ useHandCursor: true });
+      t.on('pointerdown', (p, lx, ly, e) => { e.stopPropagation(); if (this.state === 'garage') fn(); });
+      return t;
+    };
+    const g = G.panel = this.add.graphics().setDepth(1950);
+    [[160, 304], [492, 210]].forEach(([y, h]) => {
+      g.fillStyle(0x05010d, 0.6).fillRoundedRect(16, y, W - 32, h, 12);
+      g.lineStyle(3, 0xff71ce, 0.55).strokeRoundedRect(16, y, W - 32, h, 12);
+    });
+    [[10, 0.12], [5, 0.3], [2.5, 1]].forEach(([w, a]) => g.lineStyle(w, 0x00f0ff, a).lineBetween(70, 336, W - 70, 336));
+    G.title = this.txt(CX, 72, 'GARAGE', 32, '#ff71ce', '#5b0aa0').setOrigin(0.5);
+    G.starI = this.add.image(0, 124, 'star').setScale(0.4).setDepth(2001);
+    G.total = this.txt(CX, 124, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
+    G.back = btn(64, 34, 'BACK', 16, '#e6dcff', '#3a0070', () => this.toTitle());
+    // the side view stands its tyres on the floor line; the reflection is the same image squashed
+    // upside down about that line
+    G.car = this.add.image(CX, 336, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setDepth(2001);
+    G.refl = this.add.image(CX, 337, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setScale(1, -0.4).setAlpha(0.18).setDepth(2000.5);
+    G.carL = btn(40, 270, '<', 32, '#ffffff', '#00607a', () => this.pickCar(-1));
+    G.carR = btn(W - 40, 270, '>', 32, '#ffffff', '#00607a', () => this.pickCar(1));
+    G.carN = this.txt(CX, 394, '', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    G.carS = this.txt(CX, 436, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5);
+    G.lvlNum = this.txt(CX, 526, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5);
+    G.lvlN = this.txt(CX, 570, '', 32, '#ffffff', '#a0007a').setOrigin(0.5);
+    G.lvlL = btn(32, 570, '<', 32, '#ffffff', '#00607a', () => this.pickLevel(-1));
+    G.lvlR = btn(W - 32, 570, '>', 32, '#ffffff', '#00607a', () => this.pickLevel(1));
+    G.stars = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 56, 624, 'starO').setScale(0.55).setDepth(2001));
+    G.lvlS = this.txt(CX, 670, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
+    G.drive = btn(CX, 800, 'DRIVE', 48, '#ffffff', '#00607a', () => this.drive());
+    G.secret = this.txt(CX, 876, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5).setAlign('center').setLineSpacing(10);
+    this.tweens.add({ targets: G.drive, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 });
+    this.showGarage(false);
+  }
+  showGarage(on) { Object.values(this.gar).flat().forEach(o => o.setVisible(on)); }
+  pickCar(d) { this.carSel = (this.carSel + d + CARS.length) % CARS.length; this.refreshGarage(); }
+  pickLevel(d) { this.lvlSel = (this.lvlSel + d + LEVELS.length) % LEVELS.length; this.refreshGarage(); }
+  refreshGarage() {
+    const G = this.gar, total = this.totalStars(), car = CARS[this.carSel], open = total >= car.stars;
+    G.total.setText(total + ' OF ' + LEVELS.length * 3 + ' STARS');
+    G.starI.setX(CX - G.total.width / 2 - 26);
+    [G.car, G.refl].forEach(im => { im.setTexture('side_' + car.id); open ? im.clearTint() : im.setTint(0x1c1030).setTintMode(Phaser.TintModes.FILL); });
+    G.carN.setText(car.name).setAlpha(open ? 1 : 0.5);
+    G.carS.setText(open ? 'CAR ' + (this.carSel + 1) + ' OF ' + CARS.length : 'UNLOCKS AT ' + car.stars + ' STARS');
+    const n = this.lvlSel, lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n];
+    G.lvlNum.setText('LEVEL ' + (n + 1) + ' OF ' + LEVELS.length);
+    G.lvlN.setText(LEVELS[n].name).setAlpha(lopen ? 1 : 0.5);
+    G.stars.forEach((im, k) => im.setTexture(k < st ? 'star' : 'starO').setAlpha(lopen ? 1 : 0.35));
+    G.lvlS.setText(!lopen ? 'CLEAR LEVEL ' + n + ' TO UNLOCK' : best ? 'BEST  ' + best.toLocaleString() : 'NOT DRIVEN YET');
+    G.drive.setText(open && lopen ? 'DRIVE' : 'LOCKED');
+    if (!this.announceT) G.secret.setText(this.secrets.length ? 'SECRET TRACKS  ' + this.secrets.length + ' OF 3' : '');
+    this.applyTheme(n);
+  }
+  // A secret song found (see SECRETS): saved, then played at once in the garage (now), or queued for
+  // the next level when it was the gold tape. Found again in the garage, it just plays again.
+  secretFound(k, now) {
+    const first = !this.secrets.includes(k), name = Music.songs[Music.secret(k)].name;
+    if (first) { this.secrets.push(k); store.set('nh_secret', this.secrets); }
+    if (now) { Music.setTrack(Music.secret(k)); return this.announce((first ? 'SECRET TRACK FOUND\n' : '') + 'NOW PLAYING  ' + name); }
+    this.secretNext = k; this.showBanner(first ? 'SECRET TRACK\nFOUND' : 'GOLD TAPE', 'PLAYS NEXT LEVEL\n' + name);
+  }
+  // a message under DRIVE that flashes for a moment, then gives way to the secret track count
+  announce(text) {
+    const S = this.gar.secret; S.setText(text).setAlpha(1);
+    this.tweens.killTweensOf(S);
+    this.tweens.add({ targets: S, alpha: 0.35, duration: 250, yoyo: true, repeat: 5, onComplete: () => S.setAlpha(1) });
+    if (this.announceT) this.announceT.remove(false);
+    this.announceT = this.time.delayedCall(5000, () => { this.announceT = null; this.refreshGarage(); });
+  }
+  // garage input for the code: U, D, L or R per arrow key or swipe
+  codeKey(d) {
+    this.code = (this.code + d).slice(-SECRETS.code.length);
+    if (this.code === SECRETS.code) { this.code = ''; this.secretFound(1, true); }
+  }
+  honk() {
+    Music.sfx('horn'); const t = this.time.now;
+    this.honks = this.honks.filter(h => t - h < 2500).concat(t);
+    if (this.honks.length >= SECRETS.honks) { this.honks = []; this.secretFound(3, true); }
+  }
+  drive() {
+    const car = CARS[this.carSel];
+    if (this.totalStars() < car.stars || !this.levelOpen(this.lvlSel)) return;
+    store.set('nh_car', car.id); store.set('nh_pick', this.lvlSel);
+    carFrames(this, car); this.carKey = 'p' + car.id;
+    this.startRun(this.lvlSel);
+  }
+  // Shield segments (red when one is left) with the tapes toward the next repair under them, and the
+  // level's progress to the finish under the level name, in the level's edge colour. Runs every frame
+  // except on the title screen.
+  drawHud() {
+    // the level name, repair bar and progress bar step aside for the results, which use that space
+    const g = this.hud.clear(), low = this.shield === 1, driving = this.state === 'play' || this.state === 'paused';
+    this.lvlT.setVisible(driving);
+    for (let k = 0; k < SHIELD; k++) {
+      const x = 16 + k * 32, y = 90, on = k < this.shield;
+      g.fillStyle(0x05010d, 1).fillRect(x - 2, y - 2, 28, 20);
+      g.fillStyle(on ? (low ? 0xff2a4d : 0x00f0ff) : 0x24103a, 1).fillRect(x, y, 24, 16);
+      if (on) g.fillStyle(low ? 0xffb0bc : 0xc8fcff, 1).fillRect(x, y, 24, 4);
+    }
+    if (!driving) return;
+    if (this.shield < SHIELD) {
+      g.fillStyle(0x05010d, 1).fillRect(14, 112, 92, 8);
+      g.fillStyle(0xff71ce, 1).fillRect(16, 114, Math.round(88 * this.refill / REFILL / 2) * 2, 4);
+    }
+    const px = CX - 160, pw = 320, py = 146, f = Phaser.Math.Clamp(this.levelDist / LEVEL_LEN, 0, 1);
+    g.fillStyle(0x05010d, 1).fillRect(px - 4, py - 4, pw + 8, 16);
+    g.fillStyle(0x24103a, 1).fillRect(px, py, pw, 8);
+    g.fillStyle(this.theme.edge, 1).fillRect(px, py, Math.round(pw * f / 2) * 2, 8);
+    g.fillStyle(0xffffff, 1).fillRect(px + pw - 2, py - 4, 4, 16);
+  }
+  showBanner(text, sub) {
+    this.tweens.killTweensOf([this.banner, this.trackT]);
+    this.banner.setText(text).setAlpha(0); this.trackT.setText(sub).setAlpha(0);
+    this.tweens.add({ targets: [this.banner, this.trackT], alpha: 1, duration: 500, hold: 1400, yoyo: true });
   }
   toggleCrt(keep) {
     if (!keep) { this.crtOn = !this.crtOn; store.set('nh_crt', this.crtOn); }
@@ -1269,11 +2671,11 @@ class Drive extends Phaser.Scene {
   refreshMute() { this.muteB.setText(Music.muted ? 'MUSIC OFF' : 'MUSIC ON').setAlpha(Music.muted ? 0.5 : 0.9); }
   refreshBest() { this.bestT.setText(this.best ? 'BEST  ' + Math.floor(this.best).toLocaleString() : ''); }
   showOverlay(title, sub, help) {
-    this.dim.setVisible(true); this.titleT.setVisible(true).setText(title);
-    this.subT.setVisible(true).setText(sub); this.helpT.setVisible(!!help).setText(help || '');
+    this.dim.setVisible(true); this.titleT.setVisible(true).setText(title).setFontSize(48).setY(180);
+    this.subT.setVisible(true).setText(sub).setY(520); this.helpT.setVisible(!!help).setText(help || '').setY(610);
     this.refreshBest(); this.bestT.setVisible(true);
   }
-  hideOverlay() { [this.dim, this.titleT, this.subT, this.helpT, this.bestT, this.logo].forEach(o => o.setVisible(false)); }
+  hideOverlay() { [this.dim, this.titleT, this.subT, this.helpT, this.bestT, this.logo, this.quitB, ...this.starI].forEach(o => o.setVisible(false)); }
 
   /* ---------- input ---------- */
   bindInput() {
@@ -1281,21 +2683,32 @@ class Drive extends Phaser.Scene {
     // a tap on the left or right half steers that way when the finger lifts. Taps wait for the lift
     // so a swipe that starts on the wrong half does not first jerk the car the other way.
     this.input.on('pointerdown', p => {
-      if (this.state === 'title') return this.startRun();
+      if (this.state === 'title') return this.toGarage();
+      if (this.state === 'garage') { this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
       if (this.state === 'paused') return this.resume();
+      if (this.state === 'clear' || this.state === 'wrecked') return this.carryOn();
       if (p.worldY < 120 && p.worldX > W - 260) return;
       this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false };
     });
     this.input.on('pointermove', p => {
       const t = this.touch;
-      if (!t || t.swiped || t.id !== p.id || this.state !== 'play') return;
+      if (!t || t.swiped || t.id !== p.id || (this.state !== 'play' && this.state !== 'garage')) return;
       const dx = p.worldX - t.x, dy = p.worldY - t.y;
-      if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy)) { t.swiped = true; this.steer(Math.sign(dx)); }
+      // an up or down swipe in the garage is only ever part of the code (see SECRETS)
+      if (this.state === 'garage' && Math.abs(dy) >= SWIPE && Math.abs(dy) > Math.abs(dx)) { t.swiped = true; return this.codeKey(dy < 0 ? 'U' : 'D'); }
+      if (Math.abs(dx) < SWIPE || Math.abs(dx) <= Math.abs(dy)) return;
+      t.swiped = true;
+      // in the garage a swipe across the car or the level moves to the next one, like turning a page
+      if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y < 476 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
+      this.steer(Math.sign(dx));
     });
     this.input.on('pointerup', p => {
       const t = this.touch; this.touch = null;
-      if (!t || t.swiped || t.id !== p.id || this.state !== 'play') return;
+      if (!t || t.swiped || t.id !== p.id) return;
       if (Math.hypot(p.worldX - t.x, p.worldY - t.y) >= SWIPE) return;   // an up or down drag is neither
+      // a tap on the car in the garage sounds the horn
+      if (this.state === 'garage') { if (t.y > 170 && t.y < 350 && Math.abs(t.x - CX) < 180) this.honk(); return; }
+      if (this.state !== 'play') return;
       this.steer(t.x < W / 2 ? -1 : 1);
     });
     this.input.on('pointerupoutside', () => { this.touch = null; });
@@ -1308,16 +2721,38 @@ class Drive extends Phaser.Scene {
     }
     this.input.keyboard.on('keydown', e => {
       const k = e.code;
-      if (this.state === 'title') { if (/Space|Enter|Arrow|Key[AD]/.test(k)) this.startRun(); return; }
-      if (k === 'KeyP' || k === 'Escape') return this.state === 'play' ? this.pause() : this.resume();
+      if (this.state === 'title') { if (/Space|Enter|Arrow|Key[AD]/.test(k)) this.toGarage(); return; }
+      if (this.state === 'garage') {
+        const d = { ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R' }[k];
+        if (d) this.codeKey(d);
+        if (k === 'KeyH') this.honk();
+        else if (k === 'ArrowLeft' || k === 'KeyA') this.pickLevel(-1);
+        else if (k === 'ArrowRight' || k === 'KeyD') this.pickLevel(1);
+        else if (k === 'ArrowUp' || k === 'KeyW') this.pickCar(-1);
+        else if (k === 'ArrowDown' || k === 'KeyS') this.pickCar(1);
+        else if (/Space|Enter/.test(k)) this.drive();
+        else if (k === 'Escape') this.toTitle();
+        else if (k === 'KeyM') { Music.toggle(); this.refreshMute(); }
+        else if (k === 'KeyC') this.toggleCrt();
+        return;
+      }
       if (k === 'KeyM') { Music.toggle(); return this.refreshMute(); }
       if (k === 'KeyC') return this.toggleCrt();
-      if (this.state === 'paused') { if (/Space|Enter/.test(k)) this.resume(); return; }
+      if (this.state === 'clear' || this.state === 'wrecked') {
+        if (/Space|Enter/.test(k)) this.carryOn();
+        else if (k === 'Escape' && this.time.now >= this.waitUntil) this.toGarage();
+        return;
+      }
+      if (k === 'KeyP' || k === 'Escape') return this.state === 'play' ? this.pause() : this.resume();
+      if (this.state === 'paused') { if (/Space|Enter/.test(k)) this.resume(); else if (k === 'KeyQ') this.toGarage(); return; }
       if (k === 'ArrowLeft' || k === 'KeyA') this.steer(-1);
       if (k === 'ArrowRight' || k === 'KeyD') this.steer(1);
     });
     const autoPause = () => { if (this.state === 'play') this.pause(); };
     document.addEventListener('visibilitychange', () => document.hidden && autoPause());
+    // Out of sight (the app sent to the background, or a hidden tab) the music stops on every screen,
+    // not only in a level, and comes back on return unless the game is paused, whose RESUME brings it.
+    document.addEventListener('visibilitychange', () => { if (document.hidden) Music.pause(); else if (this.state !== 'paused') Music.resume(); });
     window.addEventListener('blur', autoPause);
   }
   steer(dir) {
@@ -1336,39 +2771,164 @@ class Drive extends Phaser.Scene {
   }
 
   /* ---------- run flow ---------- */
-  startRun() {
-    this.hideOverlay(); Music.start(); Music.setIntensity(0);
-    this.objs.forEach(o => o.spr.destroy()); this.objs = [];
+  // a run from level n (the garage's pick), through the levels after it until the car is wrecked
+  // and quit, or the player goes back to the garage
+  startRun(n = 0) {
+    this.hideOverlay(); this.showGarage(false); Music.start(); Music.finish(false); Music.setIntensity(0); Music.release();
+    this.clearRoad(true);
     this.state = 'play'; this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
-    this.levelDist = 0; this.nextSpawn = this.dist + 12;
-    this.setLevel(0, true);
-    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT].forEach(o => o.setVisible(true));
+    this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
+    this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
+    this.newLevel();
+    this.setLevel(n, true);
+    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT, this.hud, this.car].forEach(o => o.setVisible(true));
+  }
+  // what every level starts with: a full shield and fresh stats. levelScore is what a retry goes back to.
+  newLevel() {
+    this.shield = SHIELD; this.refill = 0; this.levelScore = this.score;
+    this.stat = { hits: 0, tapes: 0, seen: 0, top: this.mult };
+  }
+  // take everything off the road, at once (a new run or a retry) or with a quick fade (a finish or a wreck)
+  clearRoad(now) {
+    this.keep = [];
+    this.objs.forEach(o => {
+      if (now) return o.spr.destroy();
+      o.knocked = true; o.done = true;
+      this.tweens.add({ targets: o.spr, alpha: 0, duration: 400, onComplete: () => { o.gone = true; } });
+    });
+    if (!now) return;
+    this.objs = [];
+    if (this.gate) { this.gate.spr.destroy(); this.gate = null; }
+  }
+  // a tap or Space on the results: on to the next level after a finish, the same level again after a wreck
+  carryOn() {
+    if (this.time.now < this.waitUntil) return;
+    this.state === 'clear' ? this.nextLevel() : this.retry();
+  }
+  // The car has driven under the FINISH gate: score the level, keep its best stars, and show the results
+  // while the car cruises on. Stars: 1 for finishing, 2 for one hit or none, 3 for no hits.
+  levelClear() {
+    this.state = 'clear'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
+    const st = this.stat, stars = st.hits === 0 ? 3 : st.hits === 1 ? 2 : 1, bonus = [0, 1000, 2500, 5000][stars], n = this.level;
+    this.score += bonus;
+    if (this.score > this.best) { this.best = this.score; store.set('nh_best', Math.floor(this.best)); }
+    // the level's own score (every level starts with no combo, so these compare fairly), its best,
+    // and anything the stars just unlocked
+    const lvScore = Math.floor(this.score - this.levelScore), prev = this.lvBest[n] || 0, before = this.totalStars(), first = !this.starsWon[n];
+    if (lvScore > prev) { this.lvBest[n] = lvScore; store.set('nh_lvbest', this.lvBest); }
+    if ((this.starsWon[n] || 0) < stars) { this.starsWon[n] = stars; store.set('nh_stars', this.starsWon); }
+    const after = this.totalStars(), news = [];
+    if (first && n + 1 < LEVELS.length) news.push('LEVEL ' + (n + 2) + ' UNLOCKED');
+    CARS.forEach(c => { if (before < c.stars && after >= c.stars) news.push('NEW CAR  ' + c.name); });
+    Music.finish(true);   // the song ends on its home chord, and the vamp plays under the results
+    this.clearRoad();
+    this.waitUntil = Infinity;
+    this.time.delayedCall(700, () => {
+      if (this.state !== 'clear') return;
+      const lines = [`HITS  ${st.hits}`, `TAPES  ${st.tapes} OF ${st.seen}`, `TOP COMBO  X${st.top}`, `BONUS  +${bonus.toLocaleString()}`, '',
+        `LEVEL SCORE  ${lvScore.toLocaleString()}`, lvScore > prev ? 'NEW BEST' : `BEST  ${prev.toLocaleString()}`, ...news];
+      this.showOverlay('LEVEL CLEAR', 'TAP TO DRIVE ON', lines.join('\n'));
+      this.titleT.setFontSize(32).setY(150); this.helpT.setY(480); this.subT.setY(680); this.bestT.setVisible(false); this.quitB.setVisible(true).setText('GARAGE').setY(756);
+      this.starI.forEach((im, k) => {
+        im.setTexture('starO').setScale(1).setVisible(true);
+        if (k < stars) this.time.delayedCall(250 + k * 260, () => {
+          im.setTexture('star').setScale(1.6); Music.sfx('tape');
+          this.tweens.add({ targets: im, scale: 1, duration: 260, ease: 'Back.easeOut' });
+        });
+      });
+      this.waitUntil = this.time.now + 500 + stars * 260;
+    });
+  }
+  nextLevel() {
+    this.hideOverlay();
+    this.state = 'play'; this.levelDist = 0; this.hitSlow = 1; this.invuln = 0; this.combo = 0; this.mult = 1; Music.setIntensity(0);
+    this.newLevel();
+    this.setLevel(this.level + 1);   // fades over, deals the next song and leaves a short gap before the first row
+  }
+  // The last segment of the shield is gone. The car spins out and slides to a stop, the band sinks
+  // under the muffle, the road clears, and the screen offers the same level again.
+  wreck() {
+    this.state = 'wrecked'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
+    this.combo = 0; this.mult = 1; Music.setIntensity(0); Music.sfx('wreck');
+    this.cameras.main.shake(420, 0.016); this.cameras.main.flash(260, 255, 40, 90);
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    (this.yawTimers || []).forEach(t => t.remove(false));
+    this.yawTimers = [[0, 2], [100, 2], [200, 1], [320, -1], [440, -2], [580, -2], [720, -1], [880, 0]].map(([ms, k]) =>
+      this.time.delayedCall(ms, () => { this.yawI = k * dir + 2; }));
+    this.tweens.killTweensOf(this);
+    this.tweens.add({ targets: this, carX: this.carX + dir * 50, duration: 700, ease: 'Quad.easeOut' });
+    this.smokeUntil = this.time.now + 900; this.smokeDir = dir;
+    this.clearRoad();
+    this.waitUntil = Infinity;
+    const pct = Math.min(99, Math.floor(this.levelDist / LEVEL_LEN * 100));
+    this.time.delayedCall(1100, () => {
+      if (this.state !== 'wrecked') return;
+      this.showOverlay('WRECKED', 'TAP TO RETRY', `LEVEL ${this.level + 1}  ${this.theme.name}\n${pct}% OF THE WAY THERE`);
+      this.helpT.setY(300); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(640);
+      this.waitUntil = this.time.now + 400;
+    });
+  }
+  // the same level from its start, with a full shield and the score it had when the level began
+  retry() {
+    this.hideOverlay(); Music.release();
+    this.clearRoad(true);
+    this.state = 'play'; this.score = this.levelScore; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
+    this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
+    this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
+    this.newLevel();
+    this.showBanner('LEVEL ' + (this.level + 1) + '\n' + this.theme.name, 'TRY AGAIN');
+  }
+  // Out of a run (from the pause menu, a wreck or the results) or in from the title. The song ends
+  // softly into the vamp, the road clears and the car waits side on in the garage.
+  toGarage() {
+    if (this.state === 'paused') { this.tweens.resumeAll(); Music.resume(); }
+    this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.lounge();
+    this.clearRoad(true);
+    this.state = 'garage'; this.touch = null; this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
+    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT, this.hud, this.car].forEach(o => o.setVisible(false));
+    this.tweens.killTweensOf([this.banner, this.trackT]); this.banner.setAlpha(0); this.trackT.setAlpha(0);
+    this.dim.setVisible(true); this.showGarage(true); this.refreshGarage();
+  }
+  toTitle() {
+    this.hideOverlay(); this.showGarage(false);
+    this.state = 'title'; this.car.setVisible(true);
+    this.dim.setVisible(true); this.logo.setVisible(true);
+    this.subT.setVisible(true).setText('TAP TO START').setY(520); this.helpT.setVisible(true).setText(HELP).setY(626);
+    this.refreshBest(); this.bestT.setVisible(true);
   }
   pause() {
     this.state = 'paused'; Music.pause(); this.tweens.pauseAll();
     this.showOverlay('PAUSED', 'TAP TO RESUME', 'Score  ' + Math.floor(this.score).toLocaleString());
-    this.titleT.setFontSize(48);
+    this.titleT.setFontSize(48); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(700);
   }
   resume() {
     if (this.state !== 'paused') return;
     this.hideOverlay(); this.titleT.setFontSize(48); this.tweens.resumeAll();
     this.state = 'play'; Music.resume();
   }
+  // Show theme i: build its textures if this is the first time, swap every themed image (live scenery
+  // included) over to them, and drop the textures of the theme it replaces.
+  applyTheme(i) {
+    const L = LEVELS[i], was = this.themeI;
+    themeArt(this, i);
+    this.theme = L; this.themeI = i;
+    this.sky.setTexture('sky' + i); this.orb.setTexture('orb' + i); this.mtn.setTexture('mtn' + i);
+    this.city.setTexture('city' + i); this.glow.setTexture('glow' + i); this.refl.setTexture('refl' + i);
+    const [oy, os] = ORB[L.kind];
+    this.orb.y = HY + (L.orbY ?? oy); this.orbBase = L.orbS ?? os; this.orb.setScale(this.orbBase);
+    this.palms.forEach(p => p.spr.setTexture(p.kind + i));
+    if (was !== i) dropTheme(this, was);
+  }
   setLevel(n, instant) {
-    this.level = n; const L = LEVELS[n % LEVELS.length];
+    this.level = n; this.ramp = ramp(n); const i = n % LEVELS.length, L = LEVELS[i];
+    const news = n === TRUCK_FROM ? '\nNEW  TRUCKS' : n === CUT_FROM ? '\nNEW  CARS CUT IN' : '';
     const apply = () => {
-      this.theme = L; const i = n % LEVELS.length;
-      this.sky.setTexture('sky' + i); this.orb.setTexture('orb' + i); this.mtn.setTexture('mtn' + i);
-      this.city.setTexture('city' + i); this.glow.setTexture('glow' + i);
-      this.orb.y = L.kind === 'moon' ? HY - 125 : HY - 40;
-      this.orbBase = L.kind === 'moon' ? 0.62 : 1; this.orb.setScale(this.orbBase); this.refl.setTexture('refl' + i);
-      this.palms.forEach(p => p.spr.setTexture(p.kind + i));
-      this.stars = L.stars;
+      this.applyTheme(i);
       this.lvlT.setText('LEVEL ' + (n + 1) + '  ' + L.name);
-      Music.setTrack(Music.pick(i));
-      this.banner.setText('LEVEL ' + (n + 1) + '\n' + L.name).setAlpha(0);
-      this.trackT.setText('NOW PLAYING  ' + Music.title).setAlpha(0);
-      this.tweens.add({ targets: [this.banner, this.trackT], alpha: 1, duration: 500, hold: 1400, yoyo: true });
+      const f = this.secrets, k = this.secretNext || (f.length && Math.random() < SECRETS.chance ? f[Math.floor(Math.random() * f.length)] : 0);
+      this.secretNext = 0;
+      Music.setTrack(k ? Music.secret(k) : Music.pick(i));
+      this.showBanner('LEVEL ' + (n + 1) + '\n' + L.name, 'NOW PLAYING  ' + Music.title + (k ? '\nSECRET TRACK' : '') + news);
     };
     if (instant) return apply();
     this.nextSpawn = this.dist + 16;   // short breather between levels
@@ -1398,33 +2958,53 @@ class Drive extends Phaser.Scene {
   // Each hazard picks its type first and then the first lane that fits() it, so the mix of cones, cars
   // and barriers stays the same even though cars block their lane for anything spawned behind them.
   spawnRow() {
-    if (this.dist > this.worksEnd && this.levelDist > 40 && Math.random() < 0.06 + Math.min(this.level, 4) * 0.01 && this.spawnWorks()) return;
+    this.keep = this.keep.filter(k => k.b > this.dist);
+    const R = this.ramp;
+    if (this.dist > this.worksEnd && this.levelDist > 40 && this.levelDist < LEVEL_LEN - LAST_CAR && Math.random() < R.works && this.spawnWorks()) return;
     const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2]), used = [];
-    const n = Math.random() < Math.min(0.38, 0.06 + this.level * 0.08) ? 2 : 1;
+    const n = Math.random() < R.two ? 2 : 1;
     for (let k = 0; k < n; k++) {
-      const r = Math.random(), car = r >= 0.42 && r < 0.85, c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
+      const r = Math.random(), car = r >= 0.42 && r < 0.85 && this.levelDist < LEVEL_LEN - LAST_CAR;
+      // a truck closes so slowly that one spawned late would still be ahead at the gate
+      let truck = car && Math.random() < R.truck, c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
+      if (truck) { const ct = Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]); if (this.levelDist + (ZFAR - ZCAR) / ct < LEVEL_LEN - 12) c = ct; else truck = false; }
       const li = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR, c, null, true));
       if (li === undefined) continue;
       used.push(li);
-      if (car) this.addCar(Phaser.Utils.Array.GetRandom(Object.keys(TRAFFIC)), li, ZFAR, c);
+      if (car) {
+        const o = this.addCar(Phaser.Utils.Array.GetRandom(Object.keys(truck ? TRUCKS : TRAFFIC)), li, ZFAR, c);
+        if (truck) o.moved = true;   // trucks keep to their lane
+        else if (Math.random() < R.cut) o.cut = true;
+      }
       else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1);
     }
     const tl = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR + 3, 1, null, false));
-    if (tl !== undefined && Math.random() < 0.5) this.addObj('tape', LANES[tl], ZFAR + 3, 'tape', 1.15);
+    if (tl !== undefined && Math.random() < 0.5) {
+      const gold = this.level >= SECRETS.goldFrom && Math.random() < SECRETS.gold;
+      this.addObj(gold ? 'tapeG' : 'tape', LANES[tl], ZFAR + 3, 'tape', TAPE).gold = gold;
+    }
   }
   // Roadworks: one lane closed for a stretch of 15 to 23 units, an arrow board pointing to the open side
   // and then a line of cones down the lane. Usually a side lane, as on a real road. Every piece must
-  // fit(), so a closure never meets a car in its lane and never leaves the other two lanes both blocked;
-  // rows that spawn while it is on screen get one hazard at most for the same reason.
+  // fit(), so a closure never meets a car in its lane. The lane the arrow points to stays clear of
+  // hazards from 5 units before the board reaches the car until 3 after the last cone (this.keep, which
+  // fits() honours), so following the arrow is always safe. A middle closure keeps both sides clear,
+  // because its line of cones cuts each side off from the other. Things already on the road count too:
+  // a lane is only closed if what it would keep clear is clear. Tapes may still come down a kept lane.
   spawnWorks() {
     const sides = Phaser.Utils.Array.Shuffle([0, 2]), order = Math.random() < 0.75 ? sides.concat(1) : [1].concat(sides);
     const zs = [ZFAR], n = Phaser.Math.Between(9, 14);
     for (let k = 0; k < n; k++) zs.push(ZFAR + 1.4 + k * 1.6);
-    const li = order.find(l => zs.every(z => this.fits(l, z, 1, null, true)));
+    const a = this.dist + ZFAR - ZCAR - 5, b = this.dist + zs[zs.length - 1] - ZCAR + 3;
+    const kept = l => l === 1 ? [0, 2] : [1];
+    const clear = l => this.objs.every(o => o.knocked || o.done || o.type !== 'hazard' || !(o.li === l || (o.lc && o.lc.li === l))
+      || (t => t <= a || t >= b)(this.dist + (o.z - ZCAR) / o.c));
+    const li = order.find(l => zs.every(z => this.fits(l, z, 1, null, true)) && kept(l).every(clear));
     if (li === undefined) return false;
     const dir = li === 0 ? 1 : li === 2 ? -1 : (Math.random() < 0.5 ? 1 : -1);
     this.addObj(dir > 0 ? 'arrowR' : 'arrowL', LANES[li], ZFAR, 'hazard', 1.5).works = dir;
     zs.slice(1).forEach(z => this.addObj('cone', LANES[li], z, 'hazard', 1.2));
+    kept(li).forEach(k => this.keep.push({ li: k, a, b }));
     this.worksEnd = this.dist + zs[zs.length - 1] - ZFAR + 60;   // the next closure comes no sooner than this
     return true;
   }
@@ -1432,9 +3012,10 @@ class Drive extends Phaser.Scene {
   // the road? Every depth falls linearly with distance driven, so checking the gap now and when the
   // first of the pair reaches the player is enough. Refused: coming within GAP of anything in the same
   // lane, or passing through it (a car driving into a cone ahead of it), and, for hazards, all three
-  // lanes reaching the player within WALL of each other.
+  // lanes reaching the player within WALL of each other, or reaching it in a lane roadworks keep clear.
   fits(li, z, c, self, hazard) {
-    const arr = (z - ZCAR) / c, lanes = new Set([li]);
+    const arr = (z - ZCAR) / c, lanes = new Set([li]), at = this.dist + arr;
+    if (hazard && this.keep.some(k => k.li === li && at > k.a && at < k.b)) return false;
     for (const o of this.objs) {
       if (o === self || o.knocked || o.done || o.li < 0) continue;
       const oa = (o.z - ZCAR) / o.c;
@@ -1447,10 +3028,9 @@ class Drive extends Phaser.Scene {
     return lanes.size < 3;
   }
   // at most once per car, only out in the distance, and only into a lane that fits(), so a car never
-  // cuts in close to the player. The move is driven by depth, not time (see update), so fits() can
+  // cuts in close to the player. A cutter aims for the player's lane; the others pick one at random. The move is driven by depth, not time (see update), so fits() can
   // predict it.
-  changeLane(o) {
-    const to = o.li === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1;
+  changeLane(o, to = o.li === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1) {
     if (!this.fits(to, o.z, o.c, o, true)) return;
     o.lc = { li: o.li, x0: o.X, z0: o.z, dir: Math.sign(to - o.li) }; o.li = to; o.moved = true;
   }
@@ -1469,7 +3049,7 @@ class Drive extends Phaser.Scene {
     o.spr.x = CX + (o.X + o.kx) * s;
     o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift - o.dy;
     if (!o.knocked) {
-      o.spr.setScale(o.base * s).setDepth(1000 - o.z * 10);
+      o.spr.setScale(o.base * s * (o.type === 'tape' && !o.knocked ? 1 + 0.07 * this.pulse : 1)).setDepth(1000 - o.z * 10);
       o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
     }
     this.dress(o);
@@ -1479,7 +3059,7 @@ class Drive extends Phaser.Scene {
   // the plainest sign a car is moving. They run along the lane at light height and fade out over the
   // last 40% of the car's depth, which keeps their length on screen about the same at any distance.
   // Each is a wide dim red glow under a narrow hot core. While changing lanes, the light on that side
-  // blinks amber.
+  // blinks amber; a cutter blinks faster, starting a little before it moves.
   carFx(o, s) {
     const g = o.fx.clear();
     if (o.knocked) return;
@@ -1493,8 +3073,9 @@ class Drive extends Phaser.Scene {
         g.lineStyle(Math.max(2, 6 / z0), 0xff8a96, f * 0.9).lineBetween(x0, y0, x1, y1);
       }
     });
-    if (o.lc && Math.floor(this.time.now / 200) % 2) {
-      const [lx, ly] = lamps[o.lc.dir > 0 ? 1 : 0];
+    const sig = o.lc ? o.lc.dir : o.sig ? o.sig.dir : 0;
+    if (sig && Math.floor(this.time.now / (o.cut ? 150 : 200)) % 2) {
+      const [lx, ly] = lamps[sig > 0 ? 1 : 0];
       g.fillStyle(0xffa000, a).fillRect(o.spr.x + lx * b * s - 3, o.spr.y + ly * b * s - 3, 6, 6);
     }
   }
@@ -1509,7 +3090,7 @@ class Drive extends Phaser.Scene {
     });
   }
   updatePalms(speed, dt) {
-    const li = this.level % LEVELS.length, far = this.dist + ZFAR, R = Math.random;
+    const li = this.themeI, far = this.dist + ZFAR, R = Math.random;
     // Palms come in groves of one to four with uneven gaps between them, and each side of the road
     // keeps its own schedule so the two sides never mirror. Inside a grove the trees stagger in depth
     // and in distance from the road, and each one is a random shape and size.
@@ -1553,10 +3134,11 @@ class Drive extends Phaser.Scene {
 
   /* ---------- collisions ---------- */
   hit(o) {
+    let wrecked = false;
     if (this.invuln <= 0) {
+      this.stat.hits++; this.shield--; wrecked = this.shield <= 0;
       this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1; Music.setIntensity(0);
-      this.cameras.main.shake(200, 0.009);
-      Music.sfx('hit');
+      if (!wrecked) { this.cameras.main.shake(200, 0.009); Music.sfx('hit'); }
     }
     // the car shoves what it hits ahead of it, so the object stops closing in (see update)
     // and is thrown up and out to the side while it spins and fades. While the car is still
@@ -1566,6 +3148,7 @@ class Drive extends Phaser.Scene {
     const side = o.X >= this.carX ? 1 : -1, car = !!o.car;
     this.tweens.add({ targets: o, lift: car ? 30 : 170, kx: side * (car ? 150 : 120), duration: 520, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
     this.tweens.add({ targets: o.spr, angle: side * (car ? 20 : 300), alpha: 0, duration: 520, ease: 'Quad.easeIn' });
+    if (wrecked) this.wreck();
   }
   knock(o, depth) {
     o.knocked = true;
@@ -1574,12 +3157,20 @@ class Drive extends Phaser.Scene {
   }
   collect(o) {
     this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / 4)); Music.setIntensity(this.mult - 1);
-    const pts = 100 * this.mult; this.score += pts;
+    const pts = (o.gold ? 1000 : 100) * this.mult; this.score += pts;
+    if (o.gold) this.secretFound(2, false);
+    this.stat.tapes++; this.stat.top = Math.max(this.stat.top, this.mult);
+    // a damaged shield counts tapes toward a repair; tapes taken with the shield full do not bank
+    if (this.shield < SHIELD && ++this.refill >= REFILL) {
+      this.refill = 0; this.shield++;
+      const r = this.txt(16 + (this.shield - 1) * 32 + 12, 82, '+1', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 1);
+      this.tweens.add({ targets: r, y: r.y - 30, alpha: 0, duration: 800, onComplete: () => r.destroy() });
+    }
     Music.sfx('tape');
     this.knock(o, this.car.depth + 0.5);
     this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 300 });
     this.tweens.add({ targets: o, lift: 50, duration: 300, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
-    const t = this.txt(o.spr.x, o.spr.y - 60, '+' + pts, 32, '#00f0ff', '#003a6a').setOrigin(0.5);
+    const t = this.txt(o.spr.x, o.spr.y - 60, '+' + pts, 32, o.gold ? '#ffd23c' : '#00f0ff', o.gold ? '#6a3a00' : '#003a6a').setOrigin(0.5);
     this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.destroy() });
   }
 
@@ -1629,17 +3220,22 @@ class Drive extends Phaser.Scene {
     if (this.state === 'paused') return;
     const dt = Math.min(delta / 1000, 0.05);
     const playing = this.state === 'play';
-    const lv = Math.min(this.level, 8);
-    const base = playing ? 7 + lv * 0.45 + (this.levelDist / LEVEL_LEN) * 0.8 : 4.5;
+    const base = playing ? this.ramp.speed + (this.levelDist / LEVEL_LEN) * 0.8 : this.state === 'wrecked' ? 0 : 4.5;
     this.hitSlow = Math.min(1, this.hitSlow + dt * 0.55);
-    const speed = base * this.hitSlow;
+    // While playing, speed follows the road and a hit's slowdown at once, but picks up over about a second
+    // from well below (a new level, a retry). Otherwise it eases to a cruise, or to a stop after a wreck.
+    const target = base * this.hitSlow;
+    this.v += (target - this.v) * Math.min(1, dt * (playing ? (this.v < target - 1.5 ? 2.5 : 30) : 1.6));
+    const speed = this.v;
     this.dist += speed * dt;
 
     if (playing) {
       this.levelDist += speed * dt;
       this.score += speed * dt * 3 * this.mult;
-      if (this.dist >= this.nextSpawn) { this.spawnRow(); this.nextSpawn = this.dist + Math.max(6.2, 10.5 - lv * 0.7); }
-      if (this.levelDist >= LEVEL_LEN) { this.levelDist = 0; this.setLevel(this.level + 1); }
+      if (this.dist >= this.nextSpawn) { if (this.levelDist < LEVEL_LEN - LAST_ROW) this.spawnRow(); this.nextSpawn = this.dist + this.ramp.gap; }
+      // the gate goes up where it will reach the car just as the level's distance runs out
+      if (!this.gate && this.levelDist >= LEVEL_LEN - (ZFAR - ZCAR))
+        this.gate = { spr: this.add.image(0, 0, 'gate').setOrigin(0.5, 1), z: ZCAR + LEVEL_LEN - this.levelDist };
       if (this.invuln > 0) { this.invuln -= dt; this.car.setAlpha(this.invuln > 0 && Math.floor(this.invuln * 12) % 2 ? 0.35 : 1); }
       if (this.score > this.best) { this.best = this.score; if (Math.floor(time / 1000) !== this.lastSave) { this.lastSave = Math.floor(time / 1000); store.set('nh_best', Math.floor(this.best)); } }
     }
@@ -1652,21 +3248,35 @@ class Drive extends Phaser.Scene {
           const t = Math.min(1, (o.lc.z0 - o.z) / LCZ);
           o.X = o.lc.x0 + (LANES[o.li] - o.lc.x0) * t * t * (3 - 2 * t);
           if (t >= 1) o.lc = null;
-        } else if (playing && !o.moved && o.z > 15 && o.z < ZFAR - 1 && Math.random() < dt * 0.7) this.changeLane(o);
+        } else if (o.sig) {
+          // a cutter signals for 2.5 depth units, then pulls over if the lane still fits (done by z 13.5)
+          if (o.z <= o.sig.z) { const to = o.li + o.sig.dir; o.sig = null; o.moved = true; this.changeLane(o, to); }
+        } else if (playing && !o.moved) {
+          if (o.cut) { if (o.z < 24 && o.z > 20 && this.lane !== o.li) o.sig = { dir: Math.sign(this.lane - o.li), z: o.z - 2.5 }; }
+          else if (o.z > 15 && o.z < ZFAR - 1 && Math.random() < dt * 0.7) this.changeLane(o);
+        }
       }
+      // state, not playing: a hit earlier in this loop may have wrecked the car
       if (!o.done && o.z <= ZCAR + 0.08) {
         o.done = true;
-        if (Math.abs(o.X - this.carX) < 140 && playing) o.type === 'tape' ? this.collect(o) : this.hit(o);
+        if (this.state === 'play' && o.type === 'tape') this.stat.seen++;
+        if (Math.abs(o.X - this.carX) < 140 && this.state === 'play') o.type === 'tape' ? this.collect(o) : this.hit(o);
       }
       if (o.gone || o.z < 0.5) { o.spr.destroy(); return false; }
       this.place(o); return true;
     });
     this.updatePalms(speed, dt);
+    if (this.gate) {
+      const gt = this.gate; gt.z -= speed * dt;
+      if (this.state === 'play' && gt.z <= ZCAR + 0.08) this.levelClear();
+      if (gt.z < 0.45) { gt.spr.destroy(); this.gate = null; }
+      else { const s = 1 / gt.z; gt.spr.setPosition(CX, HY + D * s).setScale(s).setDepth(1000 - gt.z * 10).setAlpha(Phaser.Math.Clamp((ZFAR + 3 - gt.z) / 6, 0, 1)); }
+    }
 
     // car + scenery motion
     const bounce = Math.sin(time / 90) * 1.2 * (speed / 8);
     this.car.x = CX + this.carX * SCAR;
-    const pv = this.carX < -60 ? 'L' : this.carX > 60 ? 'R' : 'C', pk = 'pc' + this.yawI + pv;
+    const pv = this.carX < -60 ? 'L' : this.carX > 60 ? 'R' : 'C', pk = this.carKey + this.yawI + pv;
     if (this.car.texture.key !== pk) this.car.setTexture(pk); this.car.y = CAR_Y + bounce;
     // beat pulse from the music clock (falls back to the song's tempo if audio is off or not started)
     const bt = Music.muted ? null : Music.beat();
@@ -1684,10 +3294,10 @@ class Drive extends Phaser.Scene {
 
     // exhaust flames flicker, flaring up during a drift
     const flare = this.smokeUntil > this.time.now ? 1.5 : 1, pipes = PIPES[pk];
-    this.flames.forEach((f, i) => f.setPosition(this.car.x + pipes[i][0], this.car.y + pipes[i][1])
+    this.flames.forEach((f, i) => f.setPosition(this.car.x + pipes[i][0], this.car.y + pipes[i][1]).setVisible(this.car.visible)
       .setAlpha(this.car.alpha < 1 ? 0.3 : 1).setScale(0.85 + Math.random() * 0.2, (0.55 + Math.random() * 0.5) * flare));
     // tire smoke while drifting
-    if (this.smokeUntil > this.time.now && time - (this.lastPuff || 0) > 40) {
+    if (this.smokeUntil > this.time.now && time - (this.lastPuff || 0) > 40 && this.car.visible) {
       this.lastPuff = time;
       [-1, 1].forEach(side => {
         const p = this.add.image(this.car.x + side * 64, this.car.y - 8, 'puff').setDepth(this.car.depth + 1).setAlpha(0.9).setScale(0.9);
@@ -1695,7 +3305,8 @@ class Drive extends Phaser.Scene {
       });
     }
 
-    if (playing) {
+    if (this.state !== 'title' && this.state !== 'garage') {
+      this.drawHud();
       this.scoreT.setText(Math.floor(this.score).toLocaleString());
       this.multT.setText(this.mult > 1 ? 'X' + this.mult + ' COMBO' : '');
       this.mphT.setText(Math.round(speed * 12) + ' MPH');

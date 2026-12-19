@@ -6,6 +6,9 @@
 //   node music.cjs            every song, combo layers off
 //   node music.cjs 3          the same with the combo layers at full (intensity 3)
 //   node music.cjs 0 5,9-11   only songs 5 and 9 to 11 (numbered as in the printout)
+//   node music.cjs end        level changes instead: each song's final chorus, its last chord,
+//                             the vamp, then a song from the next level's pool from its intro
+//                             (tests/shots/end-N.wav and ends.png); takes a song list too
 //
 // Uses the same Chromium and Phaser routing as playtest.cjs (CHROME_PATH works here too).
 const http = require('http'), fs = require('fs'), path = require('path');
@@ -13,7 +16,7 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..'), SHOTS = path.join(__dirname, 'shots');
 const PHASER = path.join(__dirname, 'node_modules/phaser/dist/phaser.min.js');
-const LEVEL = +(process.argv[2] || 0);
+const END = process.argv[2] === 'end', LEVEL = END ? 0 : +(process.argv[2] || 0);
 const FORM = [['intro', 4], ['verse', 8], ['chorus', 8], ['breakdown', 4], ['final chorus', 8]];
 
 (async () => {
@@ -38,9 +41,16 @@ const FORM = [['intro', 4], ['verse', 8], ['chorus', 8], ['breakdown', 4], ['fin
   let bad = 0;
   for (const [row, n] of pick.entries()) {
     const t0 = Date.now();
-    const r = await page.evaluate(async ([n, level, row, rows, name]) => {
-      const { buffer, bars, bpm } = await window.__music.render(n, level);
+    // in end mode, the next song comes from the next level theme's pool, a different one per row
+    const pool = SONGS.map((S, i) => [S, i]).filter(([S]) => S.level === (SONGS[n].level + 1) % 25), m = END ? pool[n % pool.length][1] : null;
+    const name = END ? `${SONGS[n].name} to ${SONGS[m].name}` : SONGS[n].name;
+    const r = await page.evaluate(async ([n, level, row, rows, name, m, form]) => {
+      const out = m === null ? await window.__music.render(n, level) : await window.__music.renderEnd(n, m);
+      const { buffer, bpm } = out;
       const L = buffer.getChannelData(0), R = buffer.getChannelData(1), sr = buffer.sampleRate, barLen = 240 / bpm * sr;
+      // marks: [name, seconds] where each part starts; bars counted in the first song's tempo
+      let at = 0; const marks = out.marks || form.map(([nm, nb]) => { const x = [nm, 0.05 + at * 240 / bpm]; at += nb; return x; });
+      const bars = out.bars || Math.round((out.stop - 0.05) * sr / barLen);
       // per-bar loudness (RMS) and peak
       const rms = []; let peak = 0, nan = 0;
       for (let b = 0; b < bars; b++) {
@@ -82,8 +92,8 @@ const FORM = [['intro', 4], ['verse', 8], ['chorus', 8], ['breakdown', 4], ['fin
       g.fillStyle = '#000'; g.fillRect(0, top - 22, W + 90, H + 34); g.putImageData(img, 80, top);
       g.fillStyle = '#ddd'; g.font = '14px monospace'; g.fillText(`${n + 1} ${name}  ${bpm} BPM`, 4, top - 6);
       [100, 1000, 10000].forEach(fq => { const y = top + (H - 1) * (1 - Math.log(fq / 30) / Math.log(11000 / 30)); g.fillText(fq >= 1000 ? fq / 1000 + 'k' : fq, 30, y + 4); g.fillRect(74, y, 6, 1); });
-      let at = 0; [['intro', 4], ['verse', 8], ['chorus', 8], ['break', 4], ['final', 8]].forEach(([nm, nb]) => {
-        const x = 80 + Math.round((0.05 * sr + at * barLen) / hop); g.fillStyle = '#7ef'; g.fillRect(x, top - 4, 1, H + 4); if (at) g.fillText(nm, x + 4, top - 6); at += nb; });   // no 'intro' label: the song name sits there
+      marks.forEach(([nm, sec], i) => {
+        const x = 80 + Math.round(sec * sr / hop); g.fillStyle = '#7ef'; g.fillRect(x, top - 4, 1, H + 4); if (i) g.fillText(nm.replace('final chorus', 'final').replace('breakdown', 'break'), x + 4, top - 6); });   // no first label: the name sits there
       const sheet = row === rows - 1 ? cv.toDataURL('image/png').split(',')[1] : null;
 
       // 16-bit stereo WAV
@@ -94,21 +104,22 @@ const FORM = [['intro', 4], ['verse', 8], ['chorus', 8], ['breakdown', 4], ['fin
       str(36, 'data'); v.setUint32(40, len * 4, true);
       for (let i = 0; i < len; i++) [L[i], R[i]].forEach((x, c) => v.setInt16(44 + i * 4 + c * 2, Math.max(-1, Math.min(1, x || 0)) * 32767, true));
       let bin = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-      return { wav: btoa(bin), rms, bands, sheet, peak, nan, bpm, secs: len / sr };
-    }, [n, LEVEL, row, pick.length, SONGS[n].name]);
-    const file = path.join(SHOTS, `song-${n + 1}${LEVEL ? '-layers' : ''}.wav`);
+      const parts = marks.map(([nm, sec], i) => [nm, (i + 1 < marks.length ? Math.round((marks[i + 1][1] - 0.05) * sr / barLen) : bars) - Math.round((sec - 0.05) * sr / barLen)]);
+      return { wav: btoa(bin), rms, bands, sheet, peak, nan, bpm, secs: len / sr, parts };
+    }, [n, LEVEL, row, pick.length, name, m, FORM]);
+    const file = path.join(SHOTS, END ? `end-${n + 1}.wav` : `song-${n + 1}${LEVEL ? '-layers' : ''}.wav`);
     fs.writeFileSync(file, Buffer.from(r.wav, 'base64'));
     const db = x => (20 * Math.log10(x || 1e-9)).toFixed(1).padStart(6);
-    console.log(`\n${n + 1} ${SONGS[n].name}  level ${SONGS[n].level + 1}  ${r.bpm} BPM  ${r.secs.toFixed(1)} s  peak ${r.peak.toFixed(3)}  rendered in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-    if (!row) console.log('   (bands: dB of the mean FFT energy in 30-120 Hz, 120-500, 500-2k, 2k-6k, 6k-11k)');
+    console.log(`\n${n + 1} ${name}  level ${SONGS[n].level + 1}  ${r.bpm} BPM  ${r.secs.toFixed(1)} s  peak ${r.peak.toFixed(3)}  rendered in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    if (!row) console.log('   (bands: dB of the mean FFT energy in 30-120 Hz, 120-500, 500-2k, 2k-6k, 6k-11k)' + (END ? '; bars in the first song\'s tempo' : ''));
     let b = 0;
-    for (const [name, bars] of FORM) {
+    for (const [name, bars] of r.parts) {
       const part = r.rms.slice(b, b + bars), avg = Math.sqrt(part.reduce((a, x) => a + x * x, 0) / bars);
       const bd = [0, 1, 2, 3, 4].map(j => { let e = 0, c = 0; r.bands.slice(b, b + bars).forEach(v => { e += v[j]; c += v[5]; }); return (10 * Math.log10(e / c + 1e-12)).toFixed(0).padStart(4); });
       console.log(`   ${name.padEnd(13)} bars ${String(b + 1).padStart(2)}-${String(b + bars).padEnd(2)}  RMS ${db(avg)} dB  bands ${bd.join('')}   bars: ${part.map(x => db(x).trim()).join(' ')}`);
       b += bars;
     }
-    if (r.sheet) fs.writeFileSync(path.join(SHOTS, `songs${LEVEL ? '-layers' : ''}.png`), Buffer.from(r.sheet, 'base64'));
+    if (r.sheet) fs.writeFileSync(path.join(SHOTS, END ? 'ends.png' : `songs${LEVEL ? '-layers' : ''}.png`), Buffer.from(r.sheet, 'base64'));
     if (r.nan) { console.log('   NaN samples:', r.nan); bad++; }
     if (r.peak > 0.999) { console.log('   clipping'); bad++; }
     if (Math.min(...r.rms) < 1e-3) { console.log('   a silent bar'); bad++; }

@@ -5,12 +5,15 @@
 //
 // Serves the project root on a local port, routes the Phaser CDN request to the
 // copy in tests/node_modules (so it runs offline), then:
-//   1. checks the title screen renders,
-//   2. starts a run and drifts both ways,
-//   3. jumps through all four levels,
+//   1. checks the title screen and the garage render, and drives from the garage,
+//   2. drifts both ways,
+//   3. shows all 25 themes on one sheet (themes.png),
 //   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
-//   5. freezes a lineup of every hazard type at several depths, then a roadworks closure,
-//   6. dumps every car sprite frame and the scenery to sheets,
+//   5. freezes a lineup of every hazard type at several depths (trucks and a signalling cutter
+//      included), then a roadworks closure,
+//   6. drives up to the finish gate, shows the results, then wrecks the car and retries,
+//   7. dumps every car and truck sprite frame, the garage's side views and every theme's
+//      scenery to sheets,
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
 
@@ -53,27 +56,50 @@ function serve() {
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOTS, '0-title.png') });
 
+  // the title tap opens the garage (a fresh profile: level 1 and the first car), then DRIVE
   await page.mouse.click(270, 500);
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(700);
+  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'garage') throw new Error('the title tap did not open the garage');
+  await page.screenshot({ path: path.join(SHOTS, '1-garage.png') });
+  await page.mouse.click(270, 800);
+  await page.waitForTimeout(300);
+  // nobody steers here, so the shield is made unbreakable until the wreck test below
+  await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
+  await page.waitForTimeout(2200);
   await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(100);
-  await page.screenshot({ path: path.join(SHOTS, '1-drift-left.png') });
+  await page.screenshot({ path: path.join(SHOTS, '2-drift-left.png') });
   await page.waitForTimeout(900);
   await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(100);
-  await page.screenshot({ path: path.join(SHOTS, '2-drift-right.png') });
+  await page.screenshot({ path: path.join(SHOTS, '3-drift-right.png') });
 
-  for (const lv of [1, 2, 3]) {
+  // every theme, a second into it, on one sheet of 5 x 5 (each at 40%)
+  const themeShots = [];
+  for (let lv = 0; lv < 25; lv++) {
     await page.evaluate(n => window.__game.scene.keys.drive.setLevel(n, true), lv);
-    await page.waitForTimeout(2500);
-    await page.screenshot({ path: path.join(SHOTS, `${lv + 2}-level${lv + 1}.png`) });
+    await page.waitForTimeout(1000);
+    themeShots.push((await page.screenshot()).toString('base64'));
   }
+  const themes = await page.evaluate(async shots => {
+    const cw = 216, ch = 384, cv = document.createElement('canvas'); cv.width = cw * 5; cv.height = ch * 5;
+    const c = cv.getContext('2d');
+    for (let i = 0; i < shots.length; i++) {
+      const im = new Image(); im.src = 'data:image/png;base64,' + shots[i]; await im.decode();
+      c.drawImage(im, (i % 5) * cw, Math.floor(i / 5) * ch, cw, ch);
+    }
+    return cv.toDataURL();
+  }, themeShots);
+  fs.writeFileSync(path.join(SHOTS, '4-themes.png'), Buffer.from(themes.split(',')[1], 'base64'));
+  await page.evaluate(() => window.__game.scene.keys.drive.setLevel(2, true));
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: path.join(SHOTS, '5-level3.png') });
 
   // a cone and then a tape dropped just ahead of the car in its own lane, caught mid-animation
   // (random spawns are cleared and held off, and earlier score popups left to fade, so nothing else lands in the shot)
   await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.nextSpawn = Infinity; });
   await page.waitForTimeout(1000);
-  for (const [name, key, type, base] of [['6-hit', 'cone', 'hazard', 1.2], ['7-pickup', 'tape', 'tape', 1.15]]) {
+  for (const [name, key, type, base] of [['6-hit', 'cone', 'hazard', 1.2], ['7-pickup', 'tape', 'tape', 1.3]]) {
     await page.evaluate(([k, t, b]) => { const s = window.__game.scene.keys.drive; s.invuln = 0; s.addObj(k, s.carX, 1.6, t, b); }, [key, type, base]);
     await page.waitForTimeout(180);
     await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
@@ -85,12 +111,15 @@ function serve() {
     const s = window.__game.scene.keys.drive;
     s.objs.forEach(o => o.spr.destroy()); s.objs = [];
     [['cone', 0, 4, 'hazard', 1.2], ['cone', 0, 9, 'hazard', 1.2], ['cone', 0, 16, 'hazard', 1.2], ['cone', 0, 25, 'hazard', 1.2],
-     ['barrier', 220, 6, 'hazard', 1.1], ['barrier', 220, 14, 'hazard', 1.1], ['tape', 220, 10, 'tape', 1.15], ['tape', 0, 6.5, 'tape', 1.15]]
+     ['barrier', 220, 6, 'hazard', 1.1], ['barrier', 220, 14, 'hazard', 1.1], ['tape', 220, 10, 'tape', 1.3], ['tape', 0, 6.5, 'tape', 1.3]]
       .forEach(([k, X, z, t, b]) => s.addObj(k, X, z, t, b));
     s.addCar('rosso', 0, 3, 0.6); s.addCar('night', 0, 21, 0.6);
-    // one car halfway through a lane change, turn signal lit
+    // one car halfway through a lane change, turn signal lit; a truck close in the right lane (side on)
+    // and another further off in the left; a cutter in the right lane signalling left
     const y = s.addCar('yellow', 0, 12, 0.6); y.lc = { li: 0, x0: -220, z0: 14, dir: 1 }; y.li = 1; y.X = -110;
-    const now = s.time.now; s.time.now = 200; s.place(y); s.time.now = now;
+    s.addCar('haulA', 2, 2.6, 0.45); s.addCar('haulB', 0, 14, 0.45);
+    const cut = s.addCar('pearl', 2, 26, 0.6); cut.cut = true; cut.sig = { dir: -1, z: 0 };
+    const now = s.time.now; s.time.now = 300; s.objs.forEach(o => s.place(o)); s.time.now = now;
     window.__game.scene.pause('drive');
   });
   await page.waitForTimeout(300);
@@ -106,30 +135,66 @@ function serve() {
   await page.screenshot({ path: path.join(SHOTS, '9-roadworks.png') });
   await page.evaluate(() => { window.__game.scene.resume('drive'); });
 
-  // every car frame on one sheet: player yaw x view, then traffic views
+  // the finish gate on its way in, the results after it (no hits, so three stars), then a wreck and a retry
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.stat.hits = 0; s.levelDist = 516; });
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(SHOTS, '10-finish.png') });
+  await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 5000 });
+  await page.waitForTimeout(2000);
+  await page.screenshot({ path: path.join(SHOTS, '11-clear.png') });
+  await page.waitForTimeout(400);
+  await page.mouse.click(270, 600);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.shield = 1; s.invuln = 0; s.addObj('cone', s.carX, 1.6, 'hazard', 1.2); });
+  await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'wrecked', null, { timeout: 5000 });
+  await page.waitForTimeout(1700);
+  await page.screenshot({ path: path.join(SHOTS, '12-wrecked.png') });
+  await page.mouse.click(270, 500);
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
+
+  // every car frame on one sheet: the player's yaw x view, then traffic views, then trucks
   const sheet = await page.evaluate(() => {
-    const T = window.__game.textures, keys = [];
-    for (const v of ['C', 'L', 'R']) for (let k = 0; k < 5; k++) keys.push('pc' + k + v);
+    const s = window.__game.scene.keys.drive, T = window.__game.textures, keys = [];
+    for (const v of ['C', 'L', 'R']) for (let k = 0; k < 5; k++) keys.push(s.carKey + k + v);
     for (const n of ['rosso', 'yellow', 'teal', 'pearl', 'night']) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
-    const cw = 340, ch = 180, cols = 5, cv = document.createElement('canvas');
-    cv.width = cw * cols; cv.height = ch * Math.ceil(keys.length / cols);
+    const cw = 340, ch = 180, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
+    cv.width = cw * cols; cv.height = ch * rows + 300;
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
     keys.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % cols) * cw, Math.floor(i / cols) * ch));
+    ['haulAL', 'haulAC', 'haulBC', 'haulBR'].forEach((k, i) => c.drawImage(T.get('t_' + k).getSourceImage(), i * 400, ch * rows));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-sprites.png'), Buffer.from(sheet.split(',')[1], 'base64'));
 
-  // scenery: one row per level, the four palm shapes on that level's ground, then its mountain ranges
+  // the garage's side views of the six cars
+  const sides = await page.evaluate(() => {
+    const T = window.__game.textures, cv = document.createElement('canvas'), ids = T.getTextureKeys().filter(k => k.startsWith('side_'));
+    const im0 = T.get(ids[0]).getSourceImage(), cw = im0.width, ch = im0.height;
+    cv.width = cw * 2; cv.height = ch * Math.ceil(ids.length / 2);
+    const c = cv.getContext('2d'); c.fillStyle = '#140a24'; c.fillRect(0, 0, cv.width, cv.height);
+    ids.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 2) * cw, Math.floor(i / 2) * ch));
+    return cv.toDataURL();
+  });
+  fs.writeFileSync(path.join(SHOTS, 'garage-cars.png'), Buffer.from(sides.split(',')[1], 'base64'));
+
+  // scenery at half size: one row per theme, its four trees on its own ground, then its sky and
+  // mountain ranges. Only the current theme's textures exist, so each is shown in turn.
   const scenery = await page.evaluate(() => {
-    const T = window.__game.textures, pw = 320, ph = 340, mh = 190, cv = document.createElement('canvas');
-    cv.width = pw * 4 + 540; cv.height = ph * 4;
-    const c = cv.getContext('2d');
-    for (let i = 0; i < 4; i++) {
-      c.fillStyle = '#0b0017'; c.fillRect(0, i * ph, cv.width, ph);
-      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(T.get(k + i).getSourceImage(), j * pw, i * ph));
-      c.drawImage(T.get('sky' + i).getSourceImage(), 0, 340 - 260, 540, 260, pw * 4, i * ph, 540, 260);
-      c.drawImage(T.get('mtn' + i).getSourceImage(), pw * 4, i * ph + 260 - mh);
+    const s = window.__game.scene.keys.drive, T = window.__game.textures, pw = 160, ph = 170, cv = document.createElement('canvas');
+    cv.width = pw * 4 + 270; cv.height = ph * 25;
+    const c = cv.getContext('2d'), was = s.themeI;
+    for (let i = 0; i < 25; i++) {
+      s.applyTheme(i);
+      c.fillStyle = '#' + s.theme.ground.toString(16).padStart(6, '0'); c.fillRect(0, i * ph, cv.width, ph);
+      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(T.get(k + i).getSourceImage(), j * pw, i * ph, pw, ph));
+      c.drawImage(T.get('sky' + i).getSourceImage(), 0, 340 - 260, 540, 260, pw * 4, i * ph, 270, 130);
+      const o = T.get('orb' + i).getSourceImage(), sc = s.orbBase * 0.5;
+      c.save(); c.beginPath(); c.rect(pw * 4, i * ph, 270, 130 + 20); c.clip();
+      c.drawImage(o, pw * 4 + 135 - 90 * sc, i * ph + (s.orb.y - 80) / 2 - 90 * sc + 0, 180 * sc, 180 * sc); c.restore();
+      c.drawImage(T.get('mtn' + i).getSourceImage(), pw * 4, i * ph + 135 - 95, 270, 95);
     }
+    s.applyTheme(was);
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'scenery.png'), Buffer.from(scenery.split(',')[1], 'base64'));
