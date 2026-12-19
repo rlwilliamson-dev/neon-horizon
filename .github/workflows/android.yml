@@ -29,11 +29,13 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Android SDK platform the app compiles against
+      # Gradle downloads the SDK platform and build tools the app needs once the licences are
+      # accepted. Naming the platform here failed: the runner's sdkmanager had no 'platforms;android-37'.
+      - name: Android SDK licences
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null
-          "$SDKM" "platforms;android-37" > /dev/null
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --list 2>/dev/null | grep -E "platforms;android-3[6-9]" | head -8 || true
 
       - name: Web build into the Android project
         run: |
