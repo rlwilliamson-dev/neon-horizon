@@ -976,3 +976,97 @@ Sources for this section:
 - https://www.extentofthejam.com/pseudo/ (Lou's Pseudo 3D page, also cited in passes 2, 11 and 12)
 - https://www.moddb.com/games/pico-racer/tutorials/perspective-tricks-in-pico-racer (read)
 - https://discussions.unity.com/t/2d-sprites-with-perspective-camera/146239, https://discourse.threejs.org/t/correcting-sprite-group-alignment-on-fov-distortion/75614, https://gamedev.net/forums/topic/717455-sprite-sheet-pseudo-3d-full-freedom-rotation (search summaries)
+
+# Pass 14: why the songs blur together, and the glitches that come and go
+
+Ryan, 2026-12-20, after playing v1.2.0 in the app through 16 levels: the music is a lot better, but it still glitches now and then in later levels and then clears up, and the songs are too alike; he could barely tell them apart. He asked for deep research on 80s synthwave and darkwave so that each song has its own life and story, without running into the problems decisions 22, 25 and 26 fixed. He also asked that nothing be rebuilt until a direction is agreed, as with pass 10.
+
+## What the 67 songs share
+
+Counted from `SONGS` and the arrangement code:
+
+- One form. Every song is intro 4 bars, verse 8, chorus 8, breakdown 4, final chorus 8, with the same moves on the same bars: the filter opening over the intro, a riser and snare build in bar 4, a crash on every section, the soft melody over the breakdown, the lead doubled an octave up in the final chorus.
+- One band. Bass, pads, an arpeggio, a hook voice and a lead play every song, through the same mix and effects. What changes is the lead's wave (19 square, 17 saw, 10 saw brass, 10 distorted saw, 5 square brass, 3 triangle, 2 distorted square, 1 sine), the hook voice (29 bell, 22 pluck, 16 stab) and the drum feel (32 four on the floor, 17 break, 9 two, 7 half, 2 heavy). The kit is the same, with a heavier version for the dark songs.
+- One chord a bar. Every verse has 4 chords and every chorus 8. No chord is held for two bars, none changes mid-bar, and no song changes key.
+- A narrow tempo band: 63 of 67 sit between 110 and 139 BPM, 28 of them in the 120s.
+- The arpeggio plays all the way through every song, and in 43 of them it runs in straight 16ths.
+- Melodies move in quarters and eighths (1,301 of 1,898 notes, 69%), 3.6 notes a bar at the median. The 8-bar chorus melody is stated and then repeated; it is never developed.
+- Every song opens the same way: pads and the arpeggio under a closed filter.
+
+So two songs differ in their notes, key, tempo, lead tone and drum pattern, and in nothing else. The first thing a player hears of a new song, its intro, is the same every time, and by the third bar the band is the same band.
+
+## What the music and the writing say
+
+- Generic synthwave guides agree on one thing: a consistent core sound, with each track carried by one recurring sound or motif of its own, and sections of 8 to 16 bars that add or remove one element at a time rather than lurching between structures. Several say the standard verse and chorus is optional. (futureproofmusicschool.com, synthwavetv.com, audlr.com; search summaries)
+- Darkwave puts the bass in front: a melodic bass, a chorused electric or a lightly saturated synth, often in eighth-note pulses, carries the song, while pads and drones matter more than a lead. Drum machines sound as if they are in a concrete tunnel. Classic darkwave sits around 110 to 120 BPM, cold wave and minimal wave a little slower and sparer, sometimes with no drums. (easure.net, microgenremusic.com, discomagic.ru, Wikipedia's Cold wave; search summaries)
+- OutRun (1986) offered three driving songs, and each was its own style: Magical Sound Shower, which Hiroshi Kawaguchi called "hotter than a Cuban street fiesta", with hand drums and organ; Passing Breeze, which he called sorrowful and others hear as light; Splash Wave, with a sunny driving bass. Choosing the song was part of the game. (The Escapist, GamesRadar, OC ReMix; search summaries)
+- Hotline Miami holds a varied soundtrack together with one anchor artist and a shared palette of minor-key synths, then gives particular levels a different kind of track for a reason: a lounge piece, a melancholy one for the level where nobody is killed, another for the score screen. (Hotline Miami wiki, A Closer Listen, ACRN; search summaries)
+- Perturbator's Dangerous Days tells one story, a lone cyborg against a machine in the city of 2088, almost entirely through instrumentals, and its tracks range from the breakneck Complete Domination to the slow Last Kiss and a twelve-minute closer. (Scene Point Blank, Release Magazine; search summaries)
+- The genre is not stuck at 110 to 140. Kavinsky's Nightcall, the song most people know from it, runs at 91 to 92 BPM (AcousticBrainz, audiokeychain).
+- 80s records changed sound from song to song with the instrument: the DX7 electric piano, Juno pads and Oberheim strings, usually chorused; the gated snare; and the drum machine itself. The TR-808 is analog and synthetic, booming kick and robot hats; the LinnDrum sampled real drums at 28 to 35 kHz; the Oberheim DMX stored 8-bit samples and sounds grittier; the Simmons SDS-V is an analog drum synth known for its toms and snare. (thesynthsource.com, Thomann, Wikipedia's Oberheim DMX and Reverb effect; search summaries)
+- The late key change, up a semitone or a tone for the last chorus, is the classic 80s lift ("Livin' on a Prayer"), known as the truck driver's gear change. (TV Tropes, Ukulele Magazine)
+- How an instrumental tells a story: state a motif plainly, then restate it developed and harmonized, let the pressure drop in a softer section, build again, restate it simply, and close. Tension comes from adding layers and dynamics, avoiding the home chord and playing off the beat; release from thinning the texture and filling it again. (Musical U, Motifkit, a TDPRI thread; search summaries)
+- Game composers name repetition fatigue as the most common complaint about looped game music (Winifred Phillips, A Composer's Guide to Game Music). The answers are vertical layering for small changes (adding and removing parts, which our combo layers do), horizontal resequencing for big ones (moving between sections), and longer, slowly evolving loops, which tire the ear far more slowly than short ones. (Wikipedia, Game Developer on GDC 2021 and on horizontal resequencing; search summaries)
+
+## Why ours blur together
+
+Our songs do the thing that makes looped game music tiring, at the scale of a whole run: the same form, the same band and the same moves, sixty-four times. What the research says gives a track its identity is the part we hold constant: the instrument that carries it, the shape of the song, the drum machine, the room, the tempo. The notes alone do not carry identity at this distance, and our melodies, mostly chord tones in quarters and eighths, never develop, so nothing in a song changes enough to make it memorable. There is no song where the bass sings, no song without an arpeggio, no slow song, no key change, no solo, and no song that starts any differently from the others.
+
+## The glitches that come and go
+
+Not measured on the phone; this is what the renders show. Each song was rendered offline at 24 kHz with the combo layers off and fully on, and timed:
+
+- The combo layers add 16 to 50% to the work (median 30%, 32 songs). A hit resets them, which fits glitches that start and then stop.
+- The heaviest songs, with every layer on, are BLOOD MOON (level 12), PLASMA (22), COPPERHEAD (19), VICTORY LAP (25), RIMROCK (15), REDLINE (20), SUNSPOT (22) and SKYLINE (11): the fast ones with a distorted lead, the rolling 16th bass and the three-saw bass of the dark songs. They render at 3.7 to 4.3 times real time, against 11 to 14 for the slowest songs, so they cost about three times as much. None of the first fourteen is in that group.
+- A phone core is several times slower than this Mac's and slows further as it warms over a long run.
+
+So the likely story is a heavy late song with the combo full, on a phone that has been playing for a quarter of an hour, and it clears when a hit drops the layers or the song ends. `?debug` would confirm it (late steps rising means the main thread; clicks with no late steps mean the audio thread), but the app has no address bar to add it.
+
+The bass is the biggest single cost, as pass 10 found. A test page played the dark chorus bass (a copy of `bass()`: a sine, three detuned saws, two filters, a shaper and four gains a note) as 16ths at 130 BPM for 30 seconds at 24 kHz, scheduled a quarter second ahead as the game does, against the same notes played from buffers the same voice had rendered once, retuned and faded per note: 690 to 710 ms of work live against 19 ms from buffers, about 37 times less.
+
+## Proposals, ranked
+
+1. **Sampled voices.** Render each pitched instrument note by note into buffers when its song is dealt, the way `makeKit` already makes the drums, so a note is one buffer source and one gain instead of a handful of oscillators and filters. The buses stay live (the sidechain, the sweep, the tape, the choruses, the hall and the echo). It should end the glitches, and it frees room for instruments that are too expensive to run live. It is also how the 80s did it: the Fairlight and the Emulator were samplers, as the LinnDrum our kit is modelled on was. Costs, all estimates to check on the phone: 2 to 5 MB of audio per song, two songs held at a time; the render when a song is dealt, which an OfflineAudioContext does off the main thread; and per-note filter movement baked in, with two or three loudness layers for accents. Everything from decisions 22, 25 and 26 stays: 24 kHz, shared strips, nothing with a huge stop time, `tests/music.cjs` and `tests/firefox.cjs` after each change.
+2. **A story for every song.** A line written before any notes (say, "3 am, leaving the city: alone at first, then the highway opens up"), and an arc that follows it: what plays first, what enters when, where it peaks, how it ends.
+3. **Song shapes that differ.** Seven or eight forms of 28 to 40 bars, each keeping a rest for the game and a peak near the end: a slow burn whose intro builds one instrument at a time; a cold open that starts on the hook at full band and drops back; a solo in place of the second verse; a last chorus a semitone or a tone up; a half-time bridge; a darkwave shape where the bass carries the tune and the lead only comes in at the end; and endings that differ (a hard stop, a held chord, the riff alone). `pace()` and `fitLevel()` would read the song's own section map, so the rest falls in its breakdown and the gate on its last bar. Levels would vary more in length.
+4. **An instrument palette.** About sixteen patches, each song choosing its own lead, hook, pad, bass and arpeggio (or none): a DX7-style electric piano, a string machine, a choir, a sax-like lead with breath and bends, an overdriven guitar-like lead and a palm-muted chug, a sync lead, an organ, marimba, a brass section, a chorused picked bass for darkwave, a slap bass for city pop, an orchestra hit, and today's saws, squares, bell, pluck and stab. No two songs in a theme sharing a lead or a hook. Needs 1.
+5. **Drum machines and grooves.** Kits after the 808, LinnDrum, DMX and Simmons, hand percussion (congas, timbales, cowbell) for one OutRun-style Latin track, and more grooves: shuffle, hats in eighths or none, ride, tambourine, tom-led patterns.
+6. **Melodies that develop.** A motif stated, then moved up a step, turned upside down or shifted in time; call and response between two voices; a counter-melody in the last chorus; chords held for two bars in a verse and changing twice a bar in a turnaround; a pedal bass under moving chords.
+7. **A wider spread of tempo and feel.** 85 to 150 BPM: dreamwave around 90, darksynth fast with half-time drums, a few with swing. A slow song would take a shorter form so its level does not drag.
+8. **A room for every song.** The hall's size and darkness, the echo's timing (dotted eighth, triplet, quarter), the chorus depth, the sidechain depth and the tape drive set per song: darkwave dry and close, dreamwave washed out.
+9. **The debug readout in the app.** A hidden way to show it (holding MUSIC ON for two seconds, say), so glitches can be read on the phone where they happen.
+
+## Open choices for Ryan
+
+- Build the sampled voices first? They change nothing about how a song sounds and should fix the glitches on their own.
+- The notes. The sameness lives mostly in the form, the band and the arrangement, so new forms and instruments would carry much of it, but a song with a story needs a melody that develops, so most songs would be rewritten. All 64; or fewer, deeper ones (two a theme is 50); or keep the first fourteen, which he heard and liked, and rewrite the other fifty.
+- How far from synthwave: an OutRun-style Latin track, city pop with a slap bass, darkwave with no lead, a guitar-led darksynth track. OutRun and Hotline Miami both mix styles inside one sound.
+- Levels varying more in length with their songs (roughly 50 to 85 s).
+- A demo first: three songs rebuilt (a darkwave, a slow dreamwave and an outrun with a key change), rendered to WAV for his phone, before any of it goes into the game.
+
+Sources for this pass (search summaries unless marked):
+- https://futureproofmusicschool.com/blog/dive-into-synthwave-create-your-own-sound-today, https://synthwavetv.com/how-to-make-synthwave-music-beginner-guide/, https://audlr.com/post/learn-synthwave-production-tips
+- https://easure.net/en/pages/darkwave, https://microgenremusic.com/genres/what-is-darkwave/, https://discomagic.ru/en/blog/dark-synth-pop-vs-darkwave, https://en.wikipedia.org/wiki/Cold_wave_(music)
+- https://www.escapistmagazine.com/runnin-down-an-out-run-dream/, https://gamesradar.com/classic-game-appreciation-section-outrun/2, https://ocremix.org/song/571
+- https://hotlinemiami.fandom.com/wiki/Artists, https://acloserlisten.com/2018/11/04/press-a-the-rhythm-of-violence-in-the-hotline-miami-soundtrack, https://acrn.com/2019/10/18/mindful-miditation-hotline-miami
+- https://www.scenepointblank.com/reviews/perturbator/dangerous-days/, https://www.releasemagazine.net/?p=8772
+- https://acousticbrainz.org/230d907a-3bbe-4799-a2ba-36a70b93442d, https://www.audiokeychain.com/track/xz/kavinsky-nightcall (Nightcall's tempo)
+- https://thesynthsource.com/plugins-for-80s-synth-sounds/, https://www.thomannmusic.com/blog/inspire/5-drum-machines-that-shaped-the-sound-of-the-1980s/, https://en.wikipedia.org/wiki/Oberheim_DMX, https://en.wikipedia.org/wiki/Reverb_effect
+- https://tvtropes.org/pmwiki/pmwiki.php/Main/TruckDriversGearChange, https://ukulelemagazine.com/?p=27020
+- https://www.musical-u.com/learn/tension-in-music/, https://motifkit.com/tension-and-release/, https://www.tdpri.com/threads/for-those-that-only-create-instrumental-songs-how-do-structure-them.1137548/
+- https://en.wikipedia.org/wiki/A_Composer%27s_Guide_to_Game_Music, https://www.gamedeveloper.com/game-platforms/hybrid-horizontal-vertical-structure-for-game-music-composers-from-spyder-to-sackboy-gdc-2021-, https://www.gamedeveloper.com/audio/horizontal-resequencing-and-dynamic-transitions-for-game-music-composers
+- The renders and the bass test: measured here, 2026-12-20 (scratch scripts, not committed).
+
+## What was built from pass 14
+
+Ryan chose to rewrite every song ("re-write them all"), heard three demos on the new engine (SUNSET STRIP, NEON DUSK and BLACKOUT) and said "I like it", and the other 64 were written the same way on 2026-12-20. Proposals 1 to 8 are all in; 9, the readout in the app, is not.
+
+- **Sampled voices.** Every pitched note a song can play is found by running its form silently, rendered once in OfflineAudioContexts and kept as its own buffer. Rendered whole at 24 kHz with every combo layer on, eight of the busiest songs took 3.9 to 6.2 s from recorded notes against 12 to 26 s with every note built live, 3.1 to 4.5 times less work, the most on the fast songs that carried the glitches (REDLINE 4.5, BLOOD MOON 4.4, HYPERDRIVE 4.3). Those renders schedule the whole song first, which overstates the cost about threefold for both. A song's bank is 3.8 to 10.7 MB of audio (median 5.9), made in 31 to 106 ms in desktop Chrome, two held at a time. The pads, the drum hits (already buffers), the bus effects and the ending's blips stay live.
+- **Stories and shapes.** Each song has a line of story written first, and a form of its own: 31 different forms among the 67, from 28 to 44 bars and 63 to 84 s, with builds, solos, half-time bridges, second verses after the chorus, outros, two-bar breakdowns in the slow songs, and five kinds of intro (a filter build, a cold open on the hook, bass first, the hook over the pad, drums first). Nine songs lift the last chorus a semitone or a tone.
+- **Palette.** 7 basses, 12 keys and 10 leads, plus 8 pads. Across the 67: basses synth 19, reese 11, fm 10, pick 9, slap 6, acid 6, 808 6; hooks bell 11, pluck 10, stab 9, vibe, mallet and chime 6 each, horns 5, clav and orchestra hit 4, electric piano and pizzicato 3; leads square 10, saw 9, brass 9, triangle 7, distorted 7, flute 6, sync 6, vox 5, sax 4, wail 4. Within a theme no two songs share a lead or a hook.
+- **Drum machines and grooves.** Five kits (LinnDrum-style 18 songs, 808 16, DMX 15, heavy 9, Simmons 9) and 14 grooves, among them a Latin one with clave, congas, cowbell and timbale, a shuffle with swing, a ride groove, a tom-led one, a tambourine one and a gallop.
+- **Harmony and melody.** Chords can be held for several bars or change on the half bar, sit over another bass note, and take 20 qualities. Every verse and chorus progression is different from every other in any key, checked by a script, which also kept strong-beat melody notes off the semitone next to their chord and the bass figures on the chord's root, fifth and octave. Songs carry counter-melodies in the final chorus, solos, bridge tunes and comping parts.
+- **Tempo.** 84 to 150 BPM, median 120.
+- **Rooms.** Every song sets its hall and small-room mix, echo time and feedback, sidechain depth, tape drive and top end.
+
+What the renders measured: choruses at -18.1 to -15.0 dB with no combo and -18.0 to -14.9 with every layer on (the first fourteen of pass 7 sat at -17.2 to -18.9 before the retro layer, and -17.6 to -15.3 after it), peaks at most 0.57, every level change and late finish clean in `tests/music.cjs end` and `hold`, and every song rendered in headless Firefox. The game's own checks pass: the fairness check over 30 minutes (no hazard in an arrow's lane, nothing unavoidable at 1.5 units, 7 tight spots at 3 units, inside the usual 5 to 13), the playtest at 59.9 fps, and the resource check as an Android phone over levels 1 to 5 (60 fps, 68 to 84 draw calls, 25.3 to 32.1 MB of heap, no late steps, one AudioContext, five LFOs). The latin groove's congas made its three songs the loudest, so they were turned down about 3 dB. Not yet known: how it sounds to Ryan, and whether the phone still glitches.
