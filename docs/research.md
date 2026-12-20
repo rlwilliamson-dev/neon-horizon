@@ -818,3 +818,161 @@ Sources:
 - https://www.in.gov/dA/687d4913e7/IMUTCD-Part-3-11th-ed.pdf?language_id=1 (lane lines), https://highways.dot.gov/safety/rwd/keep-vehicles-road/rumble-strips/technical-advisory-shoulder-and-edge-line-rumble-strips (edge lines over rumble strips) (search summaries)
 - https://mutcd.fhwa.dot.gov/HTM/2009/part6/part6f.htm, https://mutcd.fhwa.dot.gov/HTM/2009/part6/fig6f_06_longdesc.htm, https://www.odot.org/traffic/mutcd2003/pdfVersion/pdfs/Ch6F.pdf, https://ftp.mdt.mt.gov/other/webdata/external/const/wzsm/typeiii_barricade_guidance.pdf (barricades and arrow boards, search summaries)
 - https://tvtropes.org/pmwiki/pmwiki.php/Videogame/Outrun, https://bestsellingcarsblog.com/1986/01/usa-1985-ford-f-series-and-chevrolet-cavalier-on-top/ (traffic, search summaries)
+
+# Pass 13: the Phaser docs, and 16-bit game and level design
+
+2026-12-20. During the efficiency pass (decision 26) Ryan asked for two more things: to check our use of Phaser against its docs, and deep research on 16-bit game design and level design, to see what could be done better. The docs are at phaser.io/oss/docs, read in the built-in browser. For the design half I read the articles listed at the end. Where only a search summary was available, the source list says so. Then I measured the game against what they say. Nothing in this pass has been built; the proposals at the end are for discussion.
+
+## The Phaser docs against our code
+
+I read the pages on game config, Graphics, Text, BitmapText, Textures, Group, Tweens, SpriteGPULayer, TileSprite, the Scale Manager, Image, Time and RenderTexture.
+
+- Our config is what the docs give for pixel art: `pixelArt` (which turns off antialiasing and rounds pixels), a small canvas scaled with FIT and CENTER_BOTH, NEAREST filtering.
+- A Text renders to a canvas of its own and uploads it to the GPU whenever it changes, and the docs point to BitmapText for text that changes often. Our score, combo and MPH now change at most ten times a second; BitmapText would end the uploads but needs a bitmap font built from Press Start 2P with the stroke and shadow baked in (Known limits).
+- `render.autoMobileTextures` is on by default and makes phones batch one texture at a time. That is why the game makes 78 to 105 draw calls a frame as an Android phone and 10 to 16 on desktop. `?mt` turns it off for a test on the Pixel.
+- The docs describe Phaser 4.3, which draws lines and stroked paths as signed distance fields and caches the triangles of filled paths. We are on 4.2.1. The road and the tail light trails no longer use lines or paths (decision 26), so an upgrade would not change how they look; nothing we use needs 4.3, so it can wait for a reason.
+- Groups are the docs' way to pool objects. Our pools are plain arrays, which do the same job with nothing extra on the display list. SpriteGPULayer is for very large numbers of static sprites, which this game does not have.
+- Images are cheaper than Sprites when nothing is animated frame by frame. Scenery, hazards and cars are Images; the drift and the traffic views swap textures by hand.
+
+## What the games and the writing say
+
+Short stages with a goal you can see. OutRun's checkpoints add time to the clock and the run is five stages at most. At the end of each stage the road forks, and the five goals stand for different difficulties, so the player picks the harder or easier road. Super Hang-On made each stage about half the length of Hang-On's and added more of them: 6 in the easiest course, 18 in the hardest. Top Gear gives three nitros a race, and its longer races need a pit stop for fuel.
+
+Teach with the level. Nintendo's four-step pattern, taken from kishotenketsu (the four-part shape of Chinese poems and four-panel comics), introduces an idea where it is safe, develops it, twists it, then concludes, all inside one level (Koichi Hayashida, as reported). Mega Man X's first stage teaches the wall jump without a word of text. The term for the safe first look is an antepiece: a smaller version of the challenge, met before the real one.
+
+Pacing is a sawtooth, not a ramp. Mike Stout defines intensity as how hard a part feels against the parts around it, and pacing as the ratio of intensity to rest. His fifth principle: "If it's always turned up to eleven, eleven becomes the new five." A difficulty guide (bugnet.io) argues the same, with breathers between the climbs and each new idea brought in below the player's current level. Marcelo Raimbault, studying popular runners, splits a run into blocks:
+
+- a warm-up of 7 to 12 seconds with nothing to fail;
+- a calibrate block, a first obstacle placed off the player's line, so it warns rather than kills;
+- a reward block of collectibles in a pattern, also safe;
+- challenge blocks;
+- rest blocks two to three times as long as a reward block, with collectibles, at least every so many challenges;
+- after a rest, a special challenge, eased into with a basic obstacle first;
+- after a restart, time to get used to the speed again.
+
+Reaction time. A Game Developer article on fast mobile runners puts human reaction at about 200 ms under constant attention, and says a relaxed game should allow 400 to 500 ms. Add the time the move takes, and its example needs about 650 ms from first sight to landing.
+
+A trail to follow. In Sonic the rings draw the eye along a path, and since they also absorb a hit, the level can be harsher while the player stays in control (fan analyses; less certain). Our tapes repair the shield, so they can do both jobs too.
+
+Traffic as a chance to score. In the Traffic Racer family a close pass builds a combo multiplier that breaks if too long goes by without another (third-party write-ups). Pass 4 proposal 4 is the same idea.
+
+Feel. Jan Willem Nijman's "The Art of Screenshake" takes a dull shooter through about 30 small changes. A step-by-step recreation lists among them permanence (debris that stays), camera kick, screenshake and hit pause, a freeze of a few frames on impact. We have the shake, the smoke and the flash, but no hit pause.
+
+Goals across runs. Many of Jetpack Joyride's missions count across runs (break through a wall ten times), which tells the player the game is about many runs, not one.
+
+## What Neon Horizon does now
+
+Measured by fast-forwarding the game as `tests/traps.cjs` does, with a driver who is never hit, over one pass through all 25 themes.
+
+Inside a level, difficulty is flat. The gap between rows and the chance of two hazards are fixed for the level, and speed rises by 0.8 over it. Hazards reaching the car each second, by tenth of the level (roadworks cones counted apart):
+
+| Levels | 1st | 2nd | 3rd | 4th | 5th | 6th | 7th | 8th | 9th | 10th |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 to 5 | 0.13 | 0.81 | 0.87 | 0.74 | 1.00 | 0.81 | 0.84 | 0.94 | 0.84 | 0.90 |
+| 6 to 15 | 0.13 | 1.31 | 1.29 | 1.34 | 1.29 | 1.21 | 1.33 | 1.08 | 1.40 | 1.14 |
+| 16 to 25 | 0.33 | 1.58 | 1.64 | 1.78 | 1.52 | 1.78 | 1.46 | 1.91 | 1.58 | 1.64 |
+
+Roadworks add 0 to 1.2 more, wherever a closure happens to fall. Apart from the opening there is no rest and no peak; the only change of pace is the clear run to the gate.
+
+The opening is a little short. The first hazard reaches the car 6.0 s into levels 1 to 5, 5.2 s into 6 to 15 and 4.6 s into 16 to 25, against Raimbault's 7 to 12. The level banner is up through most of it, which helps. The first row can land in the player's lane.
+
+Levels get shorter as they get faster, and the songs do not fit them. `LEVEL_LEN` is a distance, 520 units, so a level with no hits lasts 70.4 s at level 1, 58.7 s at 5, 54.2 at 10, 51.3 at 15, 49.0 at 20 and 47.3 at 25. The loops go on down to 45.2, 43.3 and 41.6 s. A song's form is 32 bars, 55 to 74 s by tempo, and the final chorus (bars 25 to 32, the lead doubled) is its peak. Against each theme's songs:
+
+- 53 of the 64 theme songs never reach their last bar in a hit-free run. On average half the final chorus is heard.
+- The other 11, on levels 1 to 4, run out before the level does and go back round into the verse for a few seconds before the gate (SUNSET STRIP: a 62 s song in a 70 s level).
+- From about level 14 on, little or none of the final chorus is heard: AURORA 23%, ROSEWATER 4%, AFTERIMAGE 3%.
+- The slow songs on the late levels (RED ROCK at 112 BPM, LOW TIDE at 110, CLOUD NINE at 104) reach the finish line during their breakdown, the quietest part of the song, and the big ending lands there.
+
+The CLAUDE.md line "32 bars, 63 to 68 s by tempo, so a whole song fits in one level" was only true for level 1.
+
+How long a hazard can be read before it arrives. A cone is the smallest hazard: 47 rows of its half-size texture, drawn at 1.2/z, so 56.4/z canvas pixels tall. I took 4 to 6 canvas pixels (plus its outline) as the size at which it reads as a cone; that threshold is my estimate. The time from there to the car:
+
+| Speed | Where | Cone 4 px tall (z 14.1) | 6 px (z 9.4) | 8 px (z 7.1) |
+|---|---|---|---|---|
+| 7.0 | level 1 start | 1.83 s | 1.16 s | 0.83 s |
+| 10.0 | level 10 end | 1.28 s | 0.81 s | 0.58 s |
+| 11.4 | level 25 end | 1.13 s | 0.71 s | 0.51 s |
+| 12.9 | fourth loop on, end | 0.99 s | 0.63 s | 0.45 s |
+
+Our lane change takes the car out of a lane in about 30 ms of its 320 ms tween; a tap steers when the finger lifts and a swipe after 40 world px, so a move costs perhaps 100 to 150 ms. Against the article's 400 to 500 ms reaction, the late loops leave about that much and no more if a cone is first read at 6 px. Cars are bigger and close at 0.42 to 0.72 of road speed, so they give far more time.
+
+New hazards come in at full strength. Trucks start at level 3 as 18% of traffic and cutters at level 6 as 30% of cars, from the first row, with a banner. Nothing makes the first one safe.
+
+Tapes are single, in a random free lane, on half the rows. They never form a line or lead anywhere.
+
+Across levels the ramp only rises (the square root of progress through the 25 themes), with no easier level after a hard one.
+
+## Proposals, ranked
+
+1. A level the length of its song, shaped by it. Set each level's length from the song it deals: the song's 32 bars in seconds times the level's mean speed, so the gate arrives on the last chord. Then let the song's sections set the spawner. The intro is the warm-up. Verse and chorus build. The breakdown is the rest: no hazards, a tape trail. The final chorus is the peak, with the shortest gap of the level. Finally, the big ending at the gate. This is Neon Drive's and Audiosurf's idea of levels shaped by the music (pass 4, proposal 6), done as pacing rather than as obstacles on the beat, and it gives every level the shape the sawtooth and the four-step pattern ask for. The cost: late levels get longer (47 s to about 55 to 74 s by song), so there are more hazards in a level unless the density comes down a little, and three stars get harder. Two choices for Ryan. Should a level's average density stay as now or come down to keep the level's total hazards about the same? And when hits make the car late, should the band hold the last bars until the gate or go round into the verse as level 1 does now? Holding changes the music, so it waits for his word (decision 14). Code cost: the spawner reads `Music`'s section and bar, which it already tracks; no new objects or textures.
+
+2. If not 1, a sawtooth inside the level anyway. Keep the distance, but give each level a rest of about 4 s around 60% of the way with a tape trail, and build to the tightest gap just before the last 40 units. The average density stays the same, so `tests/traps.cjs` and the star thresholds stay comparable.
+
+3. A calibrate row. The first row of every level, and the first after a retry, avoids the player's lane at the moment it spawns. A one-line check in `spawnRow()`.
+
+4. Antepieces for trucks and cutters. On the level that introduces each (3 and 6), the first one comes alone, with nothing else within a few rows, and the first truck in a lane away from the player. After that they come at the usual rate.
+
+5. Tape trails. Three to five tapes in a line, sometimes stepping one lane, in the rest of proposals 1 and 2 and down the arrow's lane through a roadworks closure. They lead the eye to the safe line, as Sonic's rings do, and they repair the shield. Each tape is six images (the sprite and five outline copies), so a trail is about 30 images over a few seconds, about as many as the game makes now; pooling hazards and tapes (Known limits) would make them free.
+
+6. Watch the late loops rather than act now. At the fastest loop a cone first read at 6 px leaves 0.63 s, against 0.71 at level 25. Capping the loop bonus at +1.0 instead of +1.5 only buys 0.03 s; drawing far hazards a little bigger than the projection says would buy more but changes the look. Leave it until the loops feel unfair on the phone.
+
+7. Hit pause. Freeze the road for about 60 ms on a hit and 120 ms on a wreck, with the music running on. No new objects; Ryan would have to judge it on the phone.
+
+8. A close-pass bonus (pass 4, proposal 4). Points and a combo step for passing a car in the next lane while staying in yours. Uses the existing popup pool.
+
+9. A fork at LEVEL CLEAR, after OutRun. The results offer two ways on: the next theme as usual, or a harder road (the same theme faster, for double score). It would need its own stars, and so its own saves, so it is a bigger change.
+
+10. A sawtooth across levels: every fifth level holds the ramp back a step, as a breather before the next climb. Low priority; a casual player meets a new theme every level anyway.
+
+11. Missions that count across runs, shown in the garage (take 100 tapes, clear a closure without a lane change). Lowest; the stars already do some of this.
+
+Proposals 3 and 4 are small and change nothing Ryan has approved. Proposal 1 is the big one, and it touches the music, so it needs his decision first.
+
+Sources:
+- https://phaser.io/oss/docs/ (read: game config, Graphics, Text, BitmapText, Textures, Group, Tweens, SpriteGPULayer, TileSprite, Scale Manager, Image, Time, RenderTexture)
+- https://en.wikipedia.org/wiki/Out_Run, https://strategywiki.org/wiki/Out_Run, https://www.hagerty.com/media/?p=372189 (OutRun's stages and forks, search summaries)
+- https://en.wikipedia.org/wiki/Super_Hang-On, https://strategywiki.org/wiki/Super_Hang-on (search summaries)
+- https://en.wikipedia.org/wiki/Top_Gear_(video_game), https://moegamer.net/2018/02/23/snes-essentials-top-gear/ (search summaries)
+- https://www.engadget.com/2015/03/17/super-mario-3d-world-design/, https://www.mcvuk.com/development/video-nintendos-level-design-secrets-in-four-steps, https://en.wikipedia.org/wiki/Koichi_Hayashida (kishotenketsu, search summaries)
+- https://medium.com/cores-of-game-design/another-approach-for-teaching-gameplay-antepieces-challenges-and-megaman-x-55c88e13443e, https://www.nintendolife.com/features/soapbox-mega-man-xs-tutorial-is-the-perfect-intro-to-capcoms-sublime-sub-series (Mega Man X, search summaries)
+- https://www.gamedeveloper.com/design/trinity-part-6-intensity-ramps (Mike Stout, read)
+- https://bugnet.io/blog/difficulty-curves-how-to-get-them-right (sawtooth, search summary)
+- https://www.gamedeveloper.com/design/studying-gameplay-progression-on-runners (Marcelo Raimbault, read)
+- https://www.gamedeveloper.com/programming/mathematics-and-psychology-to-improve-ux-in-fast-paced-platform-games (reaction time, read)
+- https://www.gamedeveloper.com/design/10-ways-in-which-sonic-the-hedgehog-wasn-t-about-speed, https://forums.sonicretro.org/threads/dudes-intro-to-basic-level-design-principles.13538, https://goombastomp.com/?p=174222 (Sonic, search summaries)
+- https://www.drifted.com/traffic-racing/, https://www.drifted.com/gt-traffic-racer/ (close-pass combos, search summaries)
+- https://gamedeveloper.com/design/vlambeer-co-founder-shares-advice-on-building-better-action-games, https://dkliao.itch.io/the-art-of-screenshake-recreation/devlog/451576/quick-breakdown-of-all-the-effects (Nijman, search summaries)
+- https://gamedeveloper.com/design/enjoyride, https://www.gamedeveloper.com/design/video-depth-in-simplicity-the-making-of-i-jetpack-joyride- (Jetpack Joyride, search summaries)
+
+## Trucks that still looked tipped, and what the 16-bit games do
+
+Ryan, playing on the phone the same day: the trucks still looked slightly off, still pointed down when passing. The camera had gone from 150 units up to 400. Working the projection through showed why 400 was not enough, and that only one height is.
+
+The game draws traffic at `CAR_B / z` world pixels per model unit (`CAR_B` is 0.98), standing on the road at depth z, and the road's horizon sits `D / z` (620 / z) pixels above any point on the road at that depth. A frame rendered from a camera H units up puts its own vanishing point H x `CAR_B` / z pixels above the wheels. At 150 that was 147 / z, at 400 it was 392 / z, still 228 / z short: at a passing depth of about 1.3, some 175 world pixels under the horizon. The trailer's top edges ran toward that point while the road's edges ran to the horizon, and the eye reads a box whose edges converge below the road's as tipped forward. Both terms scale with 1 / z, so a single height fixes it at every depth: H = D / `CAR_B`, 633 units. Sideways the same holds: in a side lane the road's vanishing point is 220 / z pixels across from the lane, so the camera sits 220 / `CAR_B`, 224 units, to the side (it was the car's 90 times 2.2, 198).
+
+What the games and the writing say:
+- Lou's Pseudo 3D page: road sprites are flat images scaled by 1 / z and stood on the road at their base. Whatever viewpoint the art was drawn from is baked in; nothing in the projection corrects it.
+- Pico Racer (kometbomb, 2016): sprites always face the camera, so under a perspective projection they look turned toward it unless several angles are drawn. Its cars use angle frames, and, an idea taken from Lankhor's Vroom, are built from separate sprites at slightly different distances (rear, middle, front), so the rear wheels slide against the front as the car moves across the road.
+- Unity and three.js threads on billboards: they do not foreshorten, the usual advice is an orthographic camera, and a gamedev.net thread picks a prerendered frame from the direction between camera and object, which is what our L, C and R views do. None covered matching a prerendered sprite's camera height to the scene's horizon; that came from the projection above.
+- No ripped OutRun truck sheet turned up to compare against.
+
+What was built: trucks render from 633 units up and 224 to the side. One sprite can only be the right length at one depth, so `TRUCK_Z` renders the side views as seen from 2 units out (where a truck is passed) and the straight view from 5; nearer than that a truck looks a little short, further a little long, but its lines always meet the horizon. A camera that high sees the roof, as it sees the road, so the trailers got roof detail. If the length shows on the phone, Vroom's trick is the next step: the tractor as a second sprite at its own depth.
+
+## What was built from the proposals, and what it measured
+
+Ryan picked proposals 1, 3, 4, 5 and 7, keeping today's hazard rate and holding the last bars when the car is late.
+
+- The gate. `fitLevel()` runs the speed model forward from the moment the song's intro begins and puts the gate where the car will be as the 32 bars end, less the sequencer's 0.2 s lookahead and half a beat, so the big ending asked for there lands on the bar line after the last bar. In real time with nothing hit the car crossed 9 ms early of that aim on level 1 (PALM DRIVE) and 5 ms on level 25 (VICTORY LAP), against a window of about 0.25 s either side.
+- Late cars. With the hold on, the sequencer goes back four bars at the end of the final chorus, with a crash, and the ending comes on the first beat after the gate. Rendered (`node music.cjs hold`): the held bars sit at -17.2 dB in SUNSET STRIP and -15.6 in BLACKOUT, the same as their final choruses.
+- Length. In the fast-forward a level runs 58 to 73 s and 480 to 790 units; level 1 is about 480 against the old 520, level 25 about 670.
+- The rate. A first try (gaps of 1, 0.9 and 0.8 of the level's by section) came out 7% under the old build a second, most of it in closures: the same number a level as before, in longer levels. The section gaps are now 0.95, 0.87 and 0.78 and the roadworks chance 12% to 17.5% (9% to 13% before). Over levels 1 to 25 the hazards a second then match the old build level by level within the noise between runs (about 7%): 1.62 a second over the 25 against 1.60. Closures come about 2.4 a level.
+- The rest. Six to nine tapes reach the car in the breakdown, and no hazards.
+- Antepieces. Spacing them by spawn distance was not enough: on level 6 the first cutter came in with two slow trucks from the row before, because trucks close at under half road speed. They are now checked by arrival time and keep all three lanes clear around them.
+- `tests/traps.cjs`: no hazard in an arrow's lane in 61 to 71 closures, nothing unavoidable at one lane per 1.5 units, and 7 and 9 a half hour that need a lane change in under 3 units (5 to 13 before).
+- `tests/perf.cjs`: 76 to 82 draws a frame, 16 MB of textures (the truck frames are a little smaller), 32 MB of heap, no late steps.
+- The hit pause (60 ms on a hit, 120 on a wreck) works as built; whether it feels right needs the phone.
+
+Sources for this section:
+- https://www.extentofthejam.com/pseudo/ (Lou's Pseudo 3D page, also cited in passes 2, 11 and 12)
+- https://www.moddb.com/games/pico-racer/tutorials/perspective-tricks-in-pico-racer (read)
+- https://discussions.unity.com/t/2d-sprites-with-perspective-camera/146239, https://discourse.threejs.org/t/correcting-sprite-group-alignment-on-fov-distortion/75614, https://gamedev.net/forums/topic/717455-sprite-sheet-pseudo-3d-full-freedom-rotation (search summaries)

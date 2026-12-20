@@ -40,7 +40,14 @@ const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
 const TRAFFIC_C = [0.55, 0.72], GAP = 2.5, WALL = 6, LCZ = 4;
 const SWIPE = 40;   // world px a finger must travel sideways to count as a swipe (about 30 CSS px on a phone)
 const LANES = [-RW * 2 / 3, 0, RW * 2 / 3];
-const LEVEL_LEN = 520;          // world units per level (about 70 s)
+// A level lasts as long as its song (decision 27): the FINISH gate stands where the car, driving
+// without a hit, will be when the song's last bar ends (fitLevel). LEVEL_LEN is only the length
+// before the first level is dealt. The song's sections pace the spawner by the bar a row reaches the
+// car in (pace): the level's own gap in the intro and verse, 0.88 of it in the chorus, none in the
+// breakdown, which is a rest with two short trails of tapes TRAIL units apart (restRow), and 0.78 in
+// the final chorus and while its last bars go round for a car that is late (Music.setHold).
+const LEVEL_LEN = 520, TRAIL = 3, FIT_DT = 1 / 60;
+const pace = b => b < 12 ? 0.95 : b < 20 ? 0.87 : b < 24 ? 0 : 0.78;
 // Each level ends at a FINISH gate. No new rows spawn in the last LAST_ROW units before it, and no
 // traffic or roadworks in the last LAST_CAR (cars close slowly, so they would still be ahead at the gate).
 const LAST_ROW = 40, LAST_CAR = 60;
@@ -59,7 +66,7 @@ const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
 function ramp(n) {
   const t = Math.min(n, LEVELS.length - 1) / (LEVELS.length - 1), e = Math.sqrt(t), loop = Math.floor(n / LEVELS.length);
   return {
-    speed: 7 + 3.6 * e + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e, works: 0.09 + 0.04 * e,
+    speed: 7 + 3.6 * e + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e, works: 0.12 + 0.055 * e,
     truck: n < TRUCK_FROM ? 0 : 0.18 + 0.12 * t, cut: n < CUT_FROM ? 0 : 0.3 + 0.2 * t
   };
 }
@@ -258,6 +265,9 @@ const Music = (() => {
   // between songs: fin = an ending asked for ('big' or 'soft'), idle = the vamp is playing,
   // cue = setTrack asked for the next song, ib = steps into the vamp, grp = the strip group voices go to
   let fin = null, idle = false, cue = false, ib = 0, hush = 0, grp = 'band';
+  // the level's clock: t0 = when the playing song's intro began. In a level (hold) the final chorus's
+  // last four bars go round until the car reaches the gate, and again marks each time they do
+  let t0 = 0, hold = false, again = false;
   const bags = {}, dealt = {};
   // errors are kept for the ?debug readout and logged once each, never allowed to stop the band
   const fail = e => { const m = String((e && e.message) || e); if (m !== lastErr) console.error('music:', e); lastErr = m; };
@@ -1198,9 +1208,10 @@ const Music = (() => {
     // after a soft ending the vamp plays at least a bar before the next song, so the band's held
     // notes are gone before its group is faded up again (a run started while a song plays in the garage)
     if (idle) { const wait = hush > 0; if (wait) hush--; if (!cue || wait) return between(t); begin(t); }
+    const round = again; again = false;
     if (s16 === 0 && (want !== song || !steps)) {   // the first step, or a song change landing on the bar line
       if (steps) crash(t);
-      song = want; sec = 0; bar = 0; lastLead = null; cue = false;
+      song = want; sec = 0; bar = 0; lastLead = null; cue = false; t0 = t;
       const S = 60 / SONGS[song].bpm / 4; dly.l.delayTime.setValueAtTime(S * 3, t); dly.r.delayTime.setValueAtTime(S * 3, t);
     }
     const SG = SONGS[song], id = FORM[sec], X = SECTIONS[id], S = 60 / SG.bpm / 4, s = s16, q = s % 4 === 0;
@@ -1214,7 +1225,7 @@ const Music = (() => {
       const fill = band && last && s >= 12;
       const DR = DRUMS[SG.drums || 'four'];
       if (DR.kick.includes(s) && !fill && (band || (id === 'I' && bar >= 2) || (id === 'D' && bar === 0 && s === 0))) { kick(t, q ? 1 : 0.85); kicked = true; }
-      if (s === 0 && bar === 0 && id !== 'I') crash(t);
+      if (s === 0 && (bar === 0 || round) && id !== 'I') crash(t);
       if (band && !fill && DR.snare.includes(s)) { snare(t, 1); if (big) clap(t, 0.9); }
       if (band && !last && bar % 4 === 3 && s >= 14) snare(t, 0.4, 0.4);   // pickup at the end of each four-bar phrase
       if (fill) id === 'A' ? snare(t, 0.5 + 0.15 * (s - 12)) : tom(t, [196, 165, 131, 98][s - 12], 1);
@@ -1314,14 +1325,16 @@ const Music = (() => {
   // intro's filter opens. The echo time glides to the new tempo rather than jumping.
   function begin(t) {
     idle = false; cue = false; grp = 'band'; fade('band', t, 1); fade('end', t, 0, 0.25);
-    song = want; sec = bar = s16 = 0; lastLead = null;
+    song = want; sec = bar = s16 = 0; lastLead = null; t0 = t; again = false;
     const S = 60 / SONGS[song].bpm / 4; dly.l.delayTime.setTargetAtTime(S * 3, t, 0.03); dly.r.delayTime.setTargetAtTime(S * 3, t, 0.03);
   }
   function advance() {
     steps++;
     if (++s16 < 16) return; s16 = 0;
     if (++bar < SECTIONS[FORM[sec]].bars) return; bar = 0;
-    sec = sec + 1 < FORM.length ? sec + 1 : LOOP;
+    // past the final chorus: in a level its last four bars again, until the car reaches the gate
+    // (the scene asks for the ending there); in the garage, back to the verse
+    if (sec + 1 < FORM.length) sec++; else if (hold) { bar = SECTIONS[FORM[sec]].bars - 4; again = true; } else sec = LOOP;
   }
   // One failing step is skipped, not retried: before, an exception left `next` where it was, so every
   // tick threw on the same step and the music went silent while sound effects carried on. If the
@@ -1403,6 +1416,16 @@ const Music = (() => {
     // The next song. Between songs (after finish) it starts from its intro on the next 16th;
     // otherwise it waits for the bar line and the snare rolls into it.
     setTrack(n) { want = n % SONGS.length; cue = idle || !!fin; },
+    // The level's clock (decision 27). clock: seconds since the playing song's intro began, negative
+    // while it is queued to start, null between songs or while another is cued. tempo(n) and bars give
+    // a song's length (bars * 240 / tempo s), and ahead how far ahead the sequencer schedules, which
+    // the scene allows for so the big ending lands on the bar line after the last bar. hold(on): in a
+    // level, the final chorus's last four bars go round until finish(); off, the song loops to the verse.
+    get clock() { return ctx && !idle && !cue && song === want ? ctx.currentTime - t0 : null; },
+    tempo(n) { return SONGS[n].bpm; },
+    bars: FORM.reduce((a, k) => a + SECTIONS[k].bars, 0),
+    ahead: AHEAD,
+    setHold(on) { hold = on; },
     // End the song on the next beat: big at the finish line, soft when quitting to the garage.
     // The vamp plays until setTrack. Works muted too, so the band is never left mid-song.
     finish(big) { if (ctx && !idle) fin = big ? 'big' : 'soft'; },
@@ -1461,23 +1484,26 @@ const Music = (() => {
       const SG = SONGS[n % SONGS.length], bars = FORM.reduce((a, k) => a + SECTIONS[k].bars, 0);
       const secs = bars * 240 / SG.bpm + 3, off = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
       init(off); song = want = n % SONGS.length; sec = bar = s16 = steps = 0; intensity = level; lastLead = null; beats.length = 0;
-      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05;
+      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05; hold = again = false;
       const S = 60 / SG.bpm / 4;
       for (let k = 0; k < bars * 16; k++) { play(next); next += S; advance(); }
       return { buffer: await off.startRendering(), bars, bpm: SG.bpm };
     },
     // test only: a level change. Song n's final chorus, finished two and a half beats into its
     // fourth bar, the last chord and the vamp, then song m cued mid-bar and played from its intro
-    // into the verse. marks: where each part starts, in seconds. Replaces the live graph.
-    async renderEnd(n, m, sr = 22050) {
+    // into the verse. With late > 0 the car is late: the whole final chorus, then its last four bars
+    // go round (hold) for late more bars before the gate, a beat and a half into the next.
+    // marks: where each part starts, in seconds. Replaces the live graph.
+    async renderEnd(n, m, sr = 22050, late = 0) {
       n %= SONGS.length; m %= SONGS.length;
-      const pre = 16 * 3 + 10, vamp = 16 * 8 + 6, post = 16 * 6, SA = 60 / SONGS[n].bpm / 4, SB = 60 / SONGS[m].bpm / 4;
+      const pre = late ? 16 * (8 + late) + 6 : 16 * 3 + 10, vamp = 16 * 8 + 6, post = 16 * 6, SA = 60 / SONGS[n].bpm / 4, SB = 60 / SONGS[m].bpm / 4;
       const secs = (pre + vamp) * SA + post * SB + 4, off = new OfflineAudioContext(2, Math.ceil(secs * sr), sr);
       init(off); song = want = n; sec = FORM.indexOf('E'); bar = s16 = 0; steps = 1; intensity = 0; lastLead = null; beats.length = 0;
-      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05;
+      fin = null; idle = cue = false; hush = 0; master.gain.value = VOL; next = 0.05; hold = late > 0; again = false;
       const marks = [['final chorus', next]];
       for (let k = 0; k < pre + vamp + post; k++) {
         if (k === pre) fin = 'big';
+        if (again && !idle) marks.push(['held', next]);
         if (k === pre + vamp) { want = m; cue = true; }
         if (fin && s16 % 4 === 0) marks.push(['last chord', next]);
         if (idle && ib === 0 && !cue) marks.push(['vamp', next]);
@@ -1485,6 +1511,7 @@ const Music = (() => {
         if (!idle && song === m && sec === 1 && bar === 0 && s16 === 0) marks.push(['next verse', next]);
         play(next); next += 60 / SONGS[song].bpm / 4; advance();
       }
+      hold = false;
       return { buffer: await off.startRendering(), marks, stop: next, bpm: SONGS[n].bpm };
     }
   };
@@ -1497,13 +1524,40 @@ window.__music = Music;   // test handle (tests/music.cjs)
    so there are no image files. Swap these for real sprites later. */
 function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
-function tex(scene, key, w, h, draw, outline) {
-  const t = scene.textures.createCanvas(key, w, h); const c = t.getContext();
-  draw(c, w, h);
-  const m = outline && solidMask(t.canvas);
-  pixelize(t); t.refresh();
+// Draws a texture at world size, then keeps pixelize's half-size result: one texel per canvas
+// pixel, a quarter of the memory of the full-size copy it used to scale back up to (61.6 MB of
+// canvas from level 3 on became about 15). full keeps a texture at world size: 'scan', the one a
+// TileSprite repeats.
+function tex(scene, key, w, h, draw, outline, full) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const c = cv.getContext('2d'); draw(c, w, h);
+  const m = outline && solidMask(cv), small = pixelize(cv);
+  // The old pixelize drew its result back through the draw's own context, so state a draw left
+  // behind applied a second time: the horizon glow ends on globalAlpha 0.55 and has always been
+  // faded twice. globalAlpha is carried over here. Any other leftover state (a transform, shadow,
+  // filter or blend) takes the old full-size route, so the texture still comes out as it always has.
+  const T = c.getTransform(), clean = T.isIdentity && c.globalCompositeOperation === 'source-over' && c.filter === 'none'
+    && (c.shadowBlur === 0 && c.shadowOffsetX === 0 && c.shadowOffsetY === 0 || rgba0(c.shadowColor));
+  if (full || !clean) {
+    c.clearRect(0, 0, w, h); c.imageSmoothingEnabled = false; c.drawImage(small, 0, 0, w, h); addTex(scene, key, cv, false);
+    if (!full) (window.__texFull || (window.__texFull = [])).push(key);
+  } else {
+    let out = small;
+    if (c.globalAlpha < 1) { out = document.createElement('canvas'); out.width = small.width; out.height = small.height;
+      const oc = out.getContext('2d'); oc.globalAlpha = c.globalAlpha; oc.drawImage(small, 0, 0); }
+    addTex(scene, key, out, true);
+    if (m) outlineTex(scene, key, out, m);
+  }
+}
+const rgba0 = col => /^rgba\(.*,\s*0\)$/.test(col);
+// A half-size texture draws at full size: Phaser 4 divides the quad by the source's resolution
+// (TexturerImage), and realWidth/realHeight give the sprite its full width and height, which set
+// its origin, flips and hit area. Sampled NEAREST, every pixel lands where it did before.
+function addTex(scene, key, cv, half) {
+  const t = scene.textures.addCanvas(key, cv);
+  if (half) { t.source[0].resolution = 0.5; const z = t.get().data.sourceSize; z.w = cv.width * 2; z.h = cv.height * 2; }
   t.setFilter(Phaser.Textures.FilterMode.NEAREST);
-  if (m) outlineTex(scene, key, t.canvas, m);
+  return t;
 }
 
 /* ---------- hazard outlines ----------
@@ -1527,17 +1581,18 @@ function solidMask(src) {
   for (let i = 0; i < m.length; i++) m[i] = out[i] ? 0 : 1;
   return { m, sw };
 }
+// src is the half-size texture, the mask's own resolution, so both copies are half size too
 function outlineTex(scene, key, src, { m, sw }) {
-  const w = src.width, h = src.height;
-  const sil = scene.textures.createCanvas(key + '_s', w, h), sc = sil.getContext();
-  sc.fillStyle = OUTLINE;
-  for (let i = 0; i < m.length; i++) if (m[i]) sc.fillRect(i % sw * 2, Math.floor(i / sw) * 2, 2, 2);
-  const body = scene.textures.createCanvas(key + '_b', w, h), bc = body.getContext();
+  const w = src.width, h = src.height, mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const sil = mk(), sc = sil.getContext('2d'), si = sc.createImageData(w, h), sd = si.data, o = rgb(OUTLINE);
+  for (let i = 0; i < m.length; i++) if (m[i]) { sd[i * 4] = o[0]; sd[i * 4 + 1] = o[1]; sd[i * 4 + 2] = o[2]; sd[i * 4 + 3] = 255; }
+  sc.putImageData(si, 0, 0);
+  const body = mk(), bc = body.getContext('2d');
   bc.drawImage(src, 0, 0);
   const id = bc.getImageData(0, 0, w, h), d = id.data;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!m[(y >> 1) * sw + (x >> 1)]) d[(y * w + x) * 4 + 3] = 0;
+  for (let i = 0; i < m.length; i++) if (!m[i]) d[i * 4 + 3] = 0;
   bc.putImageData(id, 0, 0);
-  [sil, body].forEach(t => { t.refresh(); t.setFilter(Phaser.Textures.FilterMode.NEAREST); });
+  addTex(scene, key + '_s', sil, true); addTex(scene, key + '_b', body, true);
 }
 
 /* ---------- 16-bit post-process ----------
@@ -1545,8 +1600,9 @@ function outlineTex(scene, key, src, { m, sw }) {
    matrix and snapped to 16 levels per colour channel (4096 colours, close to
    SNES/Genesis range). Alpha is dithered too, so glows become pixel halos. */
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v / 16 - 0.47);
-function pixelize(t, f = 2) {
-  const src = t.canvas, w = src.width, h = src.height, sw = Math.ceil(w / f), sh = Math.ceil(h / f);
+// returns the shrunk, dithered canvas (src is left as drawn)
+function pixelize(src, f = 2) {
+  const w = src.width, h = src.height, sw = Math.ceil(w / f), sh = Math.ceil(h / f);
   const sm = document.createElement('canvas'); sm.width = sw; sm.height = sh;
   const sc = sm.getContext('2d'); sc.drawImage(src, 0, 0, sw, sh);
   const id = sc.getImageData(0, 0, sw, sh), d = id.data, Q = 17;
@@ -1557,7 +1613,30 @@ function pixelize(t, f = 2) {
     for (let k = 0; k < 3; k++) d[i + k] = Math.max(0, Math.min(255, Math.round((d[i + k] + b * Q) / Q) * Q));
   }
   sc.putImageData(id, 0, 0);
-  const c = t.getContext(); c.clearRect(0, 0, w, h); c.imageSmoothingEnabled = false; c.drawImage(sm, 0, 0, sw * f, sh * f);
+  return sm;
+}
+
+/* ---------- Graphics without paths ----------
+   Graphics.fillPoints and lineBetween build a Path of point objects and triangulate it on every
+   draw, which for the road and the tail lights was most of the 26 MB of garbage the game made a
+   second. fillTriangle goes straight to the batch, and a quad was two triangles anyway. */
+function gQuad(g, ax, ay, bx, by, cx, cy, dx, dy) { g.fillTriangle(ax, ay, bx, by, cx, cy); g.fillTriangle(ax, ay, cx, cy, dx, dy); }
+// A quad as fillPoints(..., true) drew it. Phaser's FillPath drops a corner that lies within
+// pathDetailThreshold (one canvas pixel, two world px) of the last corner it kept, so a far dash or
+// rumble block came out as a sliver or nothing at all. That is how the road has always looked, so
+// the same rule applies here.
+function gFill4(g, ax, ay, bx, by, cx, cy, dx, dy) {
+  let lx = ax, ly = ay, n = 1, x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0;
+  if (Math.abs(bx - lx) > 2 || Math.abs(by - ly) > 2) { x1 = lx = bx; y1 = ly = by; n++; }
+  if (Math.abs(cx - lx) > 2 || Math.abs(cy - ly) > 2) { if (n === 1) { x1 = cx; y1 = cy; } else { x2 = cx; y2 = cy; } lx = cx; ly = cy; n++; }
+  if (Math.abs(dx - lx) > 2 || Math.abs(dy - ly) > 2) { if (n === 1) { x1 = dx; y1 = dy; } else if (n === 2) { x2 = dx; y2 = dy; } else { x3 = dx; y3 = dy; } n++; }
+  if (n === 4) gQuad(g, ax, ay, x1, y1, x2, y2, x3, y3);
+  else if (n === 3) g.fillTriangle(ax, ay, x1, y1, x2, y2);
+}
+// a line w wide in the current fill style: the quad Phaser stroked for a two-point path
+function gLine(g, x1, y1, x2, y2, w) {
+  const dx = x2 - x1, dy = y2 - y1, k = w / 2 / (Math.hypot(dx, dy) || 1), nx = -dy * k, ny = dx * k;
+  gQuad(g, x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny);
 }
 
 /* ---------- colour helpers ---------- */
@@ -1767,8 +1846,8 @@ function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 /* Render a car model. yaw in radians (positive = nose to the left),
    camX = camera offset to the car's right (shows the right flank). */
 const SKYC = [255, 214, 246];   // what upward faces reflect
-function renderCar(c, w, h, spec, model, yaw, camX, camH = 150) {
-  const f = 720, D0 = 720, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
+function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
+  const f = D0, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
   const hz = h - 8 - f * camH / D0;
   const rot = q => { const zc = q[2] - piv; return [q[0] * cs - zc * sn, q[1], q[0] * sn + zc * cs + piv]; };
   const proj = q => { const Z = q[2] + D0; return [w / 2 + f * (q[0] - camX) / Z + f * camX / D0, hz + f * (camH - q[1]) / Z, Z]; };
@@ -1915,13 +1994,16 @@ const TRUCKS = {
   tanker: Object.assign({}, TRUCK_BASE, { kind: 'tanker', trailer: '#b8b4d4', body: '#ff8a1a', lower: '#3a1a00', rim: '#ffd166', rim2: '#ff2a6d', wheel: '#e0e0ea', lamp: [95, 61] }),
   box:    Object.assign({}, TRUCK_BASE, { kind: 'box', trailer: '#1f7f8c', body: '#e02a8a', lower: '#200818', rim: '#00f0ff', rim2: '#ffd166', wheel: '#a8a4c0', lamp: [95, 53] })
 };
-const TRUCK_VIEW = 2.2;   // side-lane camera offset for trucks, times a car's
-// Trucks are rendered from a camera 400 up, not a car's 150. The game's own camera is about 520 up
-// at the player's depth (the horizon sits 520 px over the car's wheels at one unit a pixel), and a
-// camera at 150 sat halfway up the trailer (58 to 270), so its sides ran downhill to the cab while the
-// road climbed to the horizon: passing, a truck looked tipped nose down (Ryan, 2026-12-20). 520
-// matched the road but showed too much roof. The frames are taller to fit the stacks (306 high).
-const TRUCK_CAM = 400, TRUCK_H = 362;
+// Trucks are rendered from the game's own camera, so their edges run to the road's vanishing point
+// at every depth. Traffic is drawn at CAR_B / z world px per model unit, and the road's horizon sits
+// D (620) world px over the wheels at depth 1, so the camera is D / CAR_B (633) up; in a side lane it
+// sits LANES[2] / CAR_B (224) to the side, which puts the vanishing point in the middle of the road.
+// Only the distance cannot be right at every depth: a frame is rendered from where its view is mostly
+// seen (TRUCK_Z, in units of depth; one unit is 720 world px, as in the player's frames). Nearer than
+// that the truck looks a little short, further a little long, but its lines still meet the horizon.
+// A camera at 150 and then 400 aimed the sides at a point under the horizon, and a passing truck
+// looked tipped nose down (Ryan, 2026-12-20). A camera this high sees the roof, as the road does.
+const CAR_B = 0.98, TRUCK_CAM = D / CAR_B, TRUCK_Z = { side: 2, C: 5 }, TRUCK_W = 340, TRUCK_H = 412;
 function buildTruck(p) {
   const F = [], W = p.w / 2, tz = p.len - 170, B = p.box, kind = p.kind;
   const quad = (pts, mat, n, extra) => F.push(Object.assign({ pts, mat, n }, extra || {}));
@@ -1979,6 +2061,15 @@ function buildTruck(p) {
     const cb = kind === 'box' ? 64 : ys;
     box(-W, W, cb, B, 0, tz, 'trailer', { back: { tail: true, edges: [[0, 1, p.rim], [1, 2, p.rim], [2, 3, p.rim], [3, 0, p.rim]] },
       left: { edges: [[1, 2, p.rim], [0, 3, p.rim]] }, right: { edges: [[2, 3, p.rim], [0, 1, p.rim]] } });
+    // the roof, which the game's high camera sees as a truck passes: a rail along each top edge, and
+    // roof bows across a van or reefer, or a container's corrugations and the castings at its corners
+    let rl = 0;
+    const tq = (x0, x1, z0, z1, mat) => quad([[x0, B + 0.8, z0], [x1, B + 0.8, z0], [x1, B + 0.8, z1], [x0, B + 0.8, z1]], mat, [0, 1, 0], { decal: true, ofs: 400 + rl++ * 0.01 });
+    if (kind === 'box') {
+      for (let zz = 10; zz < tz - 14; zz += 24) { tq(-W + 6, W - 6, zz, zz + 8, 'trailerHi'); tq(-W + 6, W - 6, zz + 10, zz + 16, 'trailerRib'); }
+      both(sd => [[0, 14], [tz - 14, tz]].forEach(([z0, z1]) => tq(sd < 0 ? -W : W - 14, sd < 0 ? -W + 14 : W, z0, z1, 'steel')));
+    } else for (let zz = 40; zz < tz - 10; zz += 56) tq(-W + 8, W - 8, zz, zz + 3, 'trailerRib');
+    both(sd => tq(sd < 0 ? -W : W - 7, sd < 0 ? -W + 7 : W, kind === 'box' ? 14 : 0, kind === 'box' ? tz - 14 : tz, 'trailerHi'));
     const box2 = kind === 'box', fr = kind === 'reefer' ? 'chrome' : box2 ? 'trailerRib' : 'frame';
     const dy0 = box2 ? 76 : 72, dy1 = B - 14;   // the doors
     if (!box2) rq(-W, ys, W, dy0, 'frame');      // the sill under the doors
@@ -2098,7 +2189,8 @@ function carFrames(scene, car) {
 function truckFrames(scene) {
   if (scene.textures.exists('t_' + Object.keys(TRUCKS)[0] + 'C')) return;
   Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, TRUCK_H, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * TRUCK_VIEW, TRUCK_CAM).lamps; }, true)); });
+    Object.entries(VIEW).forEach(([v, cx]) => { const side = Math.sign(cx), D0 = 720 * (side ? TRUCK_Z.side : TRUCK_Z.C) / CAR_B;
+      tex(scene, 't_' + name + v, TRUCK_W, TRUCK_H, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, side * LANES[2] / CAR_B, TRUCK_CAM, D0).lamps; }, true); }); });
 }
 /* ---------- garage side views ----------
    Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
@@ -3014,7 +3106,7 @@ function makeArt(scene) {
     const lg = c.createLinearGradient(40, 0, w - 40, 0); lg.addColorStop(0, 'rgba(0,240,255,0)'); lg.addColorStop(0.5, '#00f0ff'); lg.addColorStop(1, 'rgba(0,240,255,0)');
     c.fillStyle = lg; c.fillRect(40, 246, w - 80, 4);
   });
-  tex(scene, 'scan', 8, 4, (c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 8, 2); });
+  tex(scene, 'scan', 8, 4, (c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 8, 2); }, false, true);
   tex(scene, 'vig', W, H, (c, w, h) => { const g = c.createRadialGradient(w / 2, h * 0.45, h * 0.42, w / 2, h * 0.45, h * 0.8); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(5,0,15,0.5)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
   // exhaust flame: three solid nested teardrops, since a soft gradient dithers down to a few dull pixels.
   // The round end sits on the pipe (origin y = 6/h) and the tip points at the camera, which is down the screen.
@@ -3112,6 +3204,7 @@ class Drive extends Phaser.Scene {
 
   create() {
     makeArt(this);
+    this.warmShaders();
     this.cameras.main.setZoom(0.5).centerOn(W / 2, H / 2);
     this.best = Math.max(store.get('nh_best', 0), boot.data.best || 0);
     // title | garage (pick a level and a car) | play | paused | clear (results after the finish) | wrecked
@@ -3120,9 +3213,12 @@ class Drive extends Phaser.Scene {
     this.dist = 0; this.levelDist = 0; this.nextSpawn = 14; this.worksEnd = 0;
     this.nextPalm = [0, 1.3]; this.nextBush = [0, 0.6]; this.nextLamp = 3;   // scenery schedules, [left, right]
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
-    this.carX = 0; this.lane = 1; this.objs = []; this.palms = [];
+    this.carX = 0; this.lane = 1; this.objs = []; this.palms = []; this.spare = [];
     this.keep = [];   // lanes a roadworks closure keeps clear of hazards: { li, a, b } in this.dist (see spawnWorks)
     this.v = 4.5; this.gate = null; this.waitUntil = 0; this.newLevel();
+    // the level's song (songDealt): its index and tempo, and its clock, null until its intro starts
+    this.len = LEVEL_LEN; this.song = 0; this.songBpm = 120; this.songT = null; this.songWait = 0;
+    this.trail = { left: 0, runs: 0, li: 1 }; this.calm = false; this.ante = null; this.freeze = 0;
     this.starsWon = store.get('nh_stars', {});   // best stars per level number, 1 to 3
     this.lvBest = store.get('nh_lvbest', {});    // best score within each level, by level number
     this.secrets = store.get('nh_secret', []);   // the secret songs found (see SECRETS)
@@ -3322,7 +3418,7 @@ class Drive extends Phaser.Scene {
       g.fillStyle(0x05010d, 1).fillRect(14, 112, 92, 8);
       g.fillStyle(0xff71ce, 1).fillRect(16, 114, Math.round(88 * this.refill / REFILL / 2) * 2, 4);
     }
-    const px = CX - 160, pw = 320, py = 146, f = Phaser.Math.Clamp(this.levelDist / LEVEL_LEN, 0, 1);
+    const px = CX - 160, pw = 320, py = 146, f = Phaser.Math.Clamp(this.levelDist / this.len, 0, 1);
     g.fillStyle(0x05010d, 1).fillRect(px - 4, py - 4, pw + 8, 16);
     g.fillStyle(0x24103a, 1).fillRect(px, py, pw, 8);
     g.fillStyle(this.theme.edge, 1).fillRect(px, py, Math.round(pw * f / 2) * 2, 8);
@@ -3387,7 +3483,13 @@ class Drive extends Phaser.Scene {
     // ?debug in the address shows the audio state at the bottom of the screen, for checking on a phone
     if (/debug/.test(location.search)) {
       const dbg = this.txt(16, H - 60, '', 16, '#9fffb0', '#003a1a').setOrigin(0, 1).setDepth(2100).setAlign('left').setWordWrapWidth(W - 32).setLineSpacing(6);
-      this.time.addEvent({ delay: 400, loop: true, callback: () => dbg.setText(Music.info) });
+      // frame rate and WebGL draw calls a frame, for judging ?mt on the phone
+      const gl = this.sys.renderer && this.sys.renderer.gl; let draws = 0, f0 = this.game.loop.frame;
+      if (gl) { const de = gl.drawElements.bind(gl); gl.drawElements = (...a) => { draws++; return de(...a); }; }
+      this.time.addEvent({ delay: 400, loop: true, callback: () => {
+        const fr = this.game.loop.frame - f0; f0 = this.game.loop.frame;
+        dbg.setText(`${Math.round(this.game.loop.actualFps)} fps  ${fr ? Math.round(draws / fr) : 0} draws a frame${/[?&]mt\b/.test(location.search) ? '  (mt)' : ''}\n` + Music.info); draws = 0;
+      } });
     }
     this.input.keyboard.on('keydown', e => {
       const k = e.code;
@@ -3481,7 +3583,8 @@ class Drive extends Phaser.Scene {
     this.state = 'clear'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
     const st = this.stat, stars = st.hits === 0 ? 3 : st.hits === 1 ? 2 : 1, bonus = [0, 1000, 2500, 5000][stars], n = this.level;
     this.score += bonus;
-    if (this.score > this.best) { this.best = this.score; store.set('nh_best', Math.floor(this.best)); }
+    if (this.score > this.best) this.best = this.score;
+    this.saveBest();
     // the level's own score (every level starts with no combo, so these compare fairly), its best,
     // and anything the stars just unlocked
     const lvScore = Math.floor(this.score - this.levelScore), prev = this.lvBest[n] || 0, before = this.totalStars(), first = !this.starsWon[n];
@@ -3515,11 +3618,18 @@ class Drive extends Phaser.Scene {
     this.newLevel();
     this.setLevel(this.level + 1);   // fades over, deals the next song and leaves a short gap before the first row
   }
-  // The last segment of the shield is gone. The car spins out and slides to a stop, the band sinks
-  // under the muffle, the road clears, and the screen offers the same level again.
+  // The last segment of the shield is gone. The road stops for a moment, the car spins out and slides
+  // to a stop, the song ends into the vamp under the muffle, the road clears, and the screen offers the
+  // same level again.
+  // localStorage writes block the main thread, so the best score is saved when a run stops (a
+  // finish, a wreck, a pause, which the app going to the background also causes, or quitting)
+  // rather than once a second while it climbs
+  saveBest() { if (Math.floor(this.best) > store.get('nh_best', 0)) store.set('nh_best', Math.floor(this.best)); }
   wreck() {
+    this.saveBest();
     this.state = 'wrecked'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
-    this.combo = 0; this.mult = 1; Music.setIntensity(0); Music.sfx('wreck');
+    this.combo = 0; this.mult = 1; Music.setIntensity(0); Music.sfx('wreck'); Music.finish(false);
+    this.freeze = 120;
     this.cameras.main.shake(420, 0.016); this.cameras.main.flash(260, 255, 40, 90);
     const dir = Math.random() < 0.5 ? -1 : 1;
     (this.yawTimers || []).forEach(t => t.remove(false));
@@ -3530,7 +3640,7 @@ class Drive extends Phaser.Scene {
     this.smokeUntil = this.time.now + 900; this.smokeDir = dir;
     this.clearRoad();
     this.waitUntil = Infinity;
-    const pct = Math.min(99, Math.floor(this.levelDist / LEVEL_LEN * 100));
+    const pct = Math.min(99, Math.floor(this.levelDist / this.len * 100));
     this.time.delayedCall(1100, () => {
       if (this.state !== 'wrecked') return;
       this.showOverlay('WRECKED', 'TAP TO RETRY', `LEVEL ${this.level + 1}  ${this.theme.name}\n${pct}% OF THE WAY THERE`);
@@ -3538,21 +3648,23 @@ class Drive extends Phaser.Scene {
       this.waitUntil = this.time.now + 400;
     });
   }
-  // the same level from its start, with a full shield and the score it had when the level began
+  // the same level from its start, with a full shield and the score it had when the level began, and
+  // its song from the intro, so the gate still lands on the last bar
   retry() {
-    this.hideOverlay(); Music.release();
+    this.hideOverlay(); Music.release(); Music.setTrack(this.song);   // the song again, from its intro
     this.clearRoad(true);
     this.state = 'play'; this.score = this.levelScore; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
-    this.newLevel();
+    this.newLevel(); this.songDealt(this.song);
     this.showBanner('LEVEL ' + (this.level + 1) + '\n' + this.theme.name, 'TRY AGAIN');
   }
   // Out of a run (from the pause menu, a wreck or the results) or in from the title. The song ends
   // softly into the vamp, the road clears and the car waits side on in the garage.
   toGarage() {
+    this.saveBest();
     if (this.state === 'paused') { this.tweens.resumeAll(); Music.resume(); }
-    this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.lounge();
+    this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.setHold(false); Music.lounge();
     this.clearRoad(true);
     this.state = 'garage'; this.touch = null; this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
     [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT, this.hud, this.car].forEach(o => o.setVisible(false));
@@ -3567,6 +3679,7 @@ class Drive extends Phaser.Scene {
     this.refreshBest(); this.bestT.setVisible(true);
   }
   pause() {
+    this.saveBest();
     this.state = 'paused'; Music.pause(); this.tweens.pauseAll();
     this.showOverlay('PAUSED', 'TAP TO RESUME', 'Score  ' + Math.floor(this.score).toLocaleString());
     this.titleT.setFontSize(48); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(700);
@@ -3587,6 +3700,8 @@ class Drive extends Phaser.Scene {
     const [oy, os] = ORB[L.kind];
     this.orb.y = HY + (L.orbY ?? oy); this.orbBase = L.orbS ?? os; this.orb.setScale(this.orbBase);
     this.palms.forEach(p => p.spr.setTexture(p.kind + i));
+    // the pool's images still hold the old theme's textures, which dropTheme is about to remove
+    this.spare.forEach(m => m.destroy()); this.spare.length = 0;
     if (was !== i) dropTheme(this, was);
   }
   setLevel(n, instant) {
@@ -3598,7 +3713,8 @@ class Drive extends Phaser.Scene {
       this.lvlT.setText('LEVEL ' + (n + 1) + '  ' + L.name);
       const f = this.secrets, k = this.secretNext || (f.length && Math.random() < SECRETS.chance ? f[Math.floor(Math.random() * f.length)] : 0);
       this.secretNext = 0;
-      Music.setTrack(k ? Music.secret(k) : Music.pick(i));
+      const song = k ? Music.secret(k) : Music.pick(i);
+      Music.setTrack(song); this.songDealt(song);
       this.showBanner('LEVEL ' + (n + 1) + '\n' + L.name, 'NOW PLAYING  ' + Music.title + (k ? '\nSECRET TRACK' : '') + news);
     };
     if (instant) return apply();
@@ -3622,7 +3738,7 @@ class Drive extends Phaser.Scene {
   // trails and turn signal on top of it.
   addCar(name, li, z, c) {
     if (TRUCKS[name]) truckFrames(this);
-    const o = this.addObj('t_' + name + 'C', LANES[li], z, 'hazard', 0.98);
+    const o = this.addObj('t_' + name + 'C', LANES[li], z, 'hazard', CAR_B);
     o.car = name; o.c = c; o.fx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
     o.spr.once(Phaser.GameObjects.Events.DESTROY, () => o.fx.destroy());
     this.place(o); return o;
@@ -3631,30 +3747,99 @@ class Drive extends Phaser.Scene {
   // and barriers stays the same even though cars block their lane for anything spawned behind them.
   spawnRow() {
     this.keep = this.keep.filter(k => k.b > this.dist);
-    const R = this.ramp;
-    if (this.dist > this.worksEnd && this.levelDist > 40 && this.levelDist < LEVEL_LEN - LAST_CAR && Math.random() < R.works && this.spawnWorks()) return;
+    const R = this.ramp, calm = this.calm;
+    this.calm = false;
+    if (this.dist > this.worksEnd && this.levelDist > 40 && this.levelDist < this.len - LAST_CAR && Math.random() < R.works && this.spawnWorks()) return;
     const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2]), used = [];
     const n = Math.random() < R.two ? 2 : 1;
     for (let k = 0; k < n; k++) {
-      const r = Math.random(), car = r >= 0.42 && r < 0.85 && this.levelDist < LEVEL_LEN - LAST_CAR;
-      // a truck closes so slowly that one spawned late would still be ahead at the gate
-      let truck = car && Math.random() < R.truck, c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
-      if (truck) { const ct = Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]); if (this.levelDist + (ZFAR - ZCAR) / ct < LEVEL_LEN - 12) c = ct; else truck = false; }
-      const li = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR, c, null, true));
+      // on a level whose first truck or cutter is to come alone, the calm row before it has no traffic
+      let r = Math.random(), car = r >= 0.42 && r < 0.85 && this.levelDist < this.len - LAST_CAR && !(calm && this.ante);
+      // a truck closes so slowly that one spawned late would still be ahead at the gate; none, and no
+      // cutter, before the first one has come alone (anteRow)
+      let truck = car && Math.random() < R.truck && this.ante !== 'truck', c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
+      if (truck) { const ct = Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]); if (this.levelDist + (ZFAR - ZCAR) / ct < this.len - 12) c = ct; else truck = false; }
+      // traffic reaches the car later than a cone does, so a car that would arrive in the rest is a cone
+      if (car && !pace(this.barAt((ZFAR - ZCAR) / (c * this.v)))) { car = truck = false; c = 1; r = 0; }
+      // the first row of a level or a retry keeps out of the player's lane (calm)
+      const li = lanes.find(l => !used.includes(l) && !(calm && l === this.lane) && this.fits(l, ZFAR, c, null, true));
       if (li === undefined) continue;
       used.push(li);
       if (car) {
         const o = this.addCar(Phaser.Utils.Array.GetRandom(Object.keys(truck ? TRUCKS : TRAFFIC)), li, ZFAR, c);
         if (truck) o.moved = true;   // trucks keep to their lane
-        else if (Math.random() < R.cut) o.cut = true;
+        else if (Math.random() < R.cut && this.ante !== 'cut') o.cut = true;
       }
       else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1).flash = r >= 0.42;
     }
     const tl = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR + 3, 1, null, false));
-    if (tl !== undefined && Math.random() < 0.5) {
-      const gold = this.level >= SECRETS.goldFrom && Math.random() < SECRETS.gold;
-      this.addObj(gold ? 'tapeG' : 'tape', LANES[tl], ZFAR + 3, 'tape', TAPE).gold = gold;
+    if (tl !== undefined && Math.random() < 0.5) this.addTape(tl, ZFAR + 3);
+  }
+  addTape(li, z) {
+    const gold = this.level >= SECRETS.goldFrom && Math.random() < SECRETS.gold;
+    this.addObj(gold ? 'tapeG' : 'tape', LANES[li], z, 'tape', TAPE).gold = gold;
+  }
+  // The level's song was dealt (setLevel) or dealt again (retry). Its clock starts once its intro does
+  // (update); until then the level's length is reckoned as if the intro were 0.6 s away, about where it
+  // starts. The final bars go round until the gate, the first row is calm, and on the levels that bring
+  // in trucks and cutters, the first one comes alone (ante).
+  songDealt(n) {
+    this.song = n; this.songBpm = Music.tempo(n); this.songT = null; this.songWait = 0;
+    this.trail.left = this.trail.runs = 0; this.calm = true;
+    this.ante = this.level === TRUCK_FROM ? 'truck' : this.level === CUT_FROM ? 'cut' : null;
+    this.fitLevel(-0.6); Music.setHold(true);
+  }
+  // The gate goes where the car, driving on without a hit, will be when the song's last bar ends, less
+  // the time the sequencer schedules ahead and half a beat: the big ending asked for at the gate then
+  // lands on the bar line after the last bar (Music.clock). The speed climbs with the share of the level
+  // driven (update), so the length changes the speed a little; worked out three times, it settles to
+  // well under a unit. at: the song's clock now.
+  fitLevel(at) {
+    const bpm = this.songBpm, left = Music.bars * 240 / bpm - at - Music.ahead - 30 / bpm, R = this.ramp;
+    let len = this.len;
+    for (let k = 0; k < 3; k++) {
+      let d = this.levelDist, v = this.v;
+      for (let t = 0; t < left; t += FIT_DT) {
+        const target = R.speed + d / len * 0.8;
+        v += (target - v) * Math.min(1, FIT_DT * (v < target - 1.5 ? 2.5 : 30));
+        d += v * FIT_DT;
+      }
+      len = d;
     }
+    this.len = len;
+  }
+  // the bar of the level's song t seconds from now, counted from 0 (32 and on while its last bars go
+  // round); before its clock starts, the share of the level driven stands in for it
+  barAt(t) { return this.songT === null ? (this.levelDist + t * this.v) / this.len * Music.bars : (this.songT + t) * this.songBpm / 240; }
+  // The breakdown is the rest: nothing reaches the car in it but two short trails of tapes, three to
+  // five in a line, the first as the rest begins and the second from its third bar, each from a random
+  // lane and sometimes stepping one lane over. Returns the distance to the next row.
+  restRow(b) {
+    const T = this.trail;
+    if (!T.left) {
+      if (T.runs >= 2 || (T.runs === 1 && b < 22)) return TRAIL;
+      T.left = Phaser.Math.Between(3, 5); T.runs++; T.li = Phaser.Math.Between(0, 2);
+    } else if (Math.random() < 0.3) T.li = T.li === 1 ? (Math.random() < 0.5 ? 0 : 2) : 1;
+    if (this.fits(T.li, ZFAR, 1, null, false)) this.addTape(T.li, ZFAR);
+    T.left--;
+    return TRAIL;
+  }
+  // On the level that brings in trucks and the one that brings in cutters, the first comes alone, in
+  // the lane furthest from the player: nothing else reaches the car within a gap and a half of it, in any
+  // lane. Traffic closes at its own speed, so that is checked by when things arrive, not where they
+  // start: it waits while anything on the road would arrive with it, and keeps all three lanes clear
+  // around it after (this.keep, which its own lane change is let through). A cutter then pulls one lane
+  // toward the player: into the player's lane from beside it, or into the middle from the far side.
+  anteRow() {
+    const li = this.lane === 1 ? (Math.random() < 0.5 ? 0 : 2) : 2 - this.lane, truck = this.ante === 'truck';
+    const c = truck ? Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]) : Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]);
+    const at = this.dist + (ZFAR - ZCAR) / c, w = this.ramp.gap * 1.5;
+    if (!this.fits(li, ZFAR, c, null, true) || this.objs.some(o => o.type === 'hazard' && !o.knocked && !o.done && Math.abs(this.dist + (o.z - ZCAR) / o.c - at) < w)) return false;
+    const o = this.addCar(Phaser.Utils.Array.GetRandom(Object.keys(truck ? TRUCKS : TRAFFIC)), li, ZFAR, c);
+    if (truck) o.moved = true; else o.cut = true;
+    for (let l = 0; l < 3; l++) this.keep.push({ li: l, a: at - w, b: at + w, own: o });
+    this.ante = null;
+    return true;
   }
   // Roadworks: one lane closed for a stretch of 15 to 23 units, an arrow board pointing to the open side
   // and then a line of cones down the lane. Usually a side lane, as on a real road. Every piece must
@@ -3668,6 +3853,7 @@ class Drive extends Phaser.Scene {
     const zs = [ZFAR], n = Phaser.Math.Between(9, 14);
     for (let k = 0; k < n; k++) zs.push(ZFAR + 1.4 + k * 1.6);
     const a = this.dist + ZFAR - ZCAR - 5, b = this.dist + zs[zs.length - 1] - ZCAR + 3;
+    if (!pace(this.barAt((zs[zs.length - 1] + 3 - ZCAR) / this.v))) return false;   // it would run into the rest
     const kept = l => l === 1 ? [0, 2] : [1];
     const clear = l => this.objs.every(o => o.knocked || o.done || o.type !== 'hazard' || !(o.li === l || (o.lc && o.lc.li === l))
       || (t => t <= a || t >= b)(this.dist + (o.z - ZCAR) / o.c));
@@ -3677,6 +3863,8 @@ class Drive extends Phaser.Scene {
     this.addObj(dir > 0 ? 'arrowR' : 'arrowL', LANES[li], ZFAR, 'hazard', 1.5).works = dir;
     zs.slice(1).forEach(z => this.addObj('cone', LANES[li], z, 'hazard', 1.2));
     kept(li).forEach(k => this.keep.push({ li: k, a, b }));
+    // three to five tapes down the lane the arrow points to, through the closure
+    for (let k = 0, nt = Phaser.Math.Between(3, 5); k < nt; k++) if (this.fits(li + dir, ZFAR + 2 + k * 3.2, 1, null, false)) this.addTape(li + dir, ZFAR + 2 + k * 3.2);
     this.worksEnd = this.dist + zs[zs.length - 1] - ZFAR + 60;   // the next closure comes no sooner than this
     return true;
   }
@@ -3687,7 +3875,7 @@ class Drive extends Phaser.Scene {
   // lanes reaching the player within WALL of each other, or reaching it in a lane roadworks keep clear.
   fits(li, z, c, self, hazard) {
     const arr = (z - ZCAR) / c, lanes = new Set([li]), at = this.dist + arr;
-    if (hazard && this.keep.some(k => k.li === li && at > k.a && at < k.b)) return false;
+    if (hazard && this.keep.some(k => k.li === li && at > k.a && at < k.b && k.own !== self)) return false;
     for (const o of this.objs) {
       if (o === self || o.knocked || o.done || o.li < 0) continue;
       const oa = (o.z - ZCAR) / o.c;
@@ -3740,14 +3928,16 @@ class Drive extends Phaser.Scene {
     if (o.knocked) return;
     const lamps = LAMPS[o.spr.texture.key], a = o.spr.alpha, b = o.base, L = 0.4 * o.z, N = 8;
     g.setDepth(o.spr.depth + 0.004);
-    lamps.forEach(([lx, ly]) => {
-      const pt = z => [CX + (o.X + lx * b) / z, HY + (D + ly * b) / z - o.dy];
+    for (let i = 0; i < lamps.length; i++) {
+      const lx = o.X + lamps[i][0] * b, ly = D + lamps[i][1] * b;
+      let z0 = o.z, x0 = CX + lx / z0, y0 = HY + ly / z0 - o.dy;
       for (let j = 0; j < N; j++) {
-        const z0 = o.z - L * j / N, [x0, y0] = pt(z0), [x1, y1] = pt(o.z - L * (j + 1) / N), f = a * Math.pow(1 - j / N, 1.3);
-        g.lineStyle(Math.max(4, 18 / z0), 0xff2a3c, f * 0.35).lineBetween(x0, y0, x1, y1);
-        g.lineStyle(Math.max(2, 6 / z0), 0xff8a96, f * 0.9).lineBetween(x0, y0, x1, y1);
+        const z1 = o.z - L * (j + 1) / N, x1 = CX + lx / z1, y1 = HY + ly / z1 - o.dy, f = a * Math.pow(1 - j / N, 1.3);
+        g.fillStyle(0xff2a3c, f * 0.35); gLine(g, x0, y0, x1, y1, Math.max(4, 18 / z0));
+        g.fillStyle(0xff8a96, f * 0.9); gLine(g, x0, y0, x1, y1, Math.max(2, 6 / z0));
+        z0 = z1; x0 = x1; y0 = y1;
       }
-    });
+    }
     const sig = o.lc ? o.lc.dir : o.sig ? o.sig.dir : 0;
     if (sig && Math.floor(this.time.now / (o.cut ? 150 : 200)) % 2) {
       const [lx, ly] = lamps[sig > 0 ? 1 : 0];
@@ -3756,13 +3946,13 @@ class Drive extends Phaser.Scene {
   }
   // the outline is two world px (one canvas px) whatever the sprite's scale, so it reads at any distance
   dress(o) {
-    const s = o.spr, key = s.texture.key;
-    o.ol.forEach((m, k) => {
-      const [dx, dy] = OUTLINE_AT[k], top = k === OUTLINE_AT.length - 1, tk = key + (top ? '_b' : '_s');
-      if (m.texture.key !== tk) m.setTexture(tk);
-      m.setPosition(s.x + dx, s.y + dy).setScale(s.scaleX, s.scaleY).setAngle(s.angle).setAlpha(s.alpha)
+    const s = o.spr, key = s.texture.key, L = o.ol;
+    for (let k = 0; k < L.length; k++) {
+      const m = L[k], at = OUTLINE_AT[k], top = k === L.length - 1;
+      if (m.texture.key !== key + (top ? '_b' : '_s')) m.setTexture(key + (top ? '_b' : '_s'));
+      m.setPosition(s.x + at[0], s.y + at[1]).setScale(s.scaleX, s.scaleY).setAngle(s.angle).setAlpha(s.alpha)
         .setDepth(s.depth + (top ? 0.002 : 0.001));
-    });
+    }
   }
   updatePalms(speed, dt) {
     const li = this.themeI, far = this.dist + ZFAR, R = Math.random;
@@ -3774,13 +3964,13 @@ class Drive extends Phaser.Scene {
         const z0 = this.nextPalm[k] - this.dist, q = R(), n = q < 0.4 ? 1 : q < 0.72 ? 2 : q < 0.92 ? 3 : 4, off = RW + 90 + R() * 220;
         for (let j = 0; j < n; j++) {
           const p = PALMS[Math.floor(R() * PALMS.length)];
-          const spr = this.add.image(0, 0, p.k + li).setOrigin(0.5, 1).setFlipX(sd > 0);
+          const spr = this.scenery(p.k + li).setOrigin(0.5, 1).setFlipX(sd > 0);
           this.palms.push({ spr, X: sd * (off + j * (40 + R() * 90) + (R() - 0.5) * 50), z: z0 + j * (0.25 + R() * 0.6), side: sd, base: 1.2 + R() * 0.7, kind: p.k });
         }
         this.nextPalm[k] += n * 0.6 + 1.8 + R() * 4 + (R() < 0.12 ? 6 : 0);   // now and then a longer empty stretch
       }
       while (far > this.nextBush[k]) {
-        const spr = this.add.image(0, 0, 'bush' + li).setOrigin(0.5, 1).setFlipX(R() < 0.5);
+        const spr = this.scenery('bush' + li).setOrigin(0.5, 1).setFlipX(R() < 0.5);
         this.palms.push({ spr, X: sd * (RW + 40 + R() * 440), z: this.nextBush[k] - this.dist, side: sd, base: 0.8 + R() * 0.9, kind: 'bush' });
         this.nextBush[k] += 0.5 + R() * 1.6;
       }
@@ -3789,22 +3979,42 @@ class Drive extends Phaser.Scene {
     while (far > this.nextLamp) {
       const z = this.nextLamp - this.dist;
       [-1, 1].forEach(sd => {
-        const lamp = this.add.image(0, 0, 'lamp' + li).setOrigin(0.2, 1).setFlipX(sd > 0);
+        const lamp = this.scenery('lamp' + li).setOrigin(0.2, 1).setFlipX(sd > 0);
         this.palms.push({ spr: lamp, X: sd * (RW + 40), z, side: sd, base: 1.3, kind: 'lamp' });
-        const pool = this.add.image(0, 0, 'pool' + li).setBlendMode(Phaser.BlendModes.ADD);
+        const pool = this.scenery('pool' + li).setOrigin(0.5).setBlendMode(Phaser.BlendModes.ADD);
         this.palms.push({ spr: pool, X: sd * (RW - 60), z, side: sd, base: 2, kind: 'pool', flat: true });
       });
       this.nextLamp += 6;
     }
-    this.palms = this.palms.filter(p => {
-      p.z -= speed * dt;
-      if (p.z < 0.45) { p.spr.destroy(); return false; }
+    // moved and compacted in place; anything past the camera goes back to the pool
+    const P = this.palms; let n = 0;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i]; p.z -= speed * dt;
+      if (p.z < 0.45) { p.spr.setVisible(false); this.spare.push(p.spr); continue; }
       const s = 1 / p.z;
       p.spr.setPosition(CX + p.X * s, HY + D * s).setScale(p.base * s).setDepth(p.flat ? 6 : 1000 - p.z * 10)
         .setAlpha(Phaser.Math.Clamp((ZFAR - p.z) / 5, 0, 1) * (p.flat ? 0.75 + 0.25 * (this.pulse || 0) : 1));
       if (p.kind === 'lamp') p.spr.setOrigin(p.side > 0 ? 0.8 : 0.2, 1);
-      return true;
-    });
+      P[n++] = p;
+    }
+    P.length = n;
+  }
+  // A palm, bush, lamp or light pool: one from the pool when there is one, which saves making
+  // about 30 images a second and the garbage they leave. The caller sets origin and flip.
+  scenery(key) {
+    const m = this.spare.pop();
+    return m ? m.setTexture(key).setVisible(true).setFlipX(false).setBlendMode(Phaser.BlendModes.NORMAL) : this.add.image(0, 0, key);
+  }
+
+  // Phaser draws sprites with a shader built for the number of textures in the batch, 1 up to the
+  // GPU's limit (16 on most), and compiles each one the first time that number turns up. In the
+  // first level that was a compile every few seconds as more kinds of sprite came on screen
+  // together, each a stall (or, where the browser compiles in the background, a batch skipped for
+  // a frame), longer on a phone. Ask for every one now, behind the title screen.
+  warmShaders() {
+    const r = this.sys.renderer, q = r && r.renderNodes && r.renderNodes.getNode('BatchHandlerQuad');
+    if (!q || !q.finalizeTextureCount || !q.programManager) return;
+    for (let n = 1; n <= q.maxTexturesPerBatch; n++) { q.finalizeTextureCount(n); q.programManager.getCurrentProgramSuite(); }
   }
 
   /* ---------- collisions ---------- */
@@ -3813,7 +4023,7 @@ class Drive extends Phaser.Scene {
     if (this.invuln <= 0) {
       this.stat.hits++; this.shield--; wrecked = this.shield <= 0;
       this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1; Music.setIntensity(0);
-      if (!wrecked) { this.cameras.main.shake(200, 0.009); Music.sfx('hit'); }
+      if (!wrecked) { this.cameras.main.shake(200, 0.009); Music.sfx('hit'); this.freeze = 60; }
     }
     // the car shoves what it hits ahead of it, so the object stops closing in (see update)
     // and is thrown up and out to the side while it spins and fades. While the car is still
@@ -3856,13 +4066,14 @@ class Drive extends Phaser.Scene {
     const sF = 1 / ZFAR, yF = HY + D * sF;
     // perspective grid
     const pu = this.pulse || 0;
-    g.lineStyle(2, t.grid, 0.3 + 0.25 * pu);
-    for (let j = -14; j <= 14; j++) { const X = j * 95; g.lineBetween(CX + X * sF, yF, CX + X * 1.6, HY + D * 1.6); }
+    g.fillStyle(t.grid, 0.3 + 0.25 * pu);
+    for (let j = -14; j <= 14; j++) { const X = j * 95; gLine(g, CX + X * sF, yF, CX + X * 1.6, HY + D * 1.6, 2); }
     const off = this.dist % 1;
     for (let k = 1; k <= ZFAR; k++) {
       const z = k - off; if (z < 1) continue;
       const s = 1 / z, y = HY + D * s;
-      g.lineStyle(Math.max(2, 4 * s), t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.lineBetween(0, y, W, y);
+      const lw = Math.max(2, 4 * s);
+      g.fillStyle(t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.fillRect(0, y - lw / 2, W, lw);
     }
     // Road surface (pass 12): bands across the asphalt, alternately a shade lighter and darker, that
     // move with the distance driven, the speed cue every pseudo-3D racer paints on its road (Lou's
@@ -3870,7 +4081,7 @@ class Drive extends Phaser.Scene {
     // away does. Each band is its own trapezoid, so bands land exactly where the dashes and hazards are.
     const glowI = parseInt(t.glow.slice(1), 16), SL = 1.6, near = 1 / 1.4;
     const band = (z0, z1, x0, x1, col) => { const sa = 1 / z0, sb = 1 / z1, ya = HY + D * sa, yb = HY + D * sb; g.fillStyle(col, 1);
-      g.fillPoints([{ x: CX + x0 * sb, y: yb }, { x: CX + x1 * sb, y: yb }, { x: CX + x1 * sa, y: ya }, { x: CX + x0 * sa, y: ya }], true); };
+      gFill4(g, CX + x0 * sb, yb, CX + x1 * sb, yb, CX + x1 * sa, ya, CX + x0 * sa, ya); };
     for (let n = Math.floor((near + this.dist) / SL); ; n++) {
       const za = Math.max(near, n * SL - this.dist), zb = Math.min(ZFAR, (n + 1) * SL - this.dist); if (za >= ZFAR) break;
       const hz = Math.pow(Math.min(1, Math.max(0, ((za + zb) / 2 - 3) / (ZFAR - 3))), 0.7) * 0.3;
@@ -3884,41 +4095,41 @@ class Drive extends Phaser.Scene {
       const col = n % 2 ? rA : rB; band(za, zb, -RW * 0.985, -RW * 0.9, col); band(za, zb, RW * 0.9, RW * 0.985, col);
     }
     // faint glow down the middle of the road under the reflection
-    [[26, 0.05], [8, 0.08]].forEach(([w, a]) => {
-      g.fillStyle(t.dash, a);
-      g.fillTriangle(CX - w * sF, yF, CX + w * sF, yF, CX, HY + D * 0.3);
-    });
+    g.fillStyle(t.dash, 0.05).fillTriangle(CX - 26 * sF, yF, CX + 26 * sF, yF, CX, HY + D * 0.3);
+    g.fillStyle(t.dash, 0.08).fillTriangle(CX - 8 * sF, yF, CX + 8 * sF, yF, CX, HY + D * 0.3);
     // neon edges (wide faint pass, then a bright core)
-    [[12 + 8 * pu, 0.16 + 0.14 * pu], [5, 0.35], [2.5, 1]].forEach(([w, a]) => {
-      g.lineStyle(w, t.edge, a);
-      g.lineBetween(CX - RW * sF, yF, CX - RW * 1.4, HY + D * 1.4);
-      g.lineBetween(CX + RW * sF, yF, CX + RW * 1.4, HY + D * 1.4);
-    });
+    for (let k = 0; k < 3; k++) {
+      const w = k === 0 ? 12 + 8 * pu : k === 1 ? 5 : 2.5;
+      g.fillStyle(t.edge, k === 0 ? 0.16 + 0.14 * pu : k === 1 ? 0.35 : 1);
+      gLine(g, CX - RW * sF, yF, CX - RW * 1.4, HY + D * 1.4, w);
+      gLine(g, CX + RW * sF, yF, CX + RW * 1.4, HY + D * 1.4, w);
+    }
     // lane dashes
     const off2 = this.dist % 2.4;
     g.fillStyle(t.dash, 0.9);
     for (let k = 0; k < ZFAR / 2.4 + 1; k++) {
       let z0 = 0.6 + k * 2.4 - off2, z1 = z0 + 1; if (z1 < 0.7) continue; z0 = Math.max(z0, 0.7);
       const s0 = 1 / z0, s1 = 1 / z1, y0 = HY + D * s0, y1 = HY + D * s1;
-      [-RW / 3, RW / 3].forEach(X => g.fillPoints([
-        { x: CX + X * s0 - 5 * s0, y: y0 }, { x: CX + X * s0 + 5 * s0, y: y0 },
-        { x: CX + X * s1 + 5 * s1, y: y1 }, { x: CX + X * s1 - 5 * s1, y: y1 }], true));
+      for (let X = -RW / 3; X < RW; X += RW * 2 / 3) gFill4(g, CX + X * s0 - 5 * s0, y0, CX + X * s0 + 5 * s0, y0, CX + X * s1 + 5 * s1, y1, CX + X * s1 - 5 * s1, y1);
     }
     // a raised reflector in the middle of each gap, catching the headlights
     g.fillStyle(liftI(t.dash, 0.55), 1);
     for (let k = 0; k < ZFAR / 2.4 + 1; k++) {
       const z = 2.3 + k * 2.4 - off2; if (z < 0.75 || z > 16) continue;
       const s = 1 / z, y = HY + D * s, q = Math.max(2, 6 * s);
-      [-RW / 3, RW / 3].forEach(X => g.fillRect(CX + X * s - q / 2, y - q * 0.6, q, q * 0.6));
+      for (let X = -RW / 3; X < RW; X += RW * 2 / 3) g.fillRect(CX + X * s - q / 2, y - q * 0.6, q, q * 0.6);
     }
   }
 
   /* ---------- main loop ---------- */
   update(time, delta) {
     if (this.state === 'paused') return;
+    // hit pause (pass 13, proposal 7): the road and its tweens stop for a moment on a hit, longer on a
+    // wreck, while the music and the camera's shake run on
+    if (this.freeze > 0) { this.freeze -= delta; this.tweens.timeScale = this.freeze > 0 ? 0 : 1; if (this.freeze > 0) return; }
     const dt = Math.min(delta / 1000, 0.05);
     const playing = this.state === 'play';
-    const base = playing ? this.ramp.speed + (this.levelDist / LEVEL_LEN) * 0.8 : this.state === 'wrecked' ? 0 : 4.5;
+    const base = playing ? this.ramp.speed + (this.levelDist / this.len) * 0.8 : this.state === 'wrecked' ? 0 : 4.5;
     this.hitSlow = Math.min(1, this.hitSlow + dt * 0.55);
     // While playing, speed follows the road and a hit's slowdown at once, but picks up over about a second
     // from well below (a new level, a retry). Otherwise it eases to a cruise, or to a stop after a wreck.
@@ -3930,15 +4141,39 @@ class Drive extends Phaser.Scene {
     if (playing) {
       this.levelDist += speed * dt;
       this.score += speed * dt * 3 * this.mult;
-      if (this.dist >= this.nextSpawn) { if (this.levelDist < LEVEL_LEN - LAST_ROW) this.spawnRow(); this.nextSpawn = this.dist + this.ramp.gap; }
+      // the song's clock: taken from Music as its intro begins (a second in at most, so not a song that
+      // was already playing), then kept by the frame time. Without one (no audio), the level is timed
+      // as if its song had begun 2.5 s in.
+      if (this.songT !== null) this.songT += dt;
+      else {
+        const c = Music.clock;
+        if (c !== null && c < 1) this.songT = c; else if ((this.songWait += dt) > 2.5) this.songT = 0;
+        if (this.songT !== null) this.fitLevel(this.songT);
+      }
+      // a row every gap units, scaled by the section of the song it reaches the car in (pace); none in
+      // the last LAST_ROW units
+      if (this.dist >= this.nextSpawn) {
+        const b = this.barAt((ZFAR - ZCAR) / this.v), p = pace(b);
+        let g = this.ramp.gap * (p || 1);
+        if (this.levelDist < this.len - LAST_ROW) {
+          if (!p) g = this.restRow(b);
+          else if (this.ante && !this.calm) g *= this.anteRow() ? 2 : 1;
+          else { if (this.ante) g *= 1.5; this.spawnRow(); }
+        }
+        this.nextSpawn = this.dist + g;
+      }
       // the gate goes up where it will reach the car just as the level's distance runs out
-      if (!this.gate && this.levelDist >= LEVEL_LEN - (ZFAR - ZCAR))
-        this.gate = { spr: this.add.image(0, 0, 'gate').setOrigin(0.5, 1), z: ZCAR + LEVEL_LEN - this.levelDist };
+      if (!this.gate && this.levelDist >= this.len - (ZFAR - ZCAR))
+        this.gate = { spr: this.add.image(0, 0, 'gate').setOrigin(0.5, 1), z: ZCAR + this.len - this.levelDist };
       if (this.invuln > 0) { this.invuln -= dt; this.car.setAlpha(this.invuln > 0 && Math.floor(this.invuln * 12) % 2 ? 0.35 : 1); }
-      if (this.score > this.best) { this.best = this.score; if (Math.floor(time / 1000) !== this.lastSave) { this.lastSave = Math.floor(time / 1000); store.set('nh_best', Math.floor(this.best)); } }
+      if (this.score > this.best) this.best = this.score;   // saved by saveBest()
     }
 
-    this.objs = this.objs.filter(o => {
+    // Moved and compacted in place. Anything addObj pushes during the loop is kept after it, and a
+    // list clearRoad(true) replaced is left alone.
+    const O = this.objs, n0 = O.length; let n = 0;
+    for (let i = 0; i < n0; i++) {
+      const o = O[i];
       if (!o.knocked) o.z -= speed * dt * o.c;
       o.bob += dt * 5;
       if (o.car && !o.knocked) {
@@ -3960,9 +4195,10 @@ class Drive extends Phaser.Scene {
         if (this.state === 'play' && o.type === 'tape') this.stat.seen++;
         if (Math.abs(o.X - this.carX) < 140 && this.state === 'play') o.type === 'tape' ? this.collect(o) : this.hit(o);
       }
-      if (o.gone || o.z < 0.5) { o.spr.destroy(); return false; }
-      this.place(o); return true;
-    });
+      if (o.gone || o.z < 0.5) { o.spr.destroy(); continue; }
+      this.place(o); O[n++] = o;
+    }
+    if (this.objs === O) { for (let i = n0; i < O.length; i++) O[n++] = O[i]; O.length = n; }
     this.updatePalms(speed, dt);
     if (this.gate) {
       const gt = this.gate; gt.z -= speed * dt;
@@ -3997,22 +4233,25 @@ class Drive extends Phaser.Scene {
     // tire smoke while drifting
     if (this.smokeUntil > this.time.now && time - (this.lastPuff || 0) > 40 && this.car.visible) {
       this.lastPuff = time;
-      [-1, 1].forEach(side => {
-        const p = this.add.image(this.car.x + side * 64, this.car.y - 8, 'puff').setDepth(this.car.depth + 1).setAlpha(0.9).setScale(0.9);
-        this.tweens.add({ targets: p, y: p.y + 50 + Math.random() * 30, x: p.x - this.smokeDir * (20 + Math.random() * 30), scale: 2.4, alpha: 0, duration: 520, onComplete: () => p.destroy() });
-      });
+      // two puffs every 40 ms of a drift, so they come from a pool rather than being made each time
+      const P = this.puffs || (this.puffs = []);
+      for (let side = -1; side <= 1; side += 2) {
+        const p = (P.pop() || this.add.image(0, 0, 'puff')).setPosition(this.car.x + side * 64, this.car.y - 8)
+          .setDepth(this.car.depth + 1).setAlpha(0.9).setScale(0.9).setVisible(true);
+        this.tweens.add({ targets: p, y: p.y + 50 + Math.random() * 30, x: p.x - this.smokeDir * (20 + Math.random() * 30), scale: 2.4, alpha: 0, duration: 520, onComplete: () => { p.setVisible(false); P.push(p); } });
+      }
     }
 
     if (this.state !== 'title' && this.state !== 'garage') {
       this.drawHud();
-      // A Text is redrawn and sent to the GPU whenever it changes, and the distance score changes
-      // every frame: ten times a second is plenty, and a tape's points still show at once.
+      // A Text is redrawn and sent to the GPU whenever it changes, and the distance score and the
+      // speed change nearly every frame: ten times a second is plenty, and a tape's points show at once.
       const sc = Math.floor(this.score);
-      if (sc !== this.shownScore && (time - this.scoreAt > 100 || Math.abs(sc - this.shownScore) >= 100)) {
+      if (time - this.scoreAt > 100 || Math.abs(sc - this.shownScore) >= 100) {
         this.shownScore = sc; this.scoreAt = time; this.scoreT.setText(sc.toLocaleString());
+        this.multT.setText(this.mult > 1 ? 'X' + this.mult + ' COMBO' : '');
+        this.mphT.setText(Math.round(speed * 12) + ' MPH');
       }
-      this.multT.setText(this.mult > 1 ? 'X' + this.mult + ' COMBO' : '');
-      this.mphT.setText(Math.round(speed * 12) + ' MPH');
     }
   }
 }
@@ -4028,6 +4267,11 @@ function start(data) {
       type: Phaser.AUTO, parent: 'game', backgroundColor: '#05010d',
       scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W / 2, height: H / 2 },
       pixelArt: true, roundPixels: true,
+      // On Android and iOS Phaser draws one texture per batch, so nearly every sprite on the road is
+      // a draw call of its own (80 to 105 a frame from level 3, against 14 to 16 batching several).
+      // Which is faster depends on the phone; ?mt in the address batches several, for comparing
+      // with ?debug's frame rate and draw count.
+      render: { autoMobileTextures: !/[?&]mt\b/.test(location.search) },
       input: { activePointers: 2 }, audio: { noAudio: true }, scene: [Drive]
     });
     window.__game = game;

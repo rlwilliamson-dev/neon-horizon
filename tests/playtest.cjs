@@ -50,6 +50,12 @@ function serve() {
   const page = await browser.newPage({ viewport: { width: 540, height: 960 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
+  // the game keeps its textures at half size (see tex() in index.html): __tex(key) gives one back
+  // at the size the game draws it, for the sprite sheets below
+  await page.addInitScript(() => { window.__tex = k => { const t = window.__game.textures.get(k), im = t.getSourceImage(), f = t.get();
+    if (im.width === f.realWidth) return im;
+    const c = document.createElement('canvas'); c.width = f.realWidth; c.height = f.realHeight;
+    const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(im, 0, 0, c.width, c.height); return c; }; });
   await page.route('**/phaser.min.js', r => fs.existsSync(PHASER) ? r.fulfill({ path: PHASER, contentType: 'application/javascript' }) : r.continue());
 
   await page.goto(url);
@@ -137,7 +143,7 @@ function serve() {
   await page.evaluate(() => { window.__game.scene.resume('drive'); });
 
   // the finish gate on its way in, the results after it (no hits, so three stars), then a wreck and a retry
-  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.stat.hits = 0; s.levelDist = 516; });
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.stat.hits = 0; s.levelDist = s.len - 4; });
   await page.waitForTimeout(150);
   await page.screenshot({ path: path.join(SHOTS, '10-finish.png') });
   await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 5000 });
@@ -161,10 +167,10 @@ function serve() {
     for (const n of Object.keys(window.__traffic)) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
     const cw = 340, ch = 180, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
     const tk = Object.keys(window.__trucks).flatMap(n => ['C', 'L'].map(v => 't_' + n + v));
-    const th = T.get(tk[0]).getSourceImage().height; cv.width = cw * cols; cv.height = ch * rows + th * Math.ceil(tk.length / 4);
+    const th = window.__tex(tk[0]).height; cv.width = cw * cols; cv.height = ch * rows + th * Math.ceil(tk.length / 4);
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
-    keys.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % cols) * cw, Math.floor(i / cols) * ch));
-    tk.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 4) * 400, ch * rows + th * Math.floor(i / 4)));
+    keys.forEach((k, i) => c.drawImage(window.__tex(k), (i % cols) * cw, Math.floor(i / cols) * ch));
+    tk.forEach((k, i) => c.drawImage(window.__tex(k), (i % 4) * 400, ch * rows + th * Math.floor(i / 4)));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-sprites.png'), Buffer.from(sheet.split(',')[1], 'base64'));
@@ -175,7 +181,7 @@ function serve() {
     window.__cars.forEach(car => carFrames(s, car));
     cv.width = 340 * 3; cv.height = 180 * window.__cars.length;
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
-    window.__cars.forEach((car, i) => ['2C', '4C', '0R'].forEach((f, j) => c.drawImage(T.get('p' + car.id + f).getSourceImage(), j * 340, i * 180)));
+    window.__cars.forEach((car, i) => ['2C', '4C', '0R'].forEach((f, j) => c.drawImage(window.__tex('p' + car.id + f), j * 340, i * 180)));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-rears.png'), Buffer.from(rears.split(',')[1], 'base64'));
@@ -183,10 +189,10 @@ function serve() {
   // the garage's side views of the cars
   const sides = await page.evaluate(() => {
     const T = window.__game.textures, cv = document.createElement('canvas'), ids = T.getTextureKeys().filter(k => k.startsWith('side_'));
-    const im0 = T.get(ids[0]).getSourceImage(), cw = im0.width, ch = im0.height;
+    const im0 = window.__tex(ids[0]), cw = im0.width, ch = im0.height;
     cv.width = cw * 2; cv.height = ch * Math.ceil(ids.length / 2);
     const c = cv.getContext('2d'); c.fillStyle = '#140a24'; c.fillRect(0, 0, cv.width, cv.height);
-    ids.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 2) * cw, Math.floor(i / 2) * ch));
+    ids.forEach((k, i) => c.drawImage(window.__tex(k), (i % 2) * cw, Math.floor(i / 2) * ch));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'garage-cars.png'), Buffer.from(sides.split(',')[1], 'base64'));
@@ -200,12 +206,12 @@ function serve() {
     for (let i = 0; i < 25; i++) {
       s.applyTheme(i);
       c.fillStyle = '#' + s.theme.ground.toString(16).padStart(6, '0'); c.fillRect(0, i * ph, cv.width, ph);
-      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(T.get(k + i).getSourceImage(), j * pw, i * ph, pw, ph));
-      c.drawImage(T.get('sky' + i).getSourceImage(), 0, 340 - 260, 540, 260, pw * 4, i * ph, 270, 130);
-      const o = T.get('orb' + i).getSourceImage(), sc = s.orbBase * 0.5;
+      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(window.__tex(k + i), j * pw, i * ph, pw, ph));
+      c.drawImage(window.__tex('sky' + i), 0, 340 - 260, 540, 260, pw * 4, i * ph, 270, 130);
+      const o = window.__tex('orb' + i), sc = s.orbBase * 0.5;
       c.save(); c.beginPath(); c.rect(pw * 4, i * ph, 270, 130 + 20); c.clip();
       c.drawImage(o, pw * 4 + 135 - 90 * sc, i * ph + (s.orb.y - 80) / 2 - 90 * sc + 0, 180 * sc, 180 * sc); c.restore();
-      c.drawImage(T.get('mtn' + i).getSourceImage(), pw * 4, i * ph + 135 - 95, 270, 95);
+      c.drawImage(window.__tex('mtn' + i), pw * 4, i * ph + 135 - 95, 270, 95);
     }
     s.applyTheme(was);
     return cv.toDataURL();
