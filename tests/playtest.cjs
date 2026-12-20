@@ -161,10 +161,10 @@ function serve() {
     for (const n of Object.keys(window.__traffic)) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
     const cw = 340, ch = 180, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
     const tk = Object.keys(window.__trucks).flatMap(n => ['C', 'L'].map(v => 't_' + n + v));
-    cv.width = cw * cols; cv.height = ch * rows + 300 * Math.ceil(tk.length / 4);
+    const th = T.get(tk[0]).getSourceImage().height; cv.width = cw * cols; cv.height = ch * rows + th * Math.ceil(tk.length / 4);
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
     keys.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % cols) * cw, Math.floor(i / cols) * ch));
-    tk.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 4) * 400, ch * rows + 300 * Math.floor(i / 4)));
+    tk.forEach((k, i) => c.drawImage(T.get(k).getSourceImage(), (i % 4) * 400, ch * rows + th * Math.floor(i / 4)));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-sprites.png'), Buffer.from(sheet.split(',')[1], 'base64'));

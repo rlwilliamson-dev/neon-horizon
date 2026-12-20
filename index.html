@@ -245,6 +245,16 @@ const Music = (() => {
   let ctx, master, music, muffle, duck, sweep, chorus, ebus, rev, gate, dly, noise, strips, dbus, kit, jc, timer = null, next = 0;
   let muted = store.get('nh_muted', false), song = 0, want = 0, sec = 0, bar = 0, s16 = 0, steps = 0;
   let intensity = 0, cur = null, lastLead = null, held = false, lastErr = '';
+  // The live context runs at 24 kHz: a phone runs at 48, and half the samples is half the work
+  // for the audio thread, with nothing lost, since tape() rolls the whole mix off at 11 kHz (the
+  // renders in tests/music.cjs have always been 22.05 kHz). 'balanced' asks for a bigger output
+  // buffer than the default, so a busy moment on the phone is not a click.
+  // The sequencer schedules AHEAD seconds ahead while a song plays, and IDLE while the vamp plays,
+  // which is when a level change draws its theme and the trucks (a stall of a quarter second on
+  // desktop, longer on a phone). late counts the steps it still had to schedule after their time,
+  // and stall is the longest gap between its timer's calls, in ms, both for ?debug.
+  const RATE = 24000, AHEAD = 0.2, IDLE = 0.6;
+  let late = 0, stall = 0, lastTick = 0;
   // between songs: fin = an ending asked for ('big' or 'soft'), idle = the vamp is playing,
   // cue = setTrack asked for the next song, ib = steps into the vamp, grp = the strip group voices go to
   let fin = null, idle = false, cue = false, ib = 0, hush = 0, grp = 'band';
@@ -954,7 +964,9 @@ const Music = (() => {
     }
   }
   function init(c) {
-    ctx = c || new (window.AudioContext || window.webkitAudioContext)();
+    if (c) ctx = c;
+    else { const AC = window.AudioContext || window.webkitAudioContext;
+      try { ctx = new AC({ sampleRate: RATE, latencyHint: 'balanced' }); } catch (e) { ctx = new AC(); } }
     strips = new Map(); grp = 'band';
     master = gain(muted ? 0 : VOL);
     const comp = ctx.createDynamicsCompressor();
@@ -1124,19 +1136,19 @@ const Music = (() => {
     ms.forEach(m => [-9, 9].forEach(c => { const o = osc('sawtooth', f(m), t, t + dur + 0.7); o.detune.value += c; o.connect(lp); }));
   }
   function arp(t, m, v, cut) {
-    const o = osc('square', f(m), t, t + 0.2), lp = filter('lowpass', cut, 3), g = gain(0);
+    const o = osc('square', f(m), t, t + 0.14), lp = filter('lowpass', cut, 3), g = gain(0);
     env(g, t, 0.062 * v, 0.002, 0.13); o.connect(lp); lp.connect(g); out(g, jc, 1, 0.15, 0, 0.55);
   }
   // two-operator FM: a sine modulator at 3.5 times the pitch gives the glassy, inharmonic DX-style bell
   function bell(t, m, dur, v) {
-    const c = osc('sine', f(m), t, t + 1.7), md = osc('sine', f(m) * 3.5, t, t + 1.7), mg = gain(0), g = gain(0);
+    const c = osc('sine', f(m), t, t + 1.42), md = osc('sine', f(m) * 3.5, t, t + 1.42), mg = gain(0), g = gain(0);
     mg.gain.setValueAtTime(f(m) * 2.2, t); mg.gain.exponentialRampToValueAtTime(f(m) * 0.15, t + 0.7);
     md.connect(mg); mg.connect(c.frequency);
     env(g, t, 0.095 * v, 0.002, 1.4); c.connect(g); out(g, jc, 0.9, 0.35, 0, 0.4);
   }
   function stab(t, m, dur, v) {
     const lp = filter('lowpass', 2400, 3), g = gain(0);
-    [-12, 12].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value += c; o.connect(lp); });
+    [-12, 12].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.28); o.detune.value += c; o.connect(lp); });
     lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.22);
     env(g, t, 0.09 * v, 0.003, 0.26); lp.connect(g); out(g, jc, 1, 0.25, 0, 0.3);
   }
@@ -1151,10 +1163,10 @@ const Music = (() => {
   // one note runs straight into the next, and on the brass patch a filter that blooms open.
   // dist drives it into a waveshaper and a cabinet-like lowpass, for a guitar-ish lead.
   function lead(t, m, dur, v, L, from) {
-    const lp = filter('lowpass', L.cut, L.q), g = gain(0), vib = osc('sine', 5.6, t, t + dur + 0.4), vg = gain(0);
+    const lp = filter('lowpass', L.cut, L.q), g = gain(0), vib = osc('sine', 5.6, t, t + dur + 0.27), vg = gain(0);
     vg.gain.setValueAtTime(0, t + 0.2); vg.gain.linearRampToValueAtTime(f(m) * 0.006, t + 0.5); vib.connect(vg);
     [-7, 7].forEach(c => {
-      const o = osc(L.wave, f(m), t, t + dur + 0.4); o.detune.value += c; vg.connect(o.frequency); o.connect(lp);
+      const o = osc(L.wave, f(m), t, t + dur + 0.27); o.detune.value += c; vg.connect(o.frequency); o.connect(lp);
       if (from) { o.frequency.setValueAtTime(f(from), t); o.frequency.exponentialRampToValueAtTime(f(m), t + 0.06); }
     });
     if (L.brass) { lp.frequency.setValueAtTime(L.cut * 0.2, t); lp.frequency.exponentialRampToValueAtTime(L.cut, t + 0.14); lp.frequency.exponentialRampToValueAtTime(L.cut * 0.55, t + 0.6); }
@@ -1168,7 +1180,7 @@ const Music = (() => {
   // pluck: a bright saw that snaps shut, for hooks that should bounce rather than ring
   function pluck(t, m, dur, v) {
     const lp = filter('lowpass', 4200, 4), g = gain(0);
-    [-8, 8].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.4); o.detune.value += c; o.connect(lp); });
+    [-8, 8].forEach(c => { const o = osc('sawtooth', f(m), t, t + 0.3); o.detune.value += c; o.connect(lp); });
     lp.frequency.setValueAtTime(4200, t); lp.frequency.exponentialRampToValueAtTime(500, t + 0.2);
     env(g, t, 0.08 * v, 0.002, 0.28); lp.connect(g); out(g, jc, 1, 0.2, 0, 0.45);
   }
@@ -1315,8 +1327,10 @@ const Music = (() => {
   // tick threw on the same step and the music went silent while sound effects carried on. If the
   // timer fell behind (a throttled tab), jump ahead instead of firing a burst of late notes.
   function tick() {
+    const n = performance.now(); if (lastTick && ctx.state === 'running') stall = Math.max(stall, Math.round(n - lastTick)); lastTick = n;
     if (next < ctx.currentTime - 0.25) next = ctx.currentTime + 0.05;
-    while (next < ctx.currentTime + 0.12) {
+    while (next < ctx.currentTime + (idle ? IDLE : AHEAD)) {
+      if (next < ctx.currentTime) late++;
       try { play(next); } catch (e) { fail(e); }
       next += 60 / SONGS[song].bpm / 4; advance();
     }
@@ -1384,7 +1398,7 @@ const Music = (() => {
     get kitMs() { return kit && kit.ms; },
     get info() {
       return (ctx ? `audio ${ctx.state}${held ? ' (paused)' : ''}  ${ctx.sampleRate} Hz  step ${steps}  ${SONGS[song].name}${idle ? ' (ended)' : ''}` : 'audio not started') +
-        (muted ? '  MUTED' : '') + '\n' + (lastErr ? lastErr.slice(0, 140) : 'no audio errors');
+        (muted ? '  MUTED' : '') + `\nlate steps ${late}  longest stall ${stall} ms\n` + (lastErr ? lastErr.slice(0, 140) : 'no audio errors');
     },
     // The next song. Between songs (after finish) it starts from its intro on the next 16th;
     // otherwise it waits for the bar line and the snare rolls into it.
@@ -1753,8 +1767,8 @@ function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 /* Render a car model. yaw in radians (positive = nose to the left),
    camX = camera offset to the car's right (shows the right flank). */
 const SKYC = [255, 214, 246];   // what upward faces reflect
-function renderCar(c, w, h, spec, model, yaw, camX) {
-  const f = 720, D0 = 720, camH = 150, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
+function renderCar(c, w, h, spec, model, yaw, camX, camH = 150) {
+  const f = 720, D0 = 720, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
   const hz = h - 8 - f * camH / D0;
   const rot = q => { const zc = q[2] - piv; return [q[0] * cs - zc * sn, q[1], q[0] * sn + zc * cs + piv]; };
   const proj = q => { const Z = q[2] + D0; return [w / 2 + f * (q[0] - camX) / Z + f * camX / D0, hz + f * (camH - q[1]) / Z, Z]; };
@@ -1902,6 +1916,12 @@ const TRUCKS = {
   box:    Object.assign({}, TRUCK_BASE, { kind: 'box', trailer: '#1f7f8c', body: '#e02a8a', lower: '#200818', rim: '#00f0ff', rim2: '#ffd166', wheel: '#a8a4c0', lamp: [95, 53] })
 };
 const TRUCK_VIEW = 2.2;   // side-lane camera offset for trucks, times a car's
+// Trucks are rendered from a camera 400 up, not a car's 150. The game's own camera is about 520 up
+// at the player's depth (the horizon sits 520 px over the car's wheels at one unit a pixel), and a
+// camera at 150 sat halfway up the trailer (58 to 270), so its sides ran downhill to the cab while the
+// road climbed to the horizon: passing, a truck looked tipped nose down (Ryan, 2026-12-20). 520
+// matched the road but showed too much roof. The frames are taller to fit the stacks (306 high).
+const TRUCK_CAM = 400, TRUCK_H = 362;
 function buildTruck(p) {
   const F = [], W = p.w / 2, tz = p.len - 170, B = p.box, kind = p.kind;
   const quad = (pts, mat, n, extra) => F.push(Object.assign({ pts, mat, n }, extra || {}));
@@ -2078,7 +2098,7 @@ function carFrames(scene, car) {
 function truckFrames(scene) {
   if (scene.textures.exists('t_' + Object.keys(TRUCKS)[0] + 'C')) return;
   Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, 300, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * TRUCK_VIEW).lamps; }, true)); });
+    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 400, TRUCK_H, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * TRUCK_VIEW, TRUCK_CAM).lamps; }, true)); });
 }
 /* ---------- garage side views ----------
    Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
@@ -3144,8 +3164,16 @@ class Drive extends Phaser.Scene {
     return this.add.text(Math.round(x / 2) * 2, Math.round(y / 2) * 2, s, { fontFamily: '"Press Start 2P", monospace', fontSize: size + 'px', color, align: 'center', stroke: '#05010d', strokeThickness: 4 })
       .setShadow(4, 4, shadow || '#2a0050', 0, true, true).setDepth(2000);
   }
+  // A popup ('+100', '+1') from a pool, one list per style. A new Text is a new canvas and
+  // texture, which a phone feels at every tape; hide it (setVisible(false)) to give it back.
+  pop(x, y, s, size, color, shadow) {
+    const P = this.pops || (this.pops = {}), k = size + color, L = P[k] || (P[k] = []);
+    const t = L.find(p => !p.visible);
+    if (!t) { const n = this.txt(x, y, s, size, color, shadow); L.push(n); return n; }
+    return t.setPosition(Math.round(x / 2) * 2, Math.round(y / 2) * 2).setText(s).setAlpha(1).setVisible(true);
+  }
   buildHud() {
-    this.scoreT = this.txt(16, 16, '0', 32, '#ffffff', '#b0006a');
+    this.scoreT = this.txt(16, 16, '0', 32, '#ffffff', '#b0006a'); this.shownScore = 0; this.scoreAt = 0;
     this.multT = this.txt(16, 60, '', 16, '#00f0ff', '#003a6a');
     this.lvlT = this.txt(CX, 116, '', 16, '#ffd1ff', '#6a0080').setOrigin(0.5, 0);
     this.hud = this.add.graphics().setDepth(2000).setVisible(false);   // shield, repair count, progress (drawHud)
@@ -3171,9 +3199,12 @@ class Drive extends Phaser.Scene {
     this.refreshBest();
     this.tweens.add({ targets: this.subT, alpha: 0.35, duration: 800, yoyo: true, repeat: -1 });
 
-    this.banner = this.txt(CX, 300, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
+    // The level banner and the lines under it (NOW PLAYING, a gold tape's secret track) sit in the
+    // sky, between the progress bar (y 158) and the horizon (340). Lower down they hid what was
+    // coming: a gold tape's message used to cover the road out to about 6 units (Ryan, 2026-12-20).
+    this.banner = this.txt(CX, 212, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
     // with 64 songs, the name of the one starting (so it can be asked about)
-    this.trackT = this.txt(CX, 384, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0.25).setAlpha(0).setLineSpacing(14);
+    this.trackT = this.txt(CX, 262, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0).setAlpha(0).setLineSpacing(10);
     // results: stars for a finish, a way out after a wreck
     this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 112, 296, 'starO').setDepth(2001).setVisible(false));
     // padded so the tap target is bigger than the 16 px text
@@ -3807,15 +3838,15 @@ class Drive extends Phaser.Scene {
     // a damaged shield counts tapes toward a repair; tapes taken with the shield full do not bank
     if (this.shield < SHIELD && ++this.refill >= REFILL) {
       this.refill = 0; this.shield++;
-      const r = this.txt(16 + (this.shield - 1) * 32 + 12, 82, '+1', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 1);
-      this.tweens.add({ targets: r, y: r.y - 30, alpha: 0, duration: 800, onComplete: () => r.destroy() });
+      const r = this.pop(16 + (this.shield - 1) * 32 + 12, 82, '+1', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 1);
+      this.tweens.add({ targets: r, y: r.y - 30, alpha: 0, duration: 800, onComplete: () => r.setVisible(false) });
     }
     Music.sfx('tape');
     this.knock(o, this.car.depth + 0.5);
     this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 300 });
     this.tweens.add({ targets: o, lift: 50, duration: 300, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
-    const t = this.txt(o.spr.x, o.spr.y - 60, '+' + pts, 32, o.gold ? '#ffd23c' : '#00f0ff', o.gold ? '#6a3a00' : '#003a6a').setOrigin(0.5);
-    this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.destroy() });
+    const t = this.pop(o.spr.x, o.spr.y - 60, '+' + pts, 32, o.gold ? '#ffd23c' : '#00f0ff', o.gold ? '#6a3a00' : '#003a6a').setOrigin(0.5);
+    this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.setVisible(false) });
   }
 
   /* ---------- road drawing ---------- */
@@ -3974,7 +4005,12 @@ class Drive extends Phaser.Scene {
 
     if (this.state !== 'title' && this.state !== 'garage') {
       this.drawHud();
-      this.scoreT.setText(Math.floor(this.score).toLocaleString());
+      // A Text is redrawn and sent to the GPU whenever it changes, and the distance score changes
+      // every frame: ten times a second is plenty, and a tape's points still show at once.
+      const sc = Math.floor(this.score);
+      if (sc !== this.shownScore && (time - this.scoreAt > 100 || Math.abs(sc - this.shownScore) >= 100)) {
+        this.shownScore = sc; this.scoreAt = time; this.scoreT.setText(sc.toLocaleString());
+      }
       this.multT.setText(this.mult > 1 ? 'X' + this.mult + ' COMBO' : '');
       this.mphT.setText(Math.round(speed * 12) + ' MPH');
     }
@@ -3992,7 +4028,7 @@ function start(data) {
       type: Phaser.AUTO, parent: 'game', backgroundColor: '#05010d',
       scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W / 2, height: H / 2 },
       pixelArt: true, roundPixels: true,
-      input: { activePointers: 2 }, scene: [Drive]
+      input: { activePointers: 2 }, audio: { noAudio: true }, scene: [Drive]
     });
     window.__game = game;
     window.claude?.hot?.snapshot?.(() => ({ best: Math.floor(store.get('nh_best', 0)) }));
