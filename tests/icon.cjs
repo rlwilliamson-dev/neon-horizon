@@ -44,7 +44,8 @@ function serve() {
 // runs in the page
 function draw() {
   const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; };
-  const px = (c, f) => { pixelize({ canvas: c, getContext: () => c.getContext('2d') }, f); return c; };
+  // pixelize returns the shrunk, dithered canvas; scale it back up in place, as it used to
+  const px = (c, f) => { const sm = pixelize(c, f), x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height); x.imageSmoothingEnabled = false; x.drawImage(sm, 0, 0, sm.width * f, sm.height * f); return c; };
   const up = (c, size) => { const o = cv(size), x = o.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(c, 0, 0, size, size); return o; };
   const S = 512, HZ = 270, VX = 256, CARY = 392, CARS_ = 0.8;
   const roadW = y => 2.1 * (y - HZ);   // half-width of the road at y: wide enough that the lane lines clear the car's wheels
@@ -124,8 +125,9 @@ function draw() {
   const mg = v.createRadialGradient(VX, 300, 120, VX, 300, 256); mg.addColorStop(0, '#000'); mg.addColorStop(1, 'rgba(0,0,0,0)');
   v.fillStyle = mg; v.fillRect(0, 0, S, S);
   x.imageSmoothingEnabled = false; x.drawImage(vign, P / 2 - 640, P / 2 - 720, 1280, 1280);
-  const logo = window.__game.textures.get('logo').getSourceImage();
-  x.drawImage(logo, P / 2 - logo.width, P / 2 - 560, logo.width * 2, logo.height * 2);
+  // textures are stored at half size; the frame's realWidth is the size the game draws them at
+  const lt = window.__game.textures.get('logo'), logo = lt.getSourceImage(), lw = lt.get().realWidth, lh = lt.get().realHeight;
+  x.drawImage(logo, P / 2 - lw, P / 2 - 560, lw * 2, lh * 2);
 
   const png = c => c.toDataURL('image/png').split(',')[1];
   // preview: full size, circle and rounded-square masks, then launcher sizes
