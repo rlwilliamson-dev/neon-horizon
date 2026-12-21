@@ -1297,3 +1297,102 @@ Ryan dropped the postcards: more levels would not fit a 5 by 5 grid, and the gri
 - The ending, the first time a lap's last level is cleared: the lap's 25 levels with their goals roll up over the empty road like credits, then a card with the lap's stars, the run's score and the rank, and a tap drives on into the next lap.
 
 Not built: the attract mode, the logo badge and the drive-off (proposals 3 to 5), and the strip of level squares offered instead of the postcards.
+
+# Pass 17: filling the screen, and the pause button
+
+Ryan, 2026-12-20: there is a lot of empty space above and below the game on his phone, a Pixel 11 Pro XL; it has to fill the screen on whatever device it is installed on, minding tall phones, small phones and tablets. The pause button reads as a Roman numeral II, is too big and sits oddly in the corner. I measured his phone from the screenshots he has sent, read the code that sizes the game and the Android wrapper, looked up how Android and the engines handle screen shapes, and built a rough prototype in a scratch copy of the page to render the game at real screen shapes. Nothing in `index.html` changed.
+
+## What ours does now
+
+The world is a fixed 540 by 960 (9:16), drawn on a 270 by 480 canvas, and Phaser's FIT mode scales it to the largest size that fits and centres it. Whatever is left over is the page's background colour.
+
+His phone is 1344 by 2992 pixels, 20:9 (GSMArena; Google's spec page). All eight screenshots he has sent are 899 by 2000, the same shape. In the five taken in the app, the game runs the full width and fills rows 245 to 1848: 80% of the screen's height, with 12% empty above it (the status bar sits over part of that) and 8% below. In the three taken in Firefox it fills rows 304 to 1904, under the address bar. At 20:9 a world 540 wide would be 1202 tall, so the game is leaving 242 world px, a quarter of its height again, unused.
+
+The app enables edge to edge (`EdgeToEdge.enable` in `MainActivity`), but Capacitor's system bars plugin is set to `insetsHandling: native`, which pads the WebView by the status bar, the navigation bar and the camera cutout, so the page lives between them (read in `SystemBars.java`). The activity is locked to portrait.
+
+## The screens it has to fill
+
+- Phones are taller than the game. StatCounter's mobile table for August 2026 has 414x896 (13.6% of visits, 19.5:9), 360x800 (9.3%, 20:9) and 390x844 (6.8%, 19.5:9) at the top. Taller ones exist: a flip phone's inner screen is about 22:9. A 16:9 phone (the iPhone SE's 375x667) is the game's own shape and would see no change.
+- Tablets in portrait are wider than the game: 16:10 is 0.625 across for 1 down, against 0.5625.
+- **Tablets, open foldables and desktop windows will run the game in landscape whatever the manifest says.** On a screen at least 600 dp across its shorter side, Android 16 ignores `screenOrientation`, `resizeableActivity` and the aspect ratio limits for apps that target API 36, and apps that were letterboxed there now run full screen. The opt-out property only works for API 36; our app targets 37 (`android/variables.gradle`). Games are exempt if they declare `android:appCategory="game"` (Android's guide; Unity's manual), but the exemption keeps the lock by letterboxing the game in a landscape window, the opposite of filling it. Phones narrower than 600 dp keep the lock.
+- Split screen, desktop windowing and a foldable opening mid-run change the window's size while the game runs. The manifest already declares the configuration changes, so the activity is not restarted: the WebView just changes size.
+
+## What the system offers
+
+- **Drawing under the bars.** An app that targets API 35 on Android 15 always draws into the cutout area (Android's display cutout guide). With Capacitor's `insetsHandling: css` and `viewport-fit=cover` in the page's viewport tag, the WebView covers the whole screen and the page is told how much each bar and the cutout cover, as `--safe-area-inset-*` CSS variables (and `env(safe-area-inset-*)` on WebView 140 and later) (read in `SystemBars.java`). The scene can then run edge to edge with the status bar's icons over the sky, while the HUD keeps below them.
+- **Hiding the bars.** Android's immersive mode guide names games as a use, with a behaviour that brings the bars back for a moment on an edge swipe and hides them again (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`). It warns that hiding them costs easy access to navigation, so it should buy more than space. Capacitor's `hide()` hides them but sets no behaviour (read in the source).
+- **Gestures.** On gesture navigation a swipe in from the left or right edge is Back. Our steering swipes sideways, so a swipe that starts at the very edge can be taken as Back. An app can reserve parts of the edges (`setSystemGestureExclusionRects`), but only 200 dp of each edge's height, unless the navigation bar is hidden in sticky immersive mode, when the limit goes. Android's guide says games should reserve edges only during play. Capacitor's activity has no back handling of its own (none in its source), so Back falls to Android's default and leaves the game; our `visibilitychange` pause means the run is paused, not lost.
+- **The browser.** A page can't hide Firefox's address bar itself, but the Fullscreen API works in Firefox for Android when called from a tap (caniuse).
+
+## How engines handle it
+
+Phaser 4.2.1's `EXPAND` mode (read in `ScaleManager.js`) keeps the base width when the window is taller than the base shape and grows the height to match, and keeps the base height when the window is wider and grows the width. The canvas always covers the window, and nothing is cropped. Godot's docs describe the same idea as stretch aspect `expand`, and `keep_width` for portrait games, with the extra space for anchored UI. To support both orientations, they suggest a square base so the scale factor is about the same either way. Ours stays 540 by 960, and in landscape the height sets the scale.
+
+Cropping to fill (Phaser's `ENVELOP`) is out. At 20:9 it would cut 54 world px off each side, and a car in a side lane reaches 259 px from the middle at the player's depth against 216 left visible.
+
+## The prototype
+
+A scratch copy of the page uses `EXPAND` and a view rectangle that fills the window. The sky, mountains and horizon glow are drawn as wide as the view, the sky above the old top edge is the gradient's top colour with stars, and the ground, grid and road run to the edges and the bottom. The HUD is pinned to the top and bottom of the view. Rendered at the Pixel 11 Pro XL's shape (448 by 997 CSS px), a 22:9 flip phone, a 16:10 tablet both ways up and an open book foldable (884 by 852), it showed no page errors.
+
+- **Where the extra height goes, at 20:9.** All of it above: the horizon drops from 35% of the screen to 48%, the road looks smaller and the HUD sits in a band of empty sky. All of it below: the car rides up to 72% of the height with 340 px of road under it, which looks odd. Half and half: the horizon at 38% and the car at 82%, close to today's 35% and 90%, and the HUD clears the sun and the city. The half and half split looks most like the game as it is.
+- **Wide screens.** In landscape the road becomes the wide view of the arcade OutRun, with the road under 40% of the width at the bottom. It works, but the ground beyond the palms (which stand at most about 900 world px out) is bare grid, and the city stays 540 wide in the middle with the mountains drawn either side. A HUD kept to the middle 540 px looks crowded at the top of a landscape screen.
+- **Menus.** The title and garage stay a column 540 wide in the middle, which suits landscape as it is. On a tall phone their bottom row needs pinning to the bottom edge, or a band of road is left under it.
+- **Cost.** The sky, mountain and glow textures for a theme grow with the view: about 0.38 MB at 540 wide, 1.09 MB at the 1536 a 16:10 landscape tablet needs, and 0.13 MB more for the sky above on a 20:9 phone. The road and its objects are the same in portrait. Draw calls and frame rate on a wide screen were not measured.
+
+## The pause button
+
+`II` is set in Press Start 2P at 32 px, and that font's I has serifs, so two of them read as the numeral. After the score it is the biggest thing in the HUD, while its tap area is only the text's box, about 72 by 40 world px: 27 to 33 dp tall on phones 360 to 450 dp across, under the 48 by 48 dp Google asks for (Apple asks 44 by 44 pt). The guides say a small icon can keep a larger tap area, and the thumb-zone studies in pass 16 put the top corners hardest to reach, which suits a button that should not be hit by accident. MUSIC ON sits next to it as words, and CRT ON in the bottom left.
+
+Two shapes were mocked up, both 80 world px square to tap (at least 48 dp on any phone 324 dp across or more):
+
+- a small plate 44 px square with two bars in it, the same bevelled plate as the music and CRT buttons on the title and garage;
+- two bold bars with the HUD's dark outline and hard shadow, no frame.
+
+Either way MUSIC ON and CRT ON leave the HUD and move to the pause screen, as the speaker and television plates from the title and garage (M and C still work), so the top right corner holds only the pause button, the speed and the best.
+
+## Proposals, ranked
+
+1. **Fill every screen with `EXPAND`.** The 540 by 960 the game was designed in stays the middle of the view. A taller screen adds sky above and road below; a wider one adds ground, sky and mountains to the sides. The HUD keeps inside the safe area, pinned to the screen's edges. Menus stay a column in the middle with their top and bottom rows pinned to the edges. When the window changes size (a fold, split screen, a rotation on a tablet) the game pauses, works out the view again, moves what is pinned and redraws the wide textures if they are now too narrow. Shapes past about 2.4 to 1 either way (a sliver of split screen) get bars, as they would today.
+2. **Draw under the system bars** (`insetsHandling: css`, `viewport-fit=cover`), with the HUD below the status bar and the camera cutout. With the bars still showing, this alone gives the whole glass to the game.
+3. **Hide the bars during a run and give Back a job.** Sticky immersive while driving, the bars back in menus. Back pauses a run (and goes back a screen in menus) instead of leaving the app, and the side edges are reserved for steering while driving. Small native changes in `MainActivity`.
+4. **More scenery when the view is wide.** A second row of palms and bushes further out when the view is wider than 540, and the mountains' outline measured from the middle in world px, so a landscape screen is not bare grid at the sides.
+5. **The new pause button** and the music and CRT plates on the pause screen.
+6. **Fullscreen in the browser.** A plate on the title, only outside the app, that asks for fullscreen on a tap.
+7. **Whole-pixel scaling** (optional). Today a canvas pixel becomes 4 or 5 of the phone's pixels, unevenly, because 1344 is not a multiple of 270. Choosing the canvas width so each canvas pixel is a whole number of screen pixels would make the dither even, at the cost of a world width that varies a little from phone to phone. Hard to see at 486 ppi, so last.
+
+## Open choices for Ryan
+
+- Where a tall screen's extra height goes: half above and half below (recommended), all sky, or all road.
+- The system bars: draw under them and hide them during runs (recommended), keep them always, or hide them always.
+- On a wide screen, the HUD pinned to the screen's corners (my pick, since the corners are where hands are on a tablet) or kept to the middle 540 px.
+- The pause button: the small plate (my pick, it matches the title and garage) or the bold bars.
+
+Not measured: how any of this looks and feels on the phone, the real inset sizes on the Pixel, and the frame rate on a tablet.
+
+The prototype is `nm/fill/` in the session scratchpad (`patch.py` writes the page, `shots.cjs` and `pause.cjs` render it); it is not committed.
+
+Sources:
+- https://www.gsmarena.com/google_pixel_11_pro_xl-review-2994.php, https://store.google.com/us/product/pixel_11_pro_specs (search summaries)
+- https://gs.statcounter.com/screen-resolution-stats/mobile/worldwide (search summary)
+- https://developer.android.com/develop/adaptive-apps/guides/app-orientation-aspect-ratio-resizability, https://android-developers.googleblog.com/2025/01/orientation-and-resizability-changes-in-android-16.html (search summaries)
+- https://docs.unity3d.com/Manual/android-large-screen-and-foldable-support.html (search summary)
+- https://developer.android.com/develop/ui/views/layout/immersive (search summary)
+- https://developer.android.com/guide/topics/display-cutout, https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets (search summaries)
+- https://developer.android.com/training/gestures/gesturenav, https://learn.microsoft.com/dotnet/api/android.views.view.systemgestureexclusionrects (search summaries)
+- https://docs.godotengine.org/en/stable/tutorials/rendering/multiple_resolutions.html (search summary)
+- https://support.google.com/accessibility/android/answer/7101858, https://developer.apple.com/design/tips (search summaries)
+- https://caniuse.com/mdn-api_element_requestfullscreen (search summary)
+- Phaser 4.2.1 `src/scale/ScaleManager.js` and `src/scale/const/SCALE_MODE_CONST.js`, Capacitor 9.2.0 `SystemBars.java` (read)
+
+## What was built (decision 31)
+
+Ryan took the recommended answer to all four choices: a tall screen's extra height goes half to the sky and half to the road, the bars are hidden during runs, the HUD sits in the corners, and the pause button is the small plate. Proposals 1 to 5 were built; fullscreen in the browser and whole-pixel scaling were not.
+
+- The view. `measure()` works out the view from the window and its safe area: the 540 by 960 box keeps its place in the middle of the safe area, and the window round it is the view (`SCR`, in world px). Rather than switch to `EXPAND`, the game keeps `FIT` and makes its canvas the view's size, so the two have the same shape and FIT fills the window; that leaves one path for the size cap. The canvas grows to at most 1152 by 700 (2304 by 1400 world px), and past that FIT puts bars on the sides or the top and bottom. On a phone shaped like the box nothing moves: every texture, and the playtest's sheets of cars and scenery, match the build before pixel for pixel.
+- Following the window. A resize (a rotation, a fold, split screen) or a new safe area refits after 150 ms: a run pauses, and the camera, HUD, menus, vignette and scanlines move. If the view is now wider or taller than the theme's sky, mountains and glow were drawn for, the theme is drawn again at the new size, behind the pause.
+- The scene. The sky reaches up past the box in its top colour with stars, the sky, mountains and glow are drawn as wide as the view once it is wider than 540, and the ground, grid, road edges and dashes run to the view's edges. A wide view gets a second band of palm groves and bushes further out. The CRT vignette is stretched to the view's shape: drawn at its old size, it faded the sides of a landscape screen to its darkest tone.
+- The HUD sits in the safe area's corners. The garage's top bar and bottom row go to the safe area's edges and its frames half way, and the title's music and CRT plates go to the bottom with the logo half way up; the title's panel and DRIVE stay beside the car.
+- The pause button is a 44 px plate with two white bars, in the bevel of the title's plates, with an 84 px square to tap. MUSIC ON and CRT ON left the HUD for the speaker and television plates on the pause screen; M and C still work.
+- Android. A small plugin in the app (`NHNative.java`) reports the safe area from the bars and the camera cutout whether or not the bars are showing, so nothing moves when they hide. It hides the bars while a run is on the road, keeping the side edges for steering meanwhile, and hands Back to the page, which pauses a run, resumes a paused one, goes back a screen from the results or the garage, and on the title sends the app to the background. SystemBars' own inset handling is off (`disable` rather than the `css` of proposal 2), since the page reads the insets itself.
+
+Checked in headless Chrome at the Pixel's shape with and without app insets, a 360 by 880 flip phone, a 375 by 667 phone, a tablet both ways up, an open foldable, a 2560 by 1000 window, and a phone turned sideways mid-run and back. There were no page errors; taps on the steering halves, the pause plate and the CRT plate landed after a resize; and with a stand-in for the bridge, Back did the right thing on every screen. The playtest, `perf.cjs` and `traps.cjs` pass, with draw calls, textures and heap in line with the build before. The Android code has not been compiled here, since this Mac has no Java: the GitHub build is its first test, and the phone the first look at the insets, the hidden bars and the edge swipes.

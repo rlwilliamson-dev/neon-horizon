@@ -5,7 +5,7 @@
   "backgroundColor": "#05010d",
   "plugins": {
     "SystemBars": {
-      "insetsHandling": "native",
+      "insetsHandling": "disable",
       "style": "DARK"
     }
   }

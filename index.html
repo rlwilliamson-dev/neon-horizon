@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Neon Horizon</title>
 <meta name="claude:search" content="A relaxed 80s synthwave driving game played in the browser. Steer a neon sports car between three lanes toward a glowing city skyline, dodging traffic cones, barriers and slower cars while collecting cassette tapes. Levels move from sunset to midnight moon with a live-generated synth soundtrack. Drawn in a 16-bit pixel-art style and similar to retro outrun-style arcade racers, built with Phaser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,23 +12,72 @@
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 html,body{margin:0;height:100%;background:#05010d;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
 #game{position:fixed;inset:0}
+#safe{position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #boot{position:fixed;inset:0;display:grid;place-items:center;color:#ff71ce;font:14px 'Press Start 2P',monospace;letter-spacing:.04em}
 </style>
 </head>
 <body>
 <div id="boot">Loading Neon Horizon...</div>
 <div id="game"></div>
+<div id="safe"></div>
 <script src="https://cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.min.js"></script>
 <script>
 {
 /* ------------------------------------------------------------------
    NEON HORIZON - a chill synthwave lane-dodger
-   Layout: 540x960 portrait world, scaled to fit any screen.
+   Layout: 540x960 portrait world, widened or lengthened to fill any
+   screen (SCR).
    Road uses a simple pseudo-3D projection: an object at depth z
    (z = 1 is the bottom edge of the screen) is drawn at scale s = 1/z
    and screen y = HY + D * s.
 ------------------------------------------------------------------- */
 const W = 540, H = 960, HY = 340, D = H - HY, CX = W / 2;
+// The view (docs/research.md pass 17). The game fills the whole window whatever its shape. The scene
+// was designed in a box 540 by 960, which keeps its place in world coordinates: a taller window shows
+// more sky above it and more road below, half each, and a wider one more ground, mountains and sky
+// either side. SCR holds the window's rectangle in world px (x, y, w, h), its safe area (sx, sy, sw,
+// sh: what the status bar, the navigation bar and a camera cutout leave, where the HUD and the menus'
+// top and bottom rows go) and the canvas size (cw, ch: half the world's). The scale is the largest that
+// fits the box inside the safe area. Past 2.5 to 1 tall or 2.4 to 1 wide (a sliver of split screen)
+// the rest is left as bars.
+const SCR = { x: 0, y: 0, w: W, h: H, sx: 0, sy: 0, sw: W, sh: H, cw: W / 2, ch: H / 2 };
+// The safe insets in CSS px. The app reports its own (window.__nhInsets, from NHNative.java) as they
+// are with the system bars showing, so nothing moves when a run hides the bars; a browser has env().
+function insets() {
+  const n = window.__nhInsets; if (n && n.t !== undefined) return n;
+  const el = document.getElementById('safe'), cs = el && getComputedStyle(el);
+  return cs ? { t: parseFloat(cs.paddingTop) || 0, r: parseFloat(cs.paddingRight) || 0, b: parseFloat(cs.paddingBottom) || 0, l: parseFloat(cs.paddingLeft) || 0 } : { t: 0, r: 0, b: 0, l: 0 };
+}
+function measure() {
+  const ww = Math.max(1, window.innerWidth), wh = Math.max(1, window.innerHeight), ev = v => Math.round(v / 2) * 2;
+  let n = insets(), sw = ww - n.l - n.r, sh = wh - n.t - n.b;
+  if (sw < ww / 2 || sh < wh / 2) { n = { t: 0, r: 0, b: 0, l: 0 }; sw = ww; sh = wh; }
+  const k0 = Math.max(W / sw, H / sh);
+  let cw = Math.round(ww * k0 / 2), ch = Math.round(wh * k0 / 2);
+  if (cw > 1152 || ch > 700) { n = { t: 0, r: 0, b: 0, l: 0 }; cw = Math.min(cw, 1152); ch = Math.min(ch, 700); }
+  const k = 2 * Math.max(cw / ww, ch / wh), w = 2 * cw, h = 2 * ch;   // k: world px a CSS px
+  const sx = n.l * k, sy = n.t * k, sww = w - (n.l + n.r) * k, shh = h - (n.t + n.b) * k;
+  const bx = ev(sx + (sww - W) / 2), by = ev(sy + (shh - H) / 2);   // the box's corner in the window
+  const L = Math.ceil((sx - bx) / 2) * 2, T = Math.ceil((sy - by) / 2) * 2;
+  const R = Math.floor((sx + sww - bx) / 2) * 2, B = Math.floor((sy + shh - by) / 2) * 2;
+  Object.assign(SCR, { x: -bx, y: -by, w, h, cw, ch, sx: L, sy: T, sw: R - L, sh: B - T });
+}
+// How big the theme textures that span the view (the sky, mountains and horizon glow) are drawn: as
+// wide as the view on either side of the box's middle, and the sky taller by what shows above the box.
+// It only grows, so a theme drawn for a bigger window still covers a smaller one.
+const ART = { w: W, top: 0 };
+function fitArt() {
+  const hw = Math.max(CX - SCR.x, SCR.x + SCR.w - CX), w = hw * 2 <= W ? W : Math.ceil(hw * 2 / 64) * 64;   // a phone's view keeps the art as it was
+  const top = Math.max(0, Math.ceil(-SCR.y / 32) * 32);
+  if (w <= ART.w && top <= ART.top) return false;
+  ART.w = Math.max(ART.w, w); ART.top = Math.max(ART.top, top); return true;
+}
+// The app's own plugin (android/app/src/main/java/com/neonhorizon/game/NHNative.java): the system
+// bars, Back and the safe insets. Nothing in a browser.
+function native(method, opts) {
+  const C = window.Capacitor;
+  if (C && C.nativePromise && C.getPlatform && C.getPlatform() === 'android') C.nativePromise('NHNative', method, opts || {}).catch(() => {});
+}
 const RW = 330;                 // road half-width at the bottom of the screen
 const ZFAR = 30;                // depth where things spawn
 const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
@@ -3307,7 +3356,13 @@ function themeArt(scene, i) {
   const L = LEVELS[i], r = rng(1000 + i * 77);
   {
     // sky with stars
-    tex(scene, 'sky' + i, W, HY + 40, (c, w, h) => {
+    // On a taller window the sky goes on above the box in its top colour, with stars, and a wider
+    // one gets a few more stars so they keep their density (pass 17). Those come from their own seed,
+    // so r and with it the rest of the theme's art come out as they always have.
+    tex(scene, 'sky' + i, ART.w, HY + 40 + ART.top, (c, w, hh) => {
+      const h = HY + 40, T = hh - h, band = h * 0.62, dens = 160 * L.stars / (W * band), rs = rng(9000 + i);
+      if (T > 0) { c.fillStyle = L.sky[0][1]; c.fillRect(0, 0, w, T); }
+      c.save(); c.translate(0, T);
       const g = c.createLinearGradient(0, 0, 0, h); L.sky.forEach(([p, col]) => g.addColorStop(p, col));
       c.fillStyle = g; c.fillRect(0, 0, w, h);
       const n = Math.round(160 * L.stars);
@@ -3342,6 +3397,11 @@ function themeArt(scene, i) {
           }
         }
       }
+      c.restore();
+      const star = y => { c.globalAlpha = 0.25 + rs() * 0.75; c.fillStyle = rs() < 0.15 ? '#9ff6ff' : '#ffffff'; const s = rs() < 0.08 ? 2 : 1; c.fillRect(rs() * w, y, s, s); };
+      for (let k = Math.round(dens * w * T); k > 0; k--) star(rs() * T);
+      for (let k = Math.round(dens * (w - W) * band); k > 0; k--) star(T + rs() * band);
+      c.globalAlpha = 1;
     });
     // sun or moon, drawn at 360 and then resampled to the size it shows on screen before the dither, so
     // it is drawn at scale 1. Scaled at draw time instead (0.5 to 1.3), the screen picked every other
@@ -3406,7 +3466,7 @@ function themeArt(scene, i) {
     // the middle of the screen is lit, bounded by a jagged spur running down from the summit, the way
     // 16-bit backgrounds split a mountain into a light side and a shadow side. A haze band of the
     // horizon glow sits along each base and a neon rim runs along each ridge.
-    tex(scene, 'mtn' + i, W, 190, (c, w, h) => {
+    tex(scene, 'mtn' + i, ART.w, 190, (c, w, h) => {
       const SEG = 64, sky = L.sky[L.sky.length - 1][1], cool = mix(L.sky[1][1], COOL, 0.3);
       const range = (amp, base, rough, col, lit, rimA, edge) => {
         let hs = [r(), r(), r(), r(), r()], jit = 0.7;
@@ -3609,12 +3669,21 @@ function themeArt(scene, i) {
       c.save(); c.scale(1, h / w); c.fillStyle = g; c.fillRect(0, 0, w, w); c.restore();
     });
     // horizon glow band
-    tex(scene, 'glow' + i, W, 140, (c, w, h) => {
+    tex(scene, 'glow' + i, ART.w, 140, (c, w, h) => {
       const g = c.createLinearGradient(0, 0, 0, h);
       g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, L.glow); g.addColorStop(1, 'rgba(0,0,0,0)');
       c.globalAlpha = 0.55; c.fillStyle = g; c.fillRect(0, 0, w, h);
     });
   }
+}
+// The CRT's vignette over the whole view (Drive.layout), centred where it always was in the box and
+// stretched to the view's shape, so a wide view darkens its corners as the phone does instead of
+// fading its sides to the darkest tone
+function drawVig(c, w, h) {
+  const cx = CX - SCR.x, cy = H * 0.45 - SCR.y, sx = Math.max(1, Math.max(cx, w - cx) / CX), sy = Math.max(1, Math.max(cy, h - cy) / (H - H * 0.45));
+  const g = c.createRadialGradient(0, 0, H * 0.42, 0, 0, H * 0.8);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(5,0,15,0.5)');
+  c.save(); c.translate(cx, cy); c.scale(sx, sy); c.fillStyle = g; c.fillRect(-cx / sx, -cy / sy, w / sx, h / sy); c.restore();
 }
 function makeArt(scene) {
   themeArt(scene, 0);
@@ -3644,7 +3713,6 @@ function makeArt(scene) {
     c.fillStyle = lg; c.fillRect(40, 246, w - 80, 4);
   });
   tex(scene, 'scan', 8, 4, (c) => { c.fillStyle = '#000'; c.fillRect(0, 0, 8, 2); }, false, true);
-  tex(scene, 'vig', W, H, (c, w, h) => { const g = c.createRadialGradient(w / 2, h * 0.45, h * 0.42, w / 2, h * 0.45, h * 0.8); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(5,0,15,0.5)'); c.fillStyle = g; c.fillRect(0, 0, w, h); });
   // exhaust flame: three solid nested teardrops, since a soft gradient dithers down to a few dull pixels.
   // The round end sits on the pipe (origin y = 6/h) and the tip points at the camera, which is down the screen.
   tex(scene, 'flame', 20, 40, (c, w) => {
@@ -3776,7 +3844,6 @@ class Drive extends Phaser.Scene {
   create() {
     makeArt(this);
     this.warmShaders();
-    this.cameras.main.setZoom(0.5).centerOn(W / 2, H / 2);
     // the best run's score. Scores before decision 29 counted distance, so they went to new keys
     // (nh_top, nh_lvtop) and start again
     this.best = Math.max(store.get('nh_top', 0), boot.data.best || 0);
@@ -3785,6 +3852,7 @@ class Drive extends Phaser.Scene {
     this.level = 0; this.theme = LEVELS[0]; this.themeI = 0; this.ramp = ramp(0);
     this.dist = 0; this.levelDist = 0; this.nextSpawn = 14; this.worksEnd = 0;
     this.nextPalm = [0, 1.3]; this.nextBush = [0, 0.6]; this.nextLamp = 3;   // scenery schedules, [left, right]
+    this.nextOut = [0.4, 1];   // the wide view's outer band (updatePalms)
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.carX = 0; this.lane = 1; this.objs = []; this.palms = []; this.spare = [];
     this.keep = [];   // lanes a roadworks closure keeps clear of hazards: { li, a, b } in this.dist (see spawnWorks)
@@ -3820,7 +3888,7 @@ class Drive extends Phaser.Scene {
     if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
     carFrames(this, CARS[this.carSel]); this.carKey = 'p' + CARS[this.carSel].id;
 
-    this.sky = this.add.image(CX, 0, 'sky0').setOrigin(0.5, 0).setDepth(0);
+    this.sky = this.add.image(CX, HY + 40, 'sky0').setOrigin(0.5, 1).setDepth(0);   // it goes on up past the box (ART.top)
     this.orb = this.add.image(CX, HY - 40, 'orb0').setDepth(1);
     this.mtn = this.add.image(CX, HY + 2, 'mtn0').setOrigin(0.5, 1).setDepth(2);
     this.city = this.add.image(CX, HY + 2, 'city0').setOrigin(0.5, 1).setDepth(3);
@@ -3829,7 +3897,7 @@ class Drive extends Phaser.Scene {
     this.refl = this.add.image(CX, HY + 2, 'refl0').setOrigin(0.5, 0).setDepth(4.5).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.45);
     this.crtOn = store.get('nh_crt', true);
     this.scan = this.add.tileSprite(CX, H / 2, W, H, 'scan').setDepth(1800).setAlpha(0.2);
-    this.vig = this.add.image(CX, H / 2, 'vig').setDepth(1801);
+    this.vig = this.add.image(CX, H / 2, '__DEFAULT').setDepth(1801);   // its texture is drawn in layout()
     this.orbBump = 0.012; this.nextStar = 3000;
     this.yawI = 2;
     this.car = this.add.image(CX, CAR_Y, this.carKey + '2C').setOrigin(0.5, 1).setDepth(1000 - ZCAR * 10);
@@ -3839,8 +3907,75 @@ class Drive extends Phaser.Scene {
     this.buildHud();
     this.buildGarage();
     this.buildTitle();
+    this.pinMenus(); this.layout();
     this.bindInput();
     this.showTitle(true); this.refreshTitle(); this.refreshIcons();
+  }
+  // Fits everything to SCR (pass 17): at the start, and whenever the window or its safe area changes
+  // (a rotation, a fold, split screen). The camera frames the window; the ground, grid and road run to
+  // its edges (drawRoad) and wider views get more scenery (updatePalms); the HUD goes to the safe
+  // area's corners; the title's and garage's top and bottom rows move out to its edges (pinMenus). A
+  // window bigger than the theme's sky and mountains were drawn for redraws the theme.
+  layout() {
+    const V = SCR, cx = V.x + V.w / 2, cy = V.y + V.h / 2;
+    this.cameras.main.setZoom(0.5).centerOn(cx, cy);
+    this.vL = V.x; this.vW = V.w; this.vB = V.y + V.h;
+    // where drawRoad's lines end: past the bottom edge, and the grid far enough out to fill the sides
+    const sB = (this.vB - HY) / D;
+    this.sEnd = Math.max(1.6, sB + 0.1); this.zMin = 1 / sB - 0.01; this.zNear = Math.min(1 / 1.4, 1 / (sB + 0.05));
+    this.gridJ = Math.max(14, Math.ceil(5 * Math.max(CX - V.x, V.x + V.w - CX) / 95));
+    this.outer = Math.max(0, Math.max(CX - V.x, V.x + V.w - CX) - 300);   // how far the view reaches past a phone's
+    this.dim.setPosition(cx, cy).setSize(V.w, V.h);
+    this.scan.setPosition(cx, cy).setSize(V.w, V.h);
+    const vk = V.w + 'x' + V.h + '+' + V.x + '+' + V.y;
+    if (this.vigK !== vk) { this.vigK = vk; this.vig.setTexture('__DEFAULT'); if (this.textures.exists('vig')) this.textures.remove('vig'); tex(this, 'vig', V.w, V.h, drawVig); }
+    this.vig.setTexture('vig').setPosition(cx, cy);
+    if (fitArt() && this.textures.exists('sky' + this.themeI)) { dropTheme(this, this.themeI); this.applyTheme(this.themeI); }
+    // the HUD, from the safe area's corners
+    const L = V.sx + 16, R = V.sx + V.sw - 16, T = V.sy;
+    this.hL = L; this.hR = R; this.hT = T;
+    this.scoreT.setPosition(L, T + 16); this.multT.setPosition(L, T + 60); this.lvlT.setY(T + 116);
+    this.mphT.setPosition(R, T + 64); this.bestH.setPosition(R, T + 92);
+    this.pzB[0].setPosition(R - 22, T + 36); this.pzB[1].setPosition(R - 48, T + 10); this.pzZ.setPosition(R - 22, T + 36);
+    if (this.dbg) this.dbg.setPosition(L, V.sy + V.sh - 100);
+    // the menus' pinned rows, and the logo, which bobs from wherever it now sits
+    const up = V.sy, dn = V.sy + V.sh - H;
+    for (const [o, a] of this.pins) o.y = Math.round((o.by + (a < 0 ? -a * up : a * dn)) / 2) * 2;
+    this.gMid = Math.round(dn / 4) * 2; if (this.state === 'garage') this.refreshGarage();
+    const ly = 176 + Math.round(up / 4) * 2;
+    this.tweens.killTweensOf(this.logo); this.logo.y = ly;
+    this.tweens.add({ targets: this.logo, y: ly - 8, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+  }
+  // after a change of window: a run pauses (the road may have changed shape under the player), and
+  // the road and HUD are drawn at once, since update() draws nothing while paused
+  relayout() {
+    if (this.state === 'play') this.pause();
+    this.layout(); this.drawRoad(); if (this.hud.visible) this.drawHud();
+  }
+  // The title's and garage's rows that move toward the safe area's top (a < 0) or bottom (a > 0) on a
+  // tall screen, by that share of the room there. The garage's top bar and bottom row go to the edges,
+  // where a thumb rests, and its frames half way down, so the room splits evenly; the garage's swipe
+  // and horn zones and its chips (refreshGarage) follow them by gMid. On the title the music and CRT go
+  // to the bottom and the logo half way up; the panel, DRIVE and the plates beside the car stay, since
+  // the car does.
+  pinMenus() {
+    const G = this.gar, T = this.ttl, P = this.pins = [];
+    const add = (a, ...os) => os.flat().forEach(o => { o.by = o.y; P.push([o, a]); });
+    const top = [G.backP, G.backT, G.title, G.misP, G.starI, G.total, G.misT].flat(), bot = [G.musP, G.crtP, G.ig, G.driveP, G.drive].flat();
+    add(-1, top); add(1, bot);
+    add(0.5, Object.values(G).flat().filter(o => !top.includes(o) && !bot.includes(o) && !G.chips.includes(o)), this.misUI.all);
+    add(1, T.musP, T.crtP, T.ig);
+  }
+  // Android's Back (NHNative): what Esc does on each screen, and on the title the app goes to the
+  // background, as Back leaves any app
+  back() {
+    if (this.misOpen) return this.showMissions(false);
+    const s = this.state;
+    if (s === 'play') this.pause();
+    else if (s === 'paused') this.resume();
+    else if (s === 'clear' || s === 'wrecked' || s === 'ending') { if (this.time.now >= this.waitUntil) this.toGarage(); }
+    else if (s === 'garage') this.toTitle();
+    else if (s === 'title') native('leave');
   }
   // A level is open once the one before it has been cleared, so the next lap opens with the last level
   // of the one before. Cars unlock with the stars won on every lap.
@@ -3869,21 +4004,26 @@ class Drive extends Phaser.Scene {
     this.hud = this.add.graphics().setDepth(2000).setVisible(false);   // shield, repair count, progress (drawHud)
     this.mphT = this.txt(W - 16, 64, '', 16, '#fff27a', '#6a3a00').setOrigin(1, 0);
     this.bestH = this.txt(W - 16, 92, '', 16, '#e6dcff', '#3a0070').setOrigin(1, 0);   // the level's best (refreshLevelBest)
-    this.pauseB = this.txt(W - 16, 16, 'II', 32, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
-    // the pause glyph spans W-80..W-16, so this ends 32 px short of it (still inside the tap dead zone)
-    this.muteB = this.txt(W - 112, 24, '', 16, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
-    this.pauseB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); this.state === 'play' ? this.pause() : this.state === 'paused' && this.resume(); });
-    this.muteB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); Music.toggle(); this.refreshMute(); });
-    this.refreshMute();
-    this.crtB = this.txt(16, H - 44, '', 16, '#ffffff', '#00607a').setInteractive({ useHandCursor: true });
-    this.crtB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); this.toggleCrt(); });
-    this.toggleCrt(true);
-    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.muteB, this.crtB].forEach(o => o.setVisible(false));
+    // The pause button (pass 17): a small plate like the title's music and CRT plates, with its two
+    // bars drawn in drawHud, in the safe area's top right corner. It was II set in the 32 px font,
+    // whose serifs read as the numeral two. A zone 84 px square (at least 48 dp on any phone) takes
+    // the tap, so the plate can stay small. Under the glass of the HUD so drawHud's bars sit on top.
+    this.pzB = this.plate(W - 60, 14, 44, 44, 0x4a3a8a, 0.75, false, 8, 1999);
+    this.pzZ = this.add.zone(W - 38, 36, 84, 84).setInteractive({ useHandCursor: true });
+    this.pzZ.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); this.state === 'play' ? this.pause() : this.state === 'paused' && this.resume(); });
+    this.hudBits = [this.scoreT, this.multT, this.mphT, this.bestH, this.lvlT, this.hud, ...this.pzB, this.pzZ];
+    this.hudBits.forEach(o => o.setVisible(false));
 
     this.dim = this.add.rectangle(CX, H / 2, W, H, 0x05010d, 0.45).setDepth(1900);
+    // the pause screen's music and CRT plates, which used to be the words MUSIC ON and CRT ON in the HUD
+    const Z = this.pz = {};
+    Z.musP = this.press(this.plate(CX - 68, 640, 60, 60, 0x4a3a8a, 0.9, true, 12), 'paused', () => { Music.toggle(); this.refreshMute(); });
+    Z.crtP = this.press(this.plate(CX + 8, 640, 60, 60, 0x4a3a8a, 0.9, true, 12), 'paused', () => this.toggleCrt());
+    Z.ig = this.add.graphics().setDepth(2001);
+    Z.all = [...Z.musP, ...Z.crtP, Z.ig]; Z.all.forEach(o => o.setVisible(false));
+    this.toggleCrt(true);
     this.titleT = this.txt(CX, 180, 'PAUSED', 48, '#ff71ce', '#5b0aa0').setOrigin(0.5).setVisible(false);
-    this.logo = this.add.image(CX, 176, 'logo').setDepth(2000);
-    this.tweens.add({ targets: this.logo, y: 168, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.logo = this.add.image(CX, 176, 'logo').setDepth(2000);   // it bobs (layout)
     // the overlays' prompt and lines (pause, results, wreck, the ending)
     this.subT = this.txt(CX, 520, '', 32, '#ffffff', '#00607a').setOrigin(0.5).setVisible(false);
     this.helpT = this.txt(CX, 610, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(12).setVisible(false);
@@ -3922,6 +4062,7 @@ class Drive extends Phaser.Scene {
   // a plate or zone that does fn when pressed on screen S ('garage' or 'title'); in the garage, a press
   // while the missions panel is open only closes it
   press(o, S, fn) {
+    if (Array.isArray(o)) { this.press(o[1], S, fn); return o; }   // a plate: its border takes the press
     return o.setInteractive({ useHandCursor: true }).on('pointerdown', (p, lx, ly, e) => {
       if (this.state !== S) return; e.stopPropagation();
       if (this.misOpen) return this.showMissions(false); fn();
@@ -4111,7 +4252,7 @@ class Drive extends Phaser.Scene {
       g.fillStyle(0x05010d, 1).fillRect(x - 32, y - 22, 64, 44);
       g.fillStyle(sel ? 0x00f0ff : 0x3a2060, 1).fillRect(x - 30, y - 20, 60, 40);
       g.fillStyle(sel ? 0x103a4a : 0x0d0420, 1).fillRect(x - 26, y - 16, 52, 32);
-      if (on) G.chips[i].clearTint().setY(y + 4); else G.chips[i].setTint(0x4a3a78).setTintMode(Phaser.TintModes.FILL).setY(y + 10);
+      if (on) G.chips[i].clearTint().setY(y + 4 + this.gMid); else G.chips[i].setTint(0x4a3a78).setTintMode(Phaser.TintModes.FILL).setY(y + 10 + this.gMid);
       G.chipS[i].setVisible(!on); G.chipN[i].setVisible(!on);
     });
     const n = this.lvlSel, i = n % LAP, lap = Math.floor(n / LAP), laps = this.lapsOpen(), lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n];
@@ -4192,9 +4333,12 @@ class Drive extends Phaser.Scene {
   drawHud() {
     // the level name, repair bar and progress bar step aside for the results, which use that space
     const g = this.hud.clear(), low = this.shield === 1, driving = this.state === 'play' || this.state === 'paused';
+    const L = this.hL, T = this.hT, R = this.hR;   // the safe area's corners (layout)
     this.lvlT.setVisible(driving);
+    // the pause plate's two bars
+    if (this.pzZ.visible) { const x = R - 44, y = T + 14; g.fillStyle(0xffffff, 1).fillRect(x + 14, y + 12, 6, 20).fillRect(x + 25, y + 12, 6, 20); }
     for (let k = 0; k < SHIELD; k++) {
-      const x = 16 + k * 32, y = 90, on = k < this.shield;
+      const x = L + k * 32, y = T + 90, on = k < this.shield;
       g.fillStyle(0x05010d, 1).fillRect(x - 2, y - 2, 28, 20);
       g.fillStyle(on ? (low ? 0xff2a4d : 0x00f0ff) : 0x24103a, 1).fillRect(x, y, 24, 16);
       if (on) g.fillStyle(low ? 0xffb0bc : 0xc8fcff, 1).fillRect(x, y, 24, 4);
@@ -4204,16 +4348,16 @@ class Drive extends Phaser.Scene {
     const full = this.mult >= 5, fill = full ? STEP : this.combo % STEP, flash = this.pipFlash > 0;
     const col = flash ? 0xffffff : STEP_HEX[full ? 5 : this.mult + 1];
     for (let k = 0; k < STEP; k++) {
-      const x = 158 + k * 18;
-      g.fillStyle(0x05010d, 1).fillRect(x - 2, 60, 16, 16);
-      g.fillStyle(flash || k < fill ? col : 0x24103a, 1).fillRect(x, 62, 12, 12);
+      const x = L + 142 + k * 18;
+      g.fillStyle(0x05010d, 1).fillRect(x - 2, T + 60, 16, 16);
+      g.fillStyle(flash || k < fill ? col : 0x24103a, 1).fillRect(x, T + 62, 12, 12);
     }
     if (!driving) return;
     if (this.shield < SHIELD) {
-      g.fillStyle(0x05010d, 1).fillRect(14, 112, 92, 8);
-      g.fillStyle(0xff71ce, 1).fillRect(16, 114, Math.round(88 * this.refill / REFILL / 2) * 2, 4);
+      g.fillStyle(0x05010d, 1).fillRect(L - 2, T + 112, 92, 8);
+      g.fillStyle(0xff71ce, 1).fillRect(L, T + 114, Math.round(88 * this.refill / REFILL / 2) * 2, 4);
     }
-    const px = CX - 160, pw = 320, py = 146, f = Phaser.Math.Clamp(this.levelDist / this.len, 0, 1);
+    const px = CX - 160, pw = 320, py = T + 146, f = Phaser.Math.Clamp(this.levelDist / this.len, 0, 1);
     g.fillStyle(0x05010d, 1).fillRect(px - 4, py - 4, pw + 8, 16);
     g.fillStyle(0x24103a, 1).fillRect(px, py, pw, 8);
     g.fillStyle(this.theme.edge, 1).fillRect(px, py, Math.round(pw * f / 2) * 2, 8);
@@ -4227,16 +4371,15 @@ class Drive extends Phaser.Scene {
   toggleCrt(keep) {
     if (!keep) { this.crtOn = !this.crtOn; store.set('nh_crt', this.crtOn); }
     this.scan.setVisible(this.crtOn); this.vig.setVisible(this.crtOn);
-    this.crtB.setText(this.crtOn ? 'CRT ON' : 'CRT OFF').setAlpha(this.crtOn ? 0.8 : 0.45);
     this.refreshIcons();
   }
-  refreshMute() { this.muteB.setText(Music.muted ? 'MUSIC OFF' : 'MUSIC ON').setAlpha(Music.muted ? 0.5 : 0.9); this.refreshIcons(); }
-  // the title's and garage's icon plates for the music and the CRT: a speaker and a little television,
-  // grey and without their waves or scanlines when off
+  refreshMute() { this.refreshIcons(); }
+  // the icon plates for the music and the CRT on the title, the garage and the pause screen: a speaker
+  // and a little television, grey and without their waves or scanlines when off
   refreshIcons() {
     if (!this.ttl) return;
-    [[this.ttl, 876], [this.gar, 862]].forEach(([S, y]) => {
-      const g = S.ig.clear(), m = !Music.muted, t = this.crtOn, x = 24, x2 = 100;
+    [[this.ttl, 24, 876], [this.gar, 24, 862], [this.pz, CX - 68, 640]].forEach(([S, x, y]) => {
+      const g = S.ig.clear(), m = !Music.muted, t = this.crtOn, x2 = x + 76;
       S.musP.forEach(o => o.setAlpha(m ? 1 : 0.6)); S.crtP.forEach(o => o.setAlpha(t ? 1 : 0.6));
       g.fillStyle(m ? 0xffffff : 0x7a6a9a, 1).fillRect(x + 16, y + 24, 8, 12)
         .fillTriangle(x + 24, y + 24, x + 32, y + 16, x + 32, y + 44).fillTriangle(x + 24, y + 24, x + 32, y + 44, x + 24, y + 36);
@@ -4257,12 +4400,12 @@ class Drive extends Phaser.Scene {
   }
   hideOverlay() {
     if (this.ttl) this.showTitle(false);
-    [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, ...this.starI, ...this.starL, ...this.endRoll].forEach(o => o.setVisible(false));
+    [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, ...this.starI, ...this.starL, ...this.endRoll, ...this.pz.all].forEach(o => o.setVisible(false));
     this.tweens.killTweensOf(this.endRoll); this.rolling = false;
     if (this.endList.text) this.endList.setText('');   // its canvas is the height of 25 lines
   }
-  // the play HUD (with the music and CRT texts), hidden for the ending, whose roll runs the screen's height
-  hudOn(on) { [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.muteB, this.crtB].forEach(o => o.setVisible(on)); }
+  // the play HUD, hidden for the ending, whose roll runs the screen's height
+  hudOn(on) { this.hudBits.forEach(o => o.setVisible(on)); }
 
   /* ---------- input ---------- */
   bindInput() {
@@ -4274,7 +4417,7 @@ class Drive extends Phaser.Scene {
       if (this.state === 'garage') { if (this.misOpen) return this.showMissions(false); this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
       if (this.state === 'paused') return this.resume();
       if (this.state === 'clear' || this.state === 'wrecked' || this.state === 'ending') return this.carryOn();
-      if (p.worldY < 120 && p.worldX > W - 260) return;
+      if (p.worldY < this.hT + 100 && p.worldX > this.hR - 100) return;   // round the pause button
       this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false };
     });
     this.input.on('pointermove', p => {
@@ -4286,7 +4429,7 @@ class Drive extends Phaser.Scene {
       if (Math.abs(dx) < SWIPE || Math.abs(dx) <= Math.abs(dy)) return;
       t.swiped = true;
       // in the garage a swipe across the car or the level moves to the next one, like turning a page
-      if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y < 446 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
+      if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y - this.gMid < 446 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
       this.steer(Math.sign(dx));
     });
     this.input.on('pointerup', p => {
@@ -4294,7 +4437,7 @@ class Drive extends Phaser.Scene {
       if (!t || t.swiped || t.id !== p.id) return;
       if (Math.hypot(p.worldX - t.x, p.worldY - t.y) >= SWIPE) return;   // an up or down drag is neither
       // a tap on the car in the garage sounds the horn
-      if (this.state === 'garage') { if (t.y > 120 && t.y < 280 && Math.abs(t.x - CX) < 200) this.honk(); return; }
+      if (this.state === 'garage') { const y = t.y - this.gMid; if (y > 120 && y < 280 && Math.abs(t.x - CX) < 200) this.honk(); return; }
       if (this.state !== 'play') return;
       this.steer(t.x < W / 2 ? -1 : 1);
     });
@@ -4303,7 +4446,7 @@ class Drive extends Phaser.Scene {
     ['touchend', 'pointerup', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, () => Music.unlock(), { capture: true, passive: true }));
     // ?debug in the address shows the audio state at the bottom of the screen, for checking on a phone
     if (/debug/.test(location.search)) {
-      const dbg = this.txt(16, H - 60, '', 16, '#9fffb0', '#003a1a').setOrigin(0, 1).setDepth(2100).setAlign('left').setWordWrapWidth(W - 32).setLineSpacing(6);
+      const dbg = this.dbg = this.txt(this.hL, SCR.sy + SCR.sh - 100, '', 16, '#9fffb0', '#003a1a').setOrigin(0, 1).setDepth(2100).setAlign('left').setWordWrapWidth(W - 32).setLineSpacing(6);
       // frame rate and WebGL draw calls a frame, for judging ?mt on the phone
       const gl = this.sys.renderer && this.sys.renderer.gl; let draws = 0, f0 = this.game.loop.frame;
       if (gl) { const de = gl.drawElements.bind(gl); gl.drawElements = (...a) => { draws++; return de(...a); }; }
@@ -4349,6 +4492,7 @@ class Drive extends Phaser.Scene {
       if (k === 'ArrowLeft' || k === 'KeyA') this.steer(-1);
       if (k === 'ArrowRight' || k === 'KeyD') this.steer(1);
     });
+    window.addEventListener('nhback', () => this.back());   // Android's Back, from NHNative
     const autoPause = () => { if (this.state === 'play') this.pause(); };
     document.addEventListener('visibilitychange', () => document.hidden && autoPause());
     // Out of sight (the app sent to the background, or a hidden tab) the music stops on every screen,
@@ -4382,7 +4526,7 @@ class Drive extends Phaser.Scene {
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
     this.newLevel();
     this.setLevel(n, true);
-    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.car, this.muteB, this.crtB].forEach(o => o.setVisible(true));
+    this.hudOn(true); this.car.setVisible(true);
   }
   // what every level starts with: a full shield and fresh stats. levelScore is what a retry goes back to.
   newLevel() {
@@ -4415,7 +4559,7 @@ class Drive extends Phaser.Scene {
   showEnding() {
     this.hideOverlay(); this.hudOn(false); this.dim.setVisible(true);
     this.state = 'ending'; this.endingDue = false; this.rolling = true;
-    const lap = Math.floor(this.level / LAP), base = lap * LAP, LH = 34, y0 = H + 40;
+    const lap = Math.floor(this.level / LAP), base = lap * LAP, LH = 34, y0 = this.vB + 40;
     if (!this.endSeen.includes(lap)) { this.endSeen.push(lap); store.set('nh_end', this.endSeen); }
     const names = [], g = this.endPips.clear();
     for (let i = 0; i < LAP; i++) {
@@ -4569,13 +4713,13 @@ class Drive extends Phaser.Scene {
     this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.setHold(false); Music.lounge(); this.runTrack = 0;
     this.clearRoad(true);
     this.state = 'garage'; this.touch = null; this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
-    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.car, this.muteB, this.crtB].forEach(o => o.setVisible(false));
+    this.hudOn(false); this.car.setVisible(false);
     this.tweens.killTweensOf([this.banner, this.trackT]); this.banner.setAlpha(0); this.trackT.setAlpha(0);
     this.dim.setVisible(true); this.showGarage(true); this.refreshGarage();
   }
   toTitle() {
     this.hideOverlay(); this.showGarage(false);
-    this.state = 'title'; this.car.setVisible(true); this.muteB.setVisible(false); this.crtB.setVisible(false);
+    this.state = 'title'; this.car.setVisible(true);
     // a car or level picked in the garage that is still locked goes back to the last one driven
     if (this.totalStars() < CARS[this.carSel].stars) this.carSel = Math.max(0, CARS.findIndex(c => c.id === store.get('nh_car', 'nightshade')));
     if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
@@ -4587,7 +4731,8 @@ class Drive extends Phaser.Scene {
     this.saveBest();
     this.state = 'paused'; Music.pause(); this.tweens.pauseAll();
     this.showOverlay('PAUSED', 'TAP TO RESUME', 'SCORE  ' + Math.floor(this.score - this.levelScore).toLocaleString());
-    this.titleT.setFontSize(48); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(700);
+    this.titleT.setFontSize(48); this.subT.setY(500); this.helpT.setY(584); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(744);
+    this.pz.all.forEach(o => o.setVisible(true)); this.refreshIcons();
   }
   resume() {
     if (this.state !== 'paused') return;
@@ -4889,6 +5034,20 @@ class Drive extends Phaser.Scene {
         this.palms.push({ spr, X: sd * (RW + 40 + R() * 440), z: this.nextBush[k] - this.dist, side: sd, base: 0.8 + R() * 0.9, kind: 'bush' });
         this.nextBush[k] += 0.5 + R() * 1.6;
       }
+      // A wide view (a tablet, a foldable, a window on a desktop) shows ground far past the palms: a
+      // second band of groves and bushes out there, as wide as the view reaches (pass 17)
+      if (this.outer <= 0) this.nextOut[k] = Math.max(this.nextOut[k], far);   // a phone's view: keep the schedule level with the road
+      while (far > this.nextOut[k]) {
+        const z0 = this.nextOut[k] - this.dist, n = 1 + Math.floor(R() * 3), off = RW + 700 + R() * this.outer * 2.5;
+        for (let j = 0; j < n; j++) {
+          const p = PALMS[Math.floor(R() * PALMS.length)];
+          const spr = this.scenery(p.k + li).setOrigin(0.5, 1).setFlipX(sd > 0);
+          this.palms.push({ spr, X: sd * (off + j * (60 + R() * 120)), z: z0 + j * (0.25 + R() * 0.6), side: sd, base: 1.2 + R() * 0.7, kind: p.k });
+        }
+        const spr = this.scenery('bush' + li).setOrigin(0.5, 1).setFlipX(R() < 0.5);
+        this.palms.push({ spr, X: sd * (RW + 500 + R() * this.outer * 3), z: z0 + R(), side: sd, base: 0.8 + R() * 0.9, kind: 'bush' });
+        this.nextOut[k] += n * 0.6 + 1.5 + R() * 3;
+      }
     });
     // streetlights stay evenly spaced: they are the one thing on this road someone planned
     while (far > this.nextLamp) {
@@ -5025,24 +5184,25 @@ class Drive extends Phaser.Scene {
   /* ---------- road drawing ---------- */
   drawRoad() {
     const g = this.g, t = this.theme; g.clear();
-    g.fillStyle(t.ground, 1); g.fillRect(0, HY, W, D);
+    g.fillStyle(t.ground, 1); g.fillRect(this.vL, HY, this.vW, this.vB - HY);
     const sF = 1 / ZFAR, yF = HY + D * sF;
     // perspective grid
     const pu = this.pulse || 0;
     g.fillStyle(t.grid, 0.3 + 0.25 * pu);
-    for (let j = -14; j <= 14; j++) { const X = j * 95; gLine(g, CX + X * sF, yF, CX + X * 1.6, HY + D * 1.6, 2); }
+    const sE = this.sEnd, J = this.gridJ;
+    for (let j = -J; j <= J; j++) { const X = j * 95; gLine(g, CX + X * sF, yF, CX + X * sE, HY + D * sE, 2); }
     const off = this.dist % 1;
-    for (let k = 1; k <= ZFAR; k++) {
-      const z = k - off; if (z < 1) continue;
+    for (let k = 0; k <= ZFAR; k++) {
+      const z = k - off; if (z < this.zMin) continue;
       const s = 1 / z, y = HY + D * s;
       const lw = Math.max(2, 4 * s);
-      g.fillStyle(t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.fillRect(0, y - lw / 2, W, lw);
+      g.fillStyle(t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.fillRect(this.vL, y - lw / 2, this.vW, lw);
     }
     // Road surface (pass 12): bands across the asphalt, alternately a shade lighter and darker, that
     // move with the distance driven, the speed cue every pseudo-3D racer paints on its road (Lou's
     // Pseudo 3D Page); toward the horizon the asphalt takes on the horizon glow, as everything far
     // away does. Each band is its own trapezoid, so bands land exactly where the dashes and hazards are.
-    const glowI = parseInt(t.glow.slice(1), 16), SL = 1.6, near = 1 / 1.4;
+    const glowI = parseInt(t.glow.slice(1), 16), SL = 1.6, near = this.zNear;
     const band = (z0, z1, x0, x1, col) => { const sa = 1 / z0, sb = 1 / z1, ya = HY + D * sa, yb = HY + D * sb; g.fillStyle(col, 1);
       gFill4(g, CX + x0 * sb, yb, CX + x1 * sb, yb, CX + x1 * sa, ya, CX + x0 * sa, ya); };
     for (let n = Math.floor((near + this.dist) / SL); ; n++) {
@@ -5064,14 +5224,14 @@ class Drive extends Phaser.Scene {
     for (let k = 0; k < 3; k++) {
       const w = k === 0 ? 12 + 8 * pu : k === 1 ? 5 : 2.5;
       g.fillStyle(t.edge, k === 0 ? 0.16 + 0.14 * pu : k === 1 ? 0.35 : 1);
-      gLine(g, CX - RW * sF, yF, CX - RW * 1.4, HY + D * 1.4, w);
-      gLine(g, CX + RW * sF, yF, CX + RW * 1.4, HY + D * 1.4, w);
+      gLine(g, CX - RW * sF, yF, CX - RW * sE, HY + D * sE, w);
+      gLine(g, CX + RW * sF, yF, CX + RW * sE, HY + D * sE, w);
     }
     // lane dashes
     const off2 = this.dist % 2.4;
     g.fillStyle(t.dash, 0.9);
     for (let k = 0; k < ZFAR / 2.4 + 1; k++) {
-      let z0 = 0.6 + k * 2.4 - off2, z1 = z0 + 1; if (z1 < 0.7) continue; z0 = Math.max(z0, 0.7);
+      let z0 = 0.6 + k * 2.4 - off2, z1 = z0 + 1; if (z1 < this.zNear) continue; z0 = Math.max(z0, this.zNear);
       const s0 = 1 / z0, s1 = 1 / z1, y0 = HY + D * s0, y1 = HY + D * s1;
       for (let X = -RW / 3; X < RW; X += RW * 2 / 3) gFill4(g, CX + X * s0 - 5 * s0, y0, CX + X * s0 + 5 * s0, y0, CX + X * s1 + 5 * s1, y1, CX + X * s1 - 5 * s1, y1);
     }
@@ -5086,6 +5246,10 @@ class Drive extends Phaser.Scene {
 
   /* ---------- main loop ---------- */
   update(time, delta) {
+    // in the app the system bars hide while the car is on the road, and the screen's side edges are
+    // kept for steering swipes instead of Back (NHNative)
+    const imm = this.state === 'play';
+    if (imm !== this.immersive) { this.immersive = imm; native('bars', { show: !imm }); }
     if (this.state === 'paused') return;
     // hit pause (pass 13, proposal 7): the road and its tweens stop for a moment on a hit, longer on a
     // wreck, while the music and the camera's shake run on
@@ -5228,11 +5392,16 @@ const boot = { data: {} };
 function start(data) {
   boot.data = data || {};
   const fonts = document.fonts ? Promise.all([document.fonts.load('16px "Press Start 2P"')]) : Promise.resolve();
-  Promise.race([fonts, new Promise(r => setTimeout(r, 2500))]).catch(() => {}).then(() => {
+  // in the app, its safe insets before the first layout (NHNative); later changes come as nhinsets
+  const C = window.Capacitor, ins = C && C.nativePromise && C.getPlatform && C.getPlatform() === 'android'
+    ? C.nativePromise('NHNative', 'insets', {}).then(n => { window.__nhInsets = n; }).catch(() => {}) : null;
+  Promise.race([Promise.all([fonts, ins]), new Promise(r => setTimeout(r, 2500))]).catch(() => {}).then(() => {
     document.getElementById('boot').remove();
+    measure(); fitArt();
+    // the canvas is the view's size; FIT then fills the window with it, since they have the same shape
     const game = new Phaser.Game({
       type: Phaser.AUTO, parent: 'game', backgroundColor: '#05010d',
-      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: W / 2, height: H / 2 },
+      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH, width: SCR.cw, height: SCR.ch },
       pixelArt: true, roundPixels: true,
       // On Android and iOS Phaser draws one texture per batch, so nearly every sprite on the road is
       // a draw call of its own (80 to 105 a frame from level 3, against 14 to 16 batching several).
@@ -5242,6 +5411,17 @@ function start(data) {
       input: { activePointers: 2 }, audio: { noAudio: true }, scene: [Drive]
     });
     window.__game = game;
+    // a new window size or safe area (a rotation, a fold, split screen) refits the view
+    let rt = 0;
+    const refit = () => {
+      const cw = SCR.cw, ch = SCR.ch, was = JSON.stringify(SCR); measure();
+      if (JSON.stringify(SCR) === was) return;   // nothing moved (a browser's toolbar, say): the run goes on
+      if (SCR.cw !== cw || SCR.ch !== ch) game.scale.setGameSize(SCR.cw, SCR.ch);
+      const s = game.scene.keys.drive; if (s && s.pins) s.relayout();
+    };
+    window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(refit, 150); });
+    window.addEventListener('nhinsets', e => { window.__nhInsets = { t: e.t, r: e.r, b: e.b, l: e.l }; clearTimeout(rt); rt = setTimeout(refit, 50); });
+    window.__refit = refit;
     window.claude?.hot?.snapshot?.(() => ({ best: Math.floor(store.get('nh_top', 0)) }));
   });
 }
