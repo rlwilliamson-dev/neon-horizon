@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Neon Horizon</title>
-<meta name="claude:search" content="A relaxed 80s synthwave driving game played in the browser. Steer a neon sports car between three lanes toward a glowing city skyline, dodging traffic cones, barriers and slower cars while collecting cassette tapes. Levels move from sunset to midnight moon with a live-generated synth soundtrack. Drawn in a 16-bit pixel-art style and similar to retro outrun-style arcade racers, built with Phaser.">
+<meta name="description" content="A relaxed 80s synthwave driving game played in the browser. Steer a neon sports car between three lanes toward a glowing city skyline, dodging traffic cones, barriers and slower cars while collecting cassette tapes. Levels move from sunset to midnight moon with a live-generated synth soundtrack. Drawn in a 16-bit pixel-art style and similar to retro outrun-style arcade racers, built with Phaser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
@@ -13,11 +13,13 @@
 html,body{margin:0;height:100%;background:#05010d;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none}
 #game{position:fixed;inset:0}
 #safe{position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#boot{position:fixed;inset:0;display:grid;place-items:center;color:#ff71ce;font:14px 'Press Start 2P',monospace;letter-spacing:.04em}
+#boot{position:fixed;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#e8fbff;box-shadow:0 0 6px 2px #00f0ff;animation:warm .9s ease-in-out infinite alternate}
+@keyframes warm{from{opacity:.2}to{opacity:.9}}
+#ident{position:fixed;inset:0;width:100%;height:100%;image-rendering:crisp-edges;image-rendering:pixelated;touch-action:none}
 </style>
 </head>
 <body>
-<div id="boot">Loading Neon Horizon...</div>
+<div id="boot"></div>
 <div id="game"></div>
 <div id="safe"></div>
 <script src="https://cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.min.js"></script>
@@ -32,7 +34,7 @@ html,body{margin:0;height:100%;background:#05010d;overflow:hidden;touch-action:n
    and screen y = HY + D * s.
 ------------------------------------------------------------------- */
 const W = 540, H = 960, HY = 340, D = H - HY, CX = W / 2;
-// The view (docs/research.md pass 17). The game fills the whole window whatever its shape. The scene
+// The view. The game fills the whole window whatever its shape. The scene
 // was designed in a box 540 by 960, which keeps its place in world coordinates: a taller window shows
 // more sky above it and more road below, half each, and a wider one more ground, mountains and sky
 // either side. SCR holds the window's rectangle in world px (x, y, w, h), its safe area (sx, sy, sw,
@@ -67,7 +69,7 @@ function measure() {
 // It only grows, so a theme drawn for a bigger window still covers a smaller one.
 const ART = { w: W, top: 0 };
 function fitArt() {
-  const hw = Math.max(CX - SCR.x, SCR.x + SCR.w - CX), w = hw * 2 <= W ? W : Math.ceil(hw * 2 / 64) * 64;   // a phone's view keeps the art as it was
+  const hw = Math.max(CX - SCR.x, SCR.x + SCR.w - CX), w = hw * 2 <= W ? W : Math.ceil(hw * 2 / 64) * 64;   // a phone's view keeps the 540-wide art
   const top = Math.max(0, Math.ceil(-SCR.y / 32) * 32);
   if (w <= ART.w && top <= ART.top) return false;
   ART.w = Math.max(ART.w, w); ART.top = Math.max(ART.top, top); return true;
@@ -89,7 +91,7 @@ const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
 const TRAFFIC_C = [0.55, 0.72], GAP = 2.5, WALL = 6, LCZ = 4;
 const SWIPE = 40;   // world px a finger must travel sideways to count as a swipe (about 30 CSS px on a phone)
 const LANES = [-RW * 2 / 3, 0, RW * 2 / 3];
-// A level lasts as long as its song (decision 27): the FINISH gate stands where the car, driving
+// A level lasts as long as its song: the FINISH gate stands where the car, driving
 // without a hit, will be when the song's last bar ends (fitLevel). LEVEL_LEN is only the length
 // before the first level is dealt. The song's own sections (Music.form) pace the spawner by the bar a
 // row reaches the car in (pace): the level's gap times 0.95 in an intro, verse or outro, 0.9 in a build
@@ -104,7 +106,7 @@ const pace = (map, b) => { let x = map[map.length - 1]; for (let i = 0; i < map.
 const LAST_ROW = 40, LAST_CAR = 60;
 // SHIELD hits in one level wreck the car; once it is damaged, every REFILL tapes repairs one hit.
 const SHIELD = 3, REFILL = 3;
-// Scoring (decision 29, docs/research.md pass 15). Points only come from doing something, times the
+// Scoring. Points only come from doing something, times the
 // combo: a tape is TAPE_PTS (a gold one ten times that) and a close call CLOSE_PTS. The combo steps up
 // every STEP tapes since the last hit, up to x5. A close call is a hazard that was in the car's lane
 // nearer than NEAR units and missed it. STEP_COL and STEP_HEX colour the steps, x1 to x5.
@@ -121,12 +123,12 @@ const TAPE = 1.3;   // the tape's scale at depth 1; it also swells a little on e
 // for longer.
 const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
 // How hard level n (counted from 0) is. Over the first 25 levels everything follows a square root,
-// which tracks the old curve over the first four levels and flattens out after. Levels 26 to 50
-// (decision 32) climb on from level 25 in a straight line, gently, since tests/traps.cjs finds the
-// tightest spots in the late levels, with trucks and cutters: by level 50 the road is 0.8 faster (137
-// MPH at the start against 127), a second hazard in a row and roadworks a little likelier and a little
-// more of the traffic trucks and cutters, and the gap between rows stays at its floor. Each lap after
-// the first is as hard as the first lap's last level and adds a little speed (up to three laps more).
+// steep over the first few levels and flatter after. Levels 26 to 50 climb on from level 25 in a
+// straight line, gently, since tests/traps.cjs finds the tightest spots in the late levels, with
+// trucks and cutters: by level 50 the road is 0.8 faster (137 MPH at the start against 127), a second
+// hazard in a row and roadworks a little likelier and a little more of the traffic trucks and cutters,
+// and the gap between rows stays at its floor. Each lap after the first is as hard as the first lap's
+// last level and adds a little speed (up to three laps more).
 // speed is road speed at the start of the level, gap the distance between rows, two the chance of a
 // second hazard in a row, works the chance of roadworks, truck and cut the share of traffic that is
 // trucks and cutters.
@@ -300,9 +302,9 @@ const LEVELS = [
     grid: 0xff2bd6, edge: 0x00f0ff, dash: 0xfff27a, ground: 0x06000e, road: 0x1a0e38,
     mtn: '#2a1070', mtnEdge: '#00f0ff', city: '#140630', win: ['#00f0ff', '#ff71ce', '#fff27a'], rim: '#00f0ff', glow: '#ff2a8a',
     plant: { leaf: ['#062a22', '#0f6a4a', '#2fb878'], bark: ['#200a28', '#6a2a6a'], key: '#ffd060', rim: '#00f0ff' } },
-  // Levels 26 to 50 (decision 32): 25 more themes from the 80s synthwave picture book, each with the
-  // two songs written for its mood. phase makes a crescent moon, wire a wireframe range, dunes rolling
-  // ridges (see themeArt).
+  // Levels 26 to 50: 25 more themes from the 80s synthwave picture book, each with the two songs
+  // written for its mood. phase makes a crescent moon, wire a wireframe range, dunes rolling ridges
+  // (see themeArt).
   { name: 'SEAFOAM', kind: 'sun', cityH: 1,
     sky: [[0, '#0a1a3a'], [0.42, '#3a5aa0'], [0.76, '#ff8ab8'], [1, '#ffe0b0']],
     orb: ['#fffbe0', '#ffb0a0', '#ff5a9a'], stars: 0.05,
@@ -571,7 +573,7 @@ const Music = (() => {
   // velocity v, and returns its output gain, unconnected. o is a patch's variant (the bass: 0 dark,
   // 1 open; the blip: 0 to 2, how bright). from: the note before, to glide from (live only; a rendered
   // note glides by its playback rate).
-  // levels: the bass's two layers and the squashed copy on the drum bus (from renders, research pass 10)
+  // levels: the bass's two layers and the squashed copy on the drum bus (set from renders)
   const BS = { sub: 0.6, mid: 0.8 }, DW = 0.35;
   // bass: a sine sub on the note (BS.sub) and a mid layer driven and kept above 150 Hz (BS.mid), so a
   // phone speaker plays its harmonics and the ear fills in the note. Kinds: synth (two detuned saws),
@@ -749,7 +751,7 @@ const Music = (() => {
     const own = {}; for (const k in spec) if (!['tune', 'fig', 'drive', 'patch', 'oct', 'pat', 'gain'].includes(k)) own[k] = spec[k];
     return Object.assign({}, base, own, { id: spec.patch + JSON.stringify(own), lv: (base.lv || 1) * (spec.gain ?? 1) });
   };
-  // Pads, played live, one per chord: saw (the old pad), strings (a string machine, slow to speak),
+  // Pads, played live, one per chord: saw (plain saws), strings (a string machine, slow to speak),
   // choir (saws through vowel formants), glass (sine and triangle an octave up), organ (drawbars and
   // a leslie's wobble), dark (low and brooding, its filter breathing), brass (chords that bloom on
   // every change), none.
@@ -978,10 +980,9 @@ const Music = (() => {
       counterR: part('counter'), softR: part('soft'), sparkR: part('sparkle') || { P: Object.assign(patch({ patch: 'bell' }, s.name), { part: 'sparkle' }) } };
   }
   // A hundred and fourteen songs and three secret ones, each written for one level theme's pool (see
-  // pick), so no two themes share a song. The secret songs sit in the middle, as songs 65 to 67, so the
-  // fifty written for themes 26 to 50 (decision 32) come after them and every older song keeps its
-  // number. Each has a story first and is built to tell it: its form, its band, its drums and its room
-  // are its own (docs/research.md, pass 14).
+  // pick), so no two themes share a song. The secret songs sit in the middle, as songs 65 to 67, and
+  // the songs for themes 26 to 50 come after them. Each has a story first and is built to tell it: its
+  // form, its band, its drums and its room are its own.
   const SONGS = [
     { // SUNSET STRIP: the anthem. A minor outrun, a build into a soaring chorus, the last chorus a tone up
       name: 'SUNSET STRIP', level: 0, bpm: 126, story: 'The first run of the night: top down, the whole strip lit up, the coast road opening ahead.',
@@ -2173,11 +2174,11 @@ const Music = (() => {
     kitOf('linn');
     // The reverb send feeds two rooms, mixed per song: the hall (3 s, darker as it decays: the noise is
     // lowpassed from 8 kHz down to 1.2 kHz over the tail, the way a big room or a Lexicon tail loses
-    // its top first; scaled to the energy of the 2.4 s white-noise hall it replaced, so the send
-    // levels still mean the same) and a small bright room (0.6 s, dense), for the close, dry songs
+    // its top first; scaled to the energy of a 2.4 s white-noise hall, the reference the send
+    // levels are set against) and a small bright room (0.6 s, dense), for the close, dry songs
     rev = gain(1);
     const hall = (() => {
-      const sr = ctx.sampleRate, len = Math.floor(sr * 3), old = Math.floor(sr * 2.4), ir = ctx.createBuffer(2, len, sr);
+      const sr = ctx.sampleRate, len = Math.floor(sr * 3), ref = Math.floor(sr * 2.4), ir = ctx.createBuffer(2, len, sr);
       let got = 0, want = 0;
       for (let c = 0; c < 2; c++) {
         const d = ir.getChannelData(c); let y = 0;
@@ -2185,7 +2186,7 @@ const Music = (() => {
           const x = i / len, r = Math.random() * 2 - 1, fc = 8000 * Math.pow(1200 / 8000, x);
           y += (1 - Math.exp(-2 * Math.PI * fc / sr)) * (r - y);   // a one-pole lowpass that closes as the tail goes on
           d[i] = x < 0.005 ? 0 : y * Math.pow(1 - x, 2.6); got += d[i] * d[i];
-          if (i < old && i > old * 0.006) want += r * r * Math.pow(1 - i / old, 5.6);   // the old hall's energy
+          if (i < ref && i > ref * 0.006) want += r * r * Math.pow(1 - i / ref, 5.6);   // the reference hall's energy
         }
       }
       const k = Math.sqrt(want / got); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] *= k; }
@@ -2494,8 +2495,8 @@ const Music = (() => {
   // the time step s16 of the playing song sounds at, from the grid time t: the off 16ths come late by
   // the song's swing
   const swung = t => idle || !(s16 % 2) ? t : t + SONGS[song].step * SONGS[song].swing;
-  // One failing step is skipped, not retried: before, an exception left `next` where it was, so every
-  // tick threw on the same step and the music went silent while sound effects carried on. If the
+  // One failing step is skipped, not retried: an exception that left `next` where it was would make
+  // every tick throw on the same step, and the music would go silent while sound effects carried on. If the
   // timer fell behind (a throttled tab), jump ahead instead of firing a burst of late notes.
   function tick() {
     const n = performance.now(); if (lastTick && ctx.state === 'running') stall = Math.max(stall, Math.round(n - lastTick)); lastTick = n;
@@ -2597,7 +2598,7 @@ const Music = (() => {
     setTrack(n) { want = n % SONGS.length; cue = idle || !!fin; prepare(want); },
     // true while a cued song waits for its notes: the scene does not start the level's clock then
     get waiting() { return !!ctx && cue && !isReady(want) && waited < WAIT; },
-    // The level's clock (decision 27). clock: seconds since the playing song's intro began, negative
+    // The level's clock. clock: seconds since the playing song's intro began, negative
     // while it is queued to start, null between songs or while another is cued. tempo(n) and barsOf(n)
     // give a song's length (bars * 240 / tempo s), form(n) its sections ({ id, start, bars }), and
     // ahead how far ahead the sequencer schedules, which the scene allows for so the big ending lands
@@ -2729,17 +2730,16 @@ window.__music = Music;   // test handle (tests/music.cjs)
 function rng(seed) { return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }; }
 function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 // Draws a texture at world size, then keeps pixelize's half-size result: one texel per canvas
-// pixel, a quarter of the memory of the full-size copy it used to scale back up to (61.6 MB of
-// canvas from level 3 on became about 15). full keeps a texture at world size: 'scan', the one a
-// TileSprite repeats.
+// pixel, a quarter of the memory of a full-size copy. full keeps a texture at world size: 'scan', the
+// one a TileSprite repeats.
 function tex(scene, key, w, h, draw, outline, full) {
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   const c = cv.getContext('2d'); draw(c, w, h);
   const m = outline && solidMask(cv), small = pixelize(cv);
-  // The old pixelize drew its result back through the draw's own context, so state a draw left
-  // behind applied a second time: the horizon glow ends on globalAlpha 0.55 and has always been
-  // faded twice. globalAlpha is carried over here. Any other leftover state (a transform, shadow,
-  // filter or blend) takes the old full-size route, so the texture still comes out as it always has.
+  // Drawn back at full size through the draw's own context (the route below), state a draw leaves
+  // behind applies a second time, and the art is tuned that way: the horizon glow ends on globalAlpha
+  // 0.55, so it is faded twice. globalAlpha is carried over to the half-size copy. Any other leftover
+  // state (a transform, shadow, filter or blend) takes the full-size route, so it comes out the same.
   const T = c.getTransform(), clean = T.isIdentity && c.globalCompositeOperation === 'source-over' && c.filter === 'none'
     && (c.shadowBlur === 0 && c.shadowOffsetX === 0 && c.shadowOffsetY === 0 || rgba0(c.shadowColor));
   if (full || !clean) {
@@ -2822,8 +2822,8 @@ function pixelize(src, f = 2) {
 
 /* ---------- Graphics without paths ----------
    Graphics.fillPoints and lineBetween build a Path of point objects and triangulate it on every
-   draw, which for the road and the tail lights was most of the 26 MB of garbage the game made a
-   second. fillTriangle goes straight to the batch, and a quad was two triangles anyway. */
+   draw, which for the road and the tail lights would be most of the garbage the game makes a
+   second. fillTriangle goes straight to the batch, and a quad is two triangles anyway. */
 function gQuad(g, ax, ay, bx, by, cx, cy, dx, dy) { g.fillTriangle(ax, ay, bx, by, cx, cy); g.fillTriangle(ax, ay, cx, cy, dx, dy); }
 // A quad as fillPoints(..., true) drew it. Phaser's FillPath drops a corner that lies within
 // pathDetailThreshold (one canvas pixel, two world px) of the last corner it kept, so a far dash or
@@ -2855,7 +2855,7 @@ function rgb(col) {
 }
 function mix(a, b, t) { const p = rgb(a), q = rgb(b); return 'rgb(' + p.map((v, k) => Math.round(v + (q[k] - v) * t)).join(',') + ')'; }
 function rgba(col, a) { return 'rgba(' + rgb(col).join(',') + ',' + a + ')'; }
-// Hue-shifted ramps (docs/research.md pass 12), as hue(). A shadow is the colour darkened and pulled toward a
+// Hue-shifted ramps, as hue(). A shadow is the colour darkened and pulled toward a
 // cool violet; a light is the colour lifted and pulled toward the warm key light. Pixel artists build
 // their ramps this way rather than only changing brightness, which goes grey and flat. t runs from -1
 // (the deepest shadow) through 0 (the colour itself) to 1 (the brightest light).
@@ -2877,7 +2877,7 @@ const liftI = (a, f) => mixI(a, 0xffffff, f);
 function hexRGB(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
 function rgbStr(c, k) { return 'rgb(' + c.map(v => Math.max(0, Math.min(255, Math.round(v * k)))).join(',') + ')'; }
 function mixRGB(a, b, t) { return a.map((v, i) => v + (b[i] - v) * t); }
-// rgbStr with a hue-shifted ramp (pass 12): faces turned from the light go cooler as well as darker,
+// rgbStr with a hue-shifted ramp: faces turned from the light go cooler as well as darker,
 // faces turned to it go a little warmer, instead of every face being the same hue at another brightness
 const COOL_RGB = [52, 30, 120], WARM_RGB = [255, 196, 130];
 function rgbHS(c, k) {
@@ -3075,21 +3075,21 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
     const vw = sub(cam, cen), facing = dot(nr, vw); if (facing <= 0) return;
     list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1], ax: Math.abs(cen[0]), graze: !spec.truck && facing / Math.hypot(...vw) < 0.05 });
   });
-  // Two rules for a car's neon edges, both from OBSIDIAN's roof seen from behind (Ryan, 2026-12-21).
-  // Faces at the same depth (a body section's roof, windows and flanks, seen straight on) draw from
-  // the middle out, so the edge between two of them lands on top on both sides; in model order the
-  // roof covered the left pillar lines and the right ones showed over it. And a side window seen
-  // within about three degrees of edge on (graze) draws no roof rail shorter than 8 px: the twisted
-  // quads' normals differ a little from side to side, so near edge on one side's window was culled
-  // and the other's drawn, and its rail stuck up past the roof as a spike on the right only. The
-  // shortest rail this drops is 6.7 px and the shortest it keeps 10.4. The trucks keep both rules out
+  // Two rules for a car's neon edges, both plainest on a dark roof seen from behind. Faces at the
+  // same depth (a body section's roof, windows and flanks, seen straight on) draw from the middle out,
+  // so the edge between two of them lands on top on both sides; in model order the roof would cover
+  // the pillar lines on one side only. And a side window seen within about three degrees of edge on
+  // (graze) draws no roof rail shorter than 8 px: the twisted quads' normals differ a little from side
+  // to side, so near edge on one side's window is culled and the other's drawn, and its rail would
+  // stick up past the roof as a spike on one side. The shortest rail this drops is 6.7 px and the
+  // shortest it keeps 10.4. Trucks keep model order and every edge.
   const mid = spec.truck ? 0 : 1;
   list.sort((a, b) => b.depth - a.depth || mid * (a.ax - b.ax));
   // a vertical gradient over a face: stops are [share of its height from the top, colour]
   const vgrad = (scr, stops) => { const ys = scr.map(q => q[1]), g = c.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys) + 0.01);
     stops.forEach(([t, col]) => g.addColorStop(t, col)); return g; };
   // polished metal: bright where it faces the sky, a hard dark band where it faces the horizon, the
-  // road's glow below that (pass 11: metal reads through strong contrast bands)
+  // road's glow below that (metal reads through strong contrast bands)
   const metal = (up, lit) => { const k = 0.85 + 0.3 * lit;
     const col = up > 0.75 ? SKYC : up > 0.35 ? [196, 186, 230] : up > 0.05 ? [128, 120, 168] : up > -0.15 ? [44, 38, 70] : up > -0.6 ? [112, 98, 146] : [62, 52, 84];
     return rgbStr(col, k); };
@@ -3175,7 +3175,7 @@ const TRAFFIC = {
   teal:   Object.assign({}, CAR_BASE, { w: 164, len: 380, roof: 104, rs: 22, rt: 70, ft: 210, fb: 260, deck: 62, ct: 0.7, cb: 0.8, body: '#20b8b0', lower: '#0a5a5a', rim: '#b0fff4', rim2: '#00b0ff', lights: 'bar', wheel: '#c0d0d0', rear: 70 }),
   pearl:  Object.assign({}, CAR_BASE, { w: 172, roof: 90, rs: 90, rt: 160, ft: 220, fb: 260, body: '#e8e6f4', lower: '#8a86a8', rim: '#ffffff', rim2: '#b967ff', lights: 'round', wheel: '#9a96b8' }),
   night:  Object.assign({}, CAR_BASE, { w: 180, roof: 90, body: '#3a3a52', lower: '#16161e', rim: '#ffd166', rim2: '#ff4fd8', lights: 'seg', louvers: true, wing: true, wheel: '#ffd166' }),
-  // Everyday cars (pass 12), so not every car on the road is a sports coupe: OutRun's road had
+  // Everyday cars, so not every car on the road is a sports coupe: OutRun's road had
   // Beetles and Corvettes on it, and the best sellers in the US in 1985 were pickups and family
   // cars. A notchback sedan, an estate with wood panels, a pickup with an open bed and a minivan, all
   // with no brand. They are taller than the coupes, so they hide more of the road behind them.
@@ -3191,7 +3191,7 @@ const TRAFFIC = {
    spawning and tests/traps.cjs see the same truck whatever it carries. kind picks the trailer:
    'van' a dry van with sheet and post sides, 'reefer' smooth sides and a stainless rear frame, 'tanker'
    an elliptical tank with a ladder on its rear head and hose tubes along it, 'box' a shipping container
-   on a skeleton chassis. The rear follows the US rules of the period (docs/research.md, pass 11): two
+   on a skeleton chassis. The rear follows the US rules of the period: two
    doors on hinges, lock rods with cams and handles, three red ID lamps over the doors and clearance
    lamps at the corners, tail lamps in the sill, a rear guard and mud flaps behind the duals. In the
    side lanes the camera sits further out than for a car, so the trailer's side, its wheels and the
@@ -3214,8 +3214,8 @@ const TRUCKS = {
 // Only the distance cannot be right at every depth: a frame is rendered from where its view is mostly
 // seen (TRUCK_Z, in units of depth; one unit is 720 world px, as in the player's frames). Nearer than
 // that the truck looks a little short, further a little long, but its lines still meet the horizon.
-// A camera at 150 and then 400 aimed the sides at a point under the horizon, and a passing truck
-// looked tipped nose down (Ryan, 2026-12-20). A camera this high sees the roof, as the road does.
+// A lower camera aims the sides at a point under the horizon, and a passing truck looks tipped nose
+// down. A camera this high sees the roof, as the road does.
 const CAR_B = 0.98, TRUCK_CAM = D / CAR_B, TRUCK_Z = { side: 2, C: 5 }, TRUCK_W = 340, TRUCK_H = 412;
 function buildTruck(p) {
   const F = [], W = p.w / 2, tz = p.len - 170, B = p.box, kind = p.kind;
@@ -3368,8 +3368,8 @@ function buildTruck(p) {
 }
 
 // The seven cars you can drive, in the order the garage shows them. stars is the total of stars won
-// (out of 75) that unlocks each one. They differ only in looks. STAINLESS is a brushed steel wedge with
-// gull-wing doors after the DeLorean (pass 11): louvres over the rear glass, a gridded tail lamp in a
+// (150 a lap) that unlocks each one. They differ only in looks. STAINLESS is a brushed steel wedge with
+// gull-wing doors after the DeLorean: louvres over the rear glass, a gridded tail lamp in a
 // black panel, a deep black bumper, slotted wheels. It has its own name and no badges, and it is never
 // traffic.
 const CARS = [
@@ -3407,8 +3407,8 @@ function truckFrames(scene) {
 }
 /* ---------- garage side views ----------
    Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
-   as a slab on small wheels (Ryan, 2026-12-19). The proportions are those of 80s wedge supercars and
-   of the spec-sheet art in Lotus Esprit Turbo Challenge (docs/research.md, pass 9), as shares of the
+   as a slab on small wheels. The proportions are those of 80s wedge supercars and of the spec-sheet
+   art in Lotus Esprit Turbo Challenge, as shares of the
    roof height H: wheels 0.56 across, the window line at 0.70, arch tops near 0.6, the sill at 0.12.
    The light follows the horizon line of car rendering: the upper flank reflects the sky and gets
    brighter down to a sharp dark band, the horizon, and the lower flank reflects the ground. Cabin
@@ -3702,8 +3702,8 @@ function drawFrond(c, cx, cy, f, leaf, lit, rim) {
 // lit by the warm key light on the side facing the road and rimmed by the sky on the other. Each tube is
 // a rounded column in three bands of the leaf ramp with ribs down it; bark[1] is the colour of the
 // blossoms on top.
-// Cacti (pass 12). A saguaro is a pleated column, 12 to 30 ribs with spines along each one, arms that
-// leave the trunk, bend and turn up, and creamy white flowers on the tips in spring (NPS, Wikipedia).
+// A saguaro is a pleated column, 12 to 30 ribs with spines along each one, arms that
+// leave the trunk, bend and turn up, and creamy white flowers on the tips in spring.
 // Each column is shaded as a cylinder: the ribs crowd together toward the edges, the side toward the
 // road and the sun takes the key light, the far edge a cool rim, the face toward the camera the mid
 // tones, and every rib has a lit ridge, a dark groove and pale spines. Drawn for the left side.
@@ -3821,7 +3821,7 @@ function drawShrub(c, w, h, L, r) {
 
 // A conifer in stacked tiers, each a triangle with a ragged hem of drooping branch tips. The left half
 // of each tier is in shadow, a lit wedge runs down the road side, each tier casts a cool shadow on the
-// one below it (pass 12), short needle strokes break up the flat fills, and on a snowy theme each tier
+// one below it, short needle strokes break up the flat fills, and on a snowy theme each tier
 // wears a white cap.
 function drawPine(c, w, h, L, j, r) {
   const { leaf, bark, key, rim } = L.plant, by = h - 2, cx = w / 2, cool = L.sky[1][1];
@@ -3868,7 +3868,7 @@ function drawPine(c, w, h, L, j, r) {
 function drawOrb(c, cx, cy, L) {
   const o = L.orb;
   if (L.kind === 'ring') {
-    // A gas giant lit from the upper left (pass 12): its bands follow the curve of the sphere (each is
+    // A gas giant lit from the upper left: its bands follow the curve of the sphere (each is
     // the near half of a circle of latitude, seen at the ring's tilt), a terminator darkens the lower
     // right toward a cool shadow, the near ring casts a dark band across the face, and the ring is
     // several bands with a dark gap in them, the far half behind the planet and dimmer.
@@ -3929,7 +3929,7 @@ function drawOrb(c, cx, cy, L) {
 }
 
 // roadworks arrow board on a small trailer: a dot-matrix arrow pointing to the open lane, lit or dark
-// The arrow board (pass 12): a black 2:1 panel like a Type C board (MUTCD fig. 6F-6: at least 15
+// The arrow board: a black 2:1 panel like a Type C board (MUTCD fig. 6F-6: at least 15
 // lamps), with the arrow made of 17 big hooded lamps along its shaft and head rather than a fine dot
 // matrix, which smeared into a blob once the board was a few units out. The panel stands on a mast
 // with braces over a small orange trailer with fenders, tyres and corner jacks.
@@ -3981,7 +3981,7 @@ function drawStar(c, w, h, on) {
   else { c.fillStyle = '#1c1030'; c.fill(); c.strokeStyle = '#5a4a7a'; c.stroke(); }
 }
 
-// A 16-bit frame for the title and garage (docs/research.md pass 16): a dark outline, a bevel lit along
+// A 16-bit frame for the title and garage: a dark outline, a bevel lit along
 // its top and left edges, a band in the accent colour and a dark line inside it, with corners cut at 45
 // degrees. The middle is left empty for the scene's glass (Drive.plate), so the level shows through.
 // A button also has a hard drop shadow. The face is pw by ph, 4 px in from the texture's top left.
@@ -4014,8 +4014,8 @@ function themeArt(scene, i) {
   {
     // sky with stars
     // On a taller window the sky goes on above the box in its top colour, with stars, and a wider
-    // one gets a few more stars so they keep their density (pass 17). Those come from their own seed,
-    // so r and with it the rest of the theme's art come out as they always have.
+    // one gets a few more stars so they keep their density. Those come from their own seed,
+    // so r and with it the rest of the theme's art come out the same at any width.
     tex(scene, 'sky' + i, ART.w, HY + 40 + ART.top, (c, w, hh) => {
       const h = HY + 40, T = hh - h, band = h * 0.62, dens = 160 * L.stars / (W * band), rs = rng(9000 + i);
       if (T > 0) { c.fillStyle = L.sky[0][1]; c.fillRect(0, 0, w, T); }
@@ -4061,9 +4061,9 @@ function themeArt(scene, i) {
       c.globalAlpha = 1;
     });
     // sun or moon, drawn at 360 and then resampled to the size it shows on screen before the dither, so
-    // it is drawn at scale 1. Scaled at draw time instead (0.5 to 1.3), the screen picked every other
-    // pixel of the dithered halo, and on which side of the orb depended on the beat's scale bump, so the
-    // halo showed on one side only until the scale settled at the finish (Ryan, 2026-12-20).
+    // it is drawn at scale 1. Scaled at draw time instead (0.5 to 1.3), the screen would pick every
+    // other pixel of the dithered halo, which side of the orb kept it would follow the beat's scale
+    // bump, and the halo would show on one side only.
     const orbArt = (c) => {
       const cx = 180, cy = 180, rad = 128;
       if (L.kind === 'ring' || L.kind === 'eclipse') return drawOrb(c, cx, cy, L);
@@ -4081,7 +4081,7 @@ function themeArt(scene, i) {
         while (y < cy + rad + 10) { c.fillRect(0, y, 360, gap); y += gap + space; gap += 1.8; space = Math.max(6, space - 2); }
         c.globalCompositeOperation = 'source-over';
       } else {
-        // The moon as a lit sphere (pass 12): the light from the upper left, a soft terminator into a
+        // The moon as a lit sphere: the light from the upper left, a soft terminator into a
         // cool shadow on the lower right, darker maria, and craters drawn the way a low sun shows them:
         // the inner wall nearest the light in shadow, the far inner wall and the near outer rim lit.
         const rm = rng(900 + i), dark = mix(L.orb[2], COOL, 0.35);
@@ -4176,7 +4176,7 @@ function themeArt(scene, i) {
           for (let m = 1; m <= 5; m++) { const t = 1 - m / 6; c.lineTo(px + (sx - px) * t + (r() - 0.5) * 10, py + (sy - py) * t); }
           c.closePath(); c.fill();
         }
-        // gullies down the fall line (pass 12): darker on faces turned from the sun, lighter on faces
+        // gullies down the fall line: darker on faces turned from the sun, lighter on faces
         // toward it, so the rock reads as carved rather than a flat cut-out
         if (!L.mesa && !L.wire && !L.dunes) for (let k = 2; k < SEG - 1; k += 2) {
           const [x, y] = pts[k], s = pts[k + 1][1] - pts[k - 1][1], tall = h - y; if (tall < 26) continue;
@@ -4203,7 +4203,7 @@ function themeArt(scene, i) {
       range(118, 4, 0.66, midC, mix(midC, L.mtnEdge, 0.33), 0.55, 1.2);
       range(48, 0, 0.68, near, mix(near, L.mtnEdge, 0.25), 0.75, 1.6);
     });
-    // City skyline (pass 12), built the way Slynyrd builds pixel cities: simple boxes in a 3/4 view,
+    // City skyline, built the way Slynyrd builds pixel cities: simple boxes in a 3/4 view,
     // in three rows. Each tower shows its front and the side that faces the middle of the screen, where
     // the sun or moon is, so that side and the roof edges catch its light as a warm rim while the
     // fronts stand in a cool shade, lighter at the top where the sky reaches them and hazed with the
@@ -4313,13 +4313,13 @@ function themeArt(scene, i) {
     // palmA to palmD whatever is drawn, so the scenery code never needs to know.
     PALMS.forEach((p, j) => tex(scene, p.k + i, 320, 340, (c, w, h) =>
       L.flora === 'cactus' ? drawCactus(c, w, h, L, j, r) : L.flora === 'pine' ? drawPine(c, w, h, L, j, r) : drawPalm(c, w, h, L, p, r)));
-    // roadside shrubs in the plant palette (pass 12): a palm theme gets a leafy shrub, a desert theme
+    // roadside shrubs in the plant palette: a palm theme gets a leafy shrub, a desert theme
     // an agave, a pine theme a snowy juniper. Drawn for the left side of the road like the trees, so
     // the key light is on the right (the road side, toward the sun) and the rim light on the left.
     tex(scene, 'bush' + i, 130, 64, (c, w, h) => drawShrub(c, w, h, L, r));
-    // wet-road reflection of the sun or moon: a narrow column that fades out well before the car.
-    // It used to be a wide sheet of orange bands down most of the road, which looked like barriers
-    // and hid the cones coming out of the distance, so it has no hard edges or stripes now.
+    // wet-road reflection of the sun or moon: a narrow column that fades out well before the car,
+    // with no hard edges or stripes, which would read as barriers and hide the cones coming out of
+    // the distance.
     tex(scene, 'refl' + i, 120, 220, (c, w, h) => {
       const column = (top, bottom, a) => {
         const g = c.createLinearGradient(0, 0, 0, h);
@@ -4351,7 +4351,7 @@ function themeArt(scene, i) {
     });
   }
 }
-// The CRT's vignette over the whole view (Drive.layout), centred where it always was in the box and
+// The CRT's vignette over the whole view (Drive.layout), centred on the box and
 // stretched to the view's shape, so a wide view darkens its corners as the phone does instead of
 // fading its sides to the darkest tone
 function drawVig(c, w, h) {
@@ -4397,7 +4397,7 @@ function makeArt(scene) {
     drop(8, 32, '#ff2a6d'); drop(5.5, 22, '#ff9a3c'); drop(3, 12, '#fff6c0');
   });
   tex(scene, 'puff', 40, 40, (c) => { const g = c.createRadialGradient(20, 20, 2, 20, 20, 19); g.addColorStop(0, 'rgba(255,225,255,0.75)'); g.addColorStop(1, 'rgba(255,200,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 40, 40); });
-  // A traffic cone (pass 12), shaded as a cone lit from behind and above: the side toward the middle
+  // A traffic cone, shaded as a cone lit from behind and above: the side toward the middle
   // of the road catches the light, the edges turn away into shadow, a hot streak runs down the lit
   // side, and the two white bands are shaded the same way, with a glint.
   // The square base shows its lit top and its shaded front.
@@ -4416,7 +4416,7 @@ function makeArt(scene) {
     c.fillStyle = 'rgba(255,250,235,0.85)'; c.fillRect(w * 0.6, 34, 3, 6); c.fillRect(w * 0.62, 57, 3, 5);
     c.restore();
   }, true);
-  // Type III barricade (MUTCD 6F.68, pass 12): three rails of orange and white stripes sloping at 45
+  // Type III barricade (MUTCD 6F.68): three rails of orange and white stripes sloping at 45
   // degrees, on two legs with feet, and a flashing amber lamp on each end of the top rail. Each rail
   // shows a lit top edge and a shadow under it. 'barrier' has the lamps lit, 'barrierO' dark; place()
   // flashes them.
@@ -4442,8 +4442,8 @@ function makeArt(scene) {
   [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
     tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
   // The tape is the one thing on the road worth driving into, so it has to read on every theme.
-  // It used to be a see-through cyan outline, which far off shrank to a thin cyan frame that matched
-  // the grid and lane dashes of half the themes. Now it is solid: a white shell (every road is dark),
+  // A see-through outline would shrink far off to a thin frame matching the grid and lane dashes of
+  // half the themes, so it is solid: a white shell (every road is dark),
   // an 80s sunset-stripe label, a dark window with the reels, and a warm halo. Light, saturated and
   // dark together, inside the dark outline, so it stands off any background.
   // The gold tape (an easter egg, rare) is the same cassette in a gold shell with a cool label.
@@ -4470,7 +4470,7 @@ function makeArt(scene) {
 }
 
 /* ------------------------------ game scene ------------------------------ */
-// Easter eggs, each unlocking one of the three secret songs (Music.secret). 1: the old cheat code in
+// Easter eggs, each unlocking one of the three secret songs (Music.secret). 1: the classic cheat code in
 // the garage, up up down down left right left right, on the arrow keys or as swipes (the left and right
 // steps change the car or level and change it back). 2: a gold tape, about one tape in 80 from level 3
 // on, worth ten times a tape. 3: the horn, honked five times inside 2.5 s by tapping the car in the
@@ -4481,7 +4481,7 @@ const SECRETS = { code: 'UUDDLRLR', gold: 1 / 80, goldFrom: 2, honks: 5, chance:
 // a line about each car for the garage: what it looks like, since the cars differ in looks only
 const CAR_LINE = { nightshade: 'VIOLET WITH SIDE STRAKES', afterburn: 'PINK PAINT, BIG WING', voltage: 'SHORT, TALL AND GREEN',
   sunburst: 'ORANGE, THE LONGEST HOOD', glacier: 'ICE BLUE, WHITE NEON', obsidian: 'BLACK, MAGENTA AND GOLD', stainless: 'BRUSHED STEEL, GULL DOORS' };
-// Missions (pass 15, proposal 7): three at a time, taken in this order, each counted across runs from
+// Missions: three at a time, taken in this order, each counted across runs from
 // when it came up. Every three done is a new rank. After the list they come round again with every goal
 // multiplied by the times round (the secret track only once). A 'max' kind keeps its best single value
 // (a level's score, the levels cleared in one run) rather than a running total.
@@ -4519,9 +4519,8 @@ class Drive extends Phaser.Scene {
   create() {
     makeArt(this);
     this.warmShaders();
-    // the best run's score. Scores before decision 29 counted distance, so they went to new keys
-    // (nh_top, nh_lvtop) and start again
-    this.best = Math.max(store.get('nh_top', 0), boot.data.best || 0);
+    // the best run's score
+    this.best = store.get('nh_top', 0);
     // title | garage (pick a level and a car) | play | paused | clear (results after the finish) | wrecked
     this.state = 'title';
     this.level = 0; this.theme = LEVELS[0]; this.themeI = 0; this.ramp = ramp(0);
@@ -4539,10 +4538,9 @@ class Drive extends Phaser.Scene {
     // each level's goals (GOAL_FINISH and so on), and its stars, the goals counted. Saves from before
     // the goals held only a count: 3 is every goal and 1 the finish, and 2 is taken as the finish and
     // the tapes, which keeps every count and so every unlock
-    // A lap was 25 levels until decision 32 made it 50. A save keeps goals and bests under the level's
-    // number, lap * 25 + i before, so lap 2 and later move to lap * 50 + i (a lap 2 clear stays one, and
-    // now waits behind levels 26 to 50), and the endings seen are dropped, since lap 1 now ends at 50.
-    // nh_lap is the lap the save was made with. Written here, at boot, never during play.
+    // A save made with a 25-level lap keeps goals and bests under lap * 25 + i, so lap 2 and later move
+    // to lap * 50 + i (a lap 2 clear stays one, behind levels 26 to 50), and the endings seen are
+    // dropped, since lap 1 ends at 50. nh_lap is the lap the save was made with. Written here, at boot, never during play.
     const was = store.get('nh_lap', 25);
     if (was !== LAP) {
       const move = n => Math.floor(n / was) * LAP + n % was;
@@ -4596,7 +4594,7 @@ class Drive extends Phaser.Scene {
     this.bindInput();
     this.showTitle(true); this.refreshTitle(); this.refreshIcons();
   }
-  // Fits everything to SCR (pass 17): at the start, and whenever the window or its safe area changes
+  // Fits everything to SCR: at the start, and whenever the window or its safe area changes
   // (a rotation, a fold, split screen). The camera frames the window; the ground, grid and road run to
   // its edges (drawRoad) and wider views get more scenery (updatePalms); the HUD goes to the safe
   // area's corners; the title's and garage's top and bottom rows move out to its edges (pinMenus). A
@@ -4689,9 +4687,8 @@ class Drive extends Phaser.Scene {
     this.hud = this.add.graphics().setDepth(2000).setVisible(false);   // shield, repair count, progress (drawHud)
     this.mphT = this.txt(W - 16, 64, '', 16, '#fff27a', '#6a3a00').setOrigin(1, 0);
     this.bestH = this.txt(W - 16, 92, '', 16, '#e6dcff', '#3a0070').setOrigin(1, 0);   // the level's best (refreshLevelBest)
-    // The pause button (pass 17): a small plate like the title's music and CRT plates, with its two
-    // bars drawn in drawHud, in the safe area's top right corner. It was II set in the 32 px font,
-    // whose serifs read as the numeral two. A zone 84 px square (at least 48 dp on any phone) takes
+    // The pause button: a small plate like the title's music and CRT plates, with its two bars drawn
+    // in drawHud, in the safe area's top right corner (II in the font reads as the numeral two). A zone 84 px square (at least 48 dp on any phone) takes
     // the tap, so the plate can stay small. Under the glass of the HUD so drawHud's bars sit on top.
     this.pzB = this.plate(W - 60, 14, 44, 44, 0x4a3a8a, 0.75, false, 8, 1999);
     this.pzZ = this.add.zone(W - 38, 36, 84, 84).setInteractive({ useHandCursor: true });
@@ -4700,7 +4697,7 @@ class Drive extends Phaser.Scene {
     this.hudBits.forEach(o => o.setVisible(false));
 
     this.dim = this.add.rectangle(CX, H / 2, W, H, 0x05010d, 0.45).setDepth(1900);
-    // the pause screen's music and CRT plates, which used to be the words MUSIC ON and CRT ON in the HUD
+    // the pause screen's music and CRT plates
     const Z = this.pz = {};
     Z.musP = this.press(this.plate(CX - 68, 640, 60, 60, 0x4a3a8a, 0.9, true, 12), 'paused', () => { Music.toggle(); this.refreshMute(); });
     Z.crtP = this.press(this.plate(CX + 8, 640, 60, 60, 0x4a3a8a, 0.9, true, 12), 'paused', () => this.toggleCrt());
@@ -4715,10 +4712,10 @@ class Drive extends Phaser.Scene {
     this.tweens.add({ targets: this.subT, alpha: 0.35, duration: 800, yoyo: true, repeat: -1 });
 
     // The level banner and the lines under it (NOW PLAYING, a gold tape's secret track) sit in the
-    // sky, between the progress bar (y 158) and the horizon (340). Lower down they hid what was
-    // coming: a gold tape's message used to cover the road out to about 6 units (Ryan, 2026-12-20).
+    // sky, between the progress bar (y 158) and the horizon (340). Lower down they would hide what is
+    // coming: a gold tape's message would cover the road out to about 6 units.
     this.banner = this.txt(CX, 212, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
-    // with 64 songs, the name of the one starting (so it can be asked about)
+    // the name of the song starting, under the banner
     this.trackT = this.txt(CX, 262, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0).setAlpha(0).setLineSpacing(10);
     // results: the three stars with their goals under them, and a way out after a wreck
     this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 160, 238, 'starO').setDepth(2001).setVisible(false));
@@ -4753,7 +4750,7 @@ class Drive extends Phaser.Scene {
       if (this.misOpen) return this.showMissions(false); fn();
     });
   }
-  // The garage (docs/research.md pass 16), between the title and a run, laid out in bevelled frames
+  // The garage, between the title and a run, laid out in bevelled frames
   // with their labels on the border, as the 16-bit racers' menus were: a top bar (back, the stars,
   // which open the missions), the car side on with all seven as chips under it, the level with its
   // stars and best (and the lap, once there is a second), the track as a car stereo once a secret song
@@ -4849,7 +4846,7 @@ class Drive extends Phaser.Scene {
       g.fillStyle(0x00f0ff, 1).fillRect(70, y, Math.round(bw * n / m.goal / 2) * 2, 8);
     });
   }
-  // The title (pass 16): the logo over the live scene, a panel that turns between how to play, the
+  // The title: the logo over the live scene, a panel that turns between how to play, the
   // records and the missions every few seconds (or on a tap), DRIVE, which starts the garage's level
   // with its car in one tap, the garage and the missions beside it, and the music and CRT plates.
   buildTitle() {
@@ -5238,7 +5235,7 @@ class Drive extends Phaser.Scene {
     if (this.state === 'clear' && this.endingDue) return this.showEnding();
     this.state === 'clear' ? this.nextLevel() : this.retry();
   }
-  // The end of a lap (pass 16): the road runs on, empty, while the lap's 50 levels roll up the screen
+  // The end of a lap: the road runs on, empty, while the lap's 50 levels roll up the screen
   // like credits, each with a pip for each goal met, then a last card with the lap's stars, the run's
   // score and the rank, and the next lap to drive on into. Shown once a lap; a tap skips the roll.
   showEnding() {
@@ -5282,7 +5279,7 @@ class Drive extends Phaser.Scene {
   // the car cruises on. The stars are three goals (GOAL_FINISH and on), each kept once earned: the
   // results pop in the ones earned now, show the ones kept from before faded, and name each one. The
   // clear pays named bonuses: LEVEL CLEAR, and shares of the level's points for no hits, nine tapes in
-  // ten and reaching x5 (pass 15, proposal 5, after Audiosurf's).
+  // ten and reaching x5.
   levelClear() {
     this.state = 'clear'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
     const st = this.stat, n = this.level, pts = Math.max(0, Math.floor(this.score - this.levelScore));
@@ -5436,10 +5433,10 @@ class Drive extends Phaser.Scene {
     this.city.setTexture('city' + i); this.glow.setTexture('glow' + i); this.refl.setTexture('refl' + i);
     const [oy, os] = ORB[L.kind];
     // the orb's texture is already the size it shows; the beat bump is 4.3 world px across on every theme
-    // (what 1.2% was on a full-size sun), so a small moon reacts as visibly as the sun does
+    // (1.2% of a full-size sun), so a small moon reacts as visibly as the sun does
     this.orb.y = HY + (L.orbY ?? oy); this.orbBump = 0.012 / (L.orbS ?? os); this.orb.setScale(1);
     this.palms.forEach(p => p.spr.setTexture(p.kind + i));
-    // the pool's images still hold the old theme's textures, which dropTheme is about to remove
+    // the pool's images still hold the previous theme's textures, which dropTheme is about to remove
     this.spare.forEach(m => m.destroy()); this.spare.length = 0;
     if (was !== i) dropTheme(this, was);
   }
@@ -5722,7 +5719,7 @@ class Drive extends Phaser.Scene {
         this.nextBush[k] += 0.5 + R() * 1.6;
       }
       // A wide view (a tablet, a foldable, a window on a desktop) shows ground far past the palms: a
-      // second band of groves and bushes out there, as wide as the view reaches (pass 17)
+      // second band of groves and bushes out there, as wide as the view reaches
       if (this.outer <= 0) this.nextOut[k] = Math.max(this.nextOut[k], far);   // a phone's view: keep the schedule level with the road
       while (far > this.nextOut[k]) {
         const z0 = this.nextOut[k] - this.dist, n = 1 + Math.floor(R() * 3), off = RW + 700 + R() * this.outer * 2.5;
@@ -5768,8 +5765,8 @@ class Drive extends Phaser.Scene {
   }
 
   // Phaser draws sprites with a shader built for the number of textures in the batch, 1 up to the
-  // GPU's limit (16 on most), and compiles each one the first time that number turns up. In the
-  // first level that was a compile every few seconds as more kinds of sprite came on screen
+  // GPU's limit (16 on most), and compiles each one the first time that number turns up. Left to
+  // play, the first level would compile one every few seconds as more kinds of sprite came on screen
   // together, each a stall (or, where the browser compiles in the background, a batch skipped for
   // a frame), longer on a phone. Ask for every one now, behind the title screen.
   warmShaders() {
@@ -5885,7 +5882,7 @@ class Drive extends Phaser.Scene {
       const lw = Math.max(2, 4 * s);
       g.fillStyle(t.grid, Math.min(1, (0.2 + 0.7 * Math.min(1, s * 2.5)) * (0.8 + 0.4 * pu))); g.fillRect(this.vL, y - lw / 2, this.vW, lw);
     }
-    // Road surface (pass 12): bands across the asphalt, alternately a shade lighter and darker, that
+    // Road surface: bands across the asphalt, alternately a shade lighter and darker, that
     // move with the distance driven, the speed cue every pseudo-3D racer paints on its road (Lou's
     // Pseudo 3D Page); toward the horizon the asphalt takes on the horizon glow, as everything far
     // away does. Each band is its own trapezoid, so bands land exactly where the dashes and hazards are.
@@ -5938,7 +5935,7 @@ class Drive extends Phaser.Scene {
     const imm = this.state === 'play';
     if (imm !== this.immersive) { this.immersive = imm; native('bars', { show: !imm }); }
     if (this.state === 'paused') return;
-    // hit pause (pass 13, proposal 7): the road and its tweens stop for a moment on a hit, longer on a
+    // hit pause: the road and its tweens stop for a moment on a hit, longer on a
     // wreck, while the music and the camera's shake run on
     if (this.freeze > 0) { this.freeze -= delta; this.tweens.timeScale = this.freeze > 0 ? 0 : 1; if (this.freeze > 0) return; }
     const dt = Math.min(delta / 1000, 0.05);
@@ -6074,16 +6071,239 @@ class Drive extends Phaser.Scene {
   }
 }
 
+/* ------------------------------ studio ident ------------------------------
+   OVERSCAN, the studio's mark, plays while the game gets ready. Overscan is the edge of the
+   picture a CRT hides behind its bezel, so the mark is a small screen showing a striped sun over a
+   grid, with title-safe corner marks and a horizon that runs on past the glass. It is drawn once,
+   through pixelize, at the game's own pixel size, and shown on a canvas laid over the game:
+     on    a dot warms up into a line and opens into the mark, a tracking band rolls through it,
+           PRESENTS types out under the lettering and a glint crosses it (HOLD seconds);
+     hold  a still frame, and only then does Phaser start behind it, so the stall while the scene
+           draws its art never shows;
+     off   once the title has drawn, the set switches off and the title comes on through a slit.
+   A tap or a key skips to the hold. Under automation it stays off, so the tests start the game at
+   once, unless the address has ?ident; window.__ident pins a frame for the playtest's sheet. */
+const GLYPH = {
+  O: '.#####.|##...##|##...##|##...##|##...##|##...##|.#####.',
+  V: '##...##|##...##|##...##|##...##|.##.##.|..###..|...#...',
+  E: '#######|##.....|##.....|######.|##.....|##.....|#######',
+  R: '######.|##...##|##...##|######.|##.##..|##..##.|##...##',
+  S: '.######|##.....|##.....|.#####.|.....##|.....##|######.',
+  C: '.######|##.....|##.....|##.....|##.....|##.....|.######',
+  A: '..###..|.##.##.|##...##|##...##|#######|##...##|##...##',
+  N: '##...##|###..##|####.##|##.####|##..###|##...##|##...##',
+  P: '######.|##...##|##...##|######.|##.....|##.....|##.....',
+  T: '#######|..###..|..###..|..###..|..###..|..###..|..###..'
+};
+// A word in GLYPH's letters, cell px a cell and gap cells apart, its top leaning lean px right of
+// its foot. Rows move in steps of 2 px, so a word drawn at world size lands on whole canvas pixels.
+function spell(c, s, x, y, cell, gap, lean) {
+  const h = 7 * cell;
+  for (let i = 0; i < s.length; i++) {
+    const rows = GLYPH[s[i]].split('|');
+    for (let r = 0; r < 7; r++) for (let k = 0; k < 7; k++) if (rows[r][k] === '#')
+      for (let yy = 0; yy < cell; yy += 2) {
+        const py = r * cell + yy, dx = Math.round(lean * (h - py) / h / 2) * 2;
+        c.fillRect(x + (i * (7 + gap) + k) * cell + dx, y + py, cell, Math.min(2, cell - yy));
+      }
+  }
+}
+// The mark's pieces at canvas size (a 270 x 136 picture): the screen and rule, the sun in 8 phases
+// of its stripes, the lettering, the lettering's chrome alone (for the glint) and PRESENTS.
+function identArt() {
+  const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const tint = (src, fill) => { const c = cv(src.width, src.height), x = c.getContext('2d');
+    x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = fill; x.fillRect(0, 0, c.width, c.height); return c; };
+  const base = cv(540, 272), b = base.getContext('2d');
+  const sx = 184, sy = 8, sw = 172, sh = 116, hz = sy + 78;
+  // the set: a dark outline, a bevelled bezel lit along its top, and the glass
+  b.fillStyle = '#05000c'; rr(b, sx - 8, sy - 8, sw + 16, sh + 16, 22); b.fill();
+  let g = b.createLinearGradient(0, sy - 5, 0, sy + sh + 5); g.addColorStop(0, '#5a3a8a'); g.addColorStop(1, '#1a0a34');
+  b.fillStyle = g; rr(b, sx - 5, sy - 5, sw + 10, sh + 10, 19); b.fill();
+  b.fillStyle = '#9a7ad0'; b.fillRect(sx + 14, sy - 5, sw - 28, 2);
+  b.save(); rr(b, sx, sy, sw, sh, 14); b.clip();
+  g = b.createLinearGradient(0, sy, 0, hz); g.addColorStop(0, '#0e0228'); g.addColorStop(0.7, '#3a0a58'); g.addColorStop(1, '#7a1a6a');
+  b.fillStyle = g; b.fillRect(sx, sy, sw, hz - sy);
+  b.fillStyle = '#0a0218'; b.fillRect(sx, hz, sw, sy + sh - hz);
+  g = b.createRadialGradient(270, hz, 10, 270, hz, 76); g.addColorStop(0, 'rgba(255,43,214,0.55)'); g.addColorStop(1, 'rgba(255,43,214,0)');
+  b.fillStyle = g; b.fillRect(sx, sy, sw, hz - sy);
+  // the grid, running to a point on the horizon
+  b.strokeStyle = '#ff2bd6'; b.lineWidth = 3;
+  for (let k = -7; k <= 7; k++) { b.beginPath(); b.moveTo(270 + k * 6, hz); b.lineTo(270 + k * 40, sy + sh + 6); b.stroke(); }
+  b.fillStyle = '#ff2bd6';
+  [0.1, 0.28, 0.54, 0.88].forEach(f => b.fillRect(sx, Math.round((hz + (sy + sh - hz) * f) / 2) * 2, sw, 3));
+  b.restore();
+  // the horizon carries on past the glass: the overscan
+  g = b.createLinearGradient(112, 0, 428, 0); g.addColorStop(0, 'rgba(255,113,206,0)'); g.addColorStop(0.24, '#ff71ce'); g.addColorStop(0.5, '#ffd1ff'); g.addColorStop(0.76, '#ff71ce'); g.addColorStop(1, 'rgba(255,113,206,0)');
+  b.fillStyle = g; b.fillRect(112, hz - 2, 316, 4);
+  // title-safe corners, with a hard shadow
+  const corner = (col, o) => { b.fillStyle = col;
+    const x0 = sx + 14 + o, y0 = sy + 12 + o, x1 = sx + sw - 14 + o, y1 = sy + sh - 12 + o, L = 22, T = 4;
+    b.fillRect(x0, y0, L, T); b.fillRect(x0, y0, T, L); b.fillRect(x1 - L, y0, L, T); b.fillRect(x1 - T, y0, T, L);
+    b.fillRect(x0, y1 - T, L, T); b.fillRect(x0, y1 - L, T, L); b.fillRect(x1 - L, y1 - T, L, T); b.fillRect(x1 - T, y1 - L, T, L); };
+  corner('#05000c', 2); corner('#00f0ff', 0);
+  // the rule under the lettering, as under the game's own logo
+  g = b.createLinearGradient(110, 0, 430, 0); g.addColorStop(0, 'rgba(0,240,255,0)'); g.addColorStop(0.5, '#00f0ff'); g.addColorStop(1, 'rgba(0,240,255,0)');
+  b.fillStyle = g; b.fillRect(110, 220, 320, 4);
+  // the sun, its stripes scrolling down toward the horizon a canvas pixel a phase
+  const sun = [];
+  for (let p = 0; p < 8; p++) {
+    const c = cv(100, 50), x = c.getContext('2d');
+    g = x.createLinearGradient(0, 6, 0, 50); g.addColorStop(0, '#fff27a'); g.addColorStop(0.55, '#ff8a3c'); g.addColorStop(1, '#ff2bd6');
+    x.fillStyle = g; x.beginPath(); x.arc(50, 50, 44, Math.PI, 0); x.fill();
+    for (let k = 0; k < 3; k++) {
+      const u = 16 * k + 16 - 2 * p, t = 2 + 5 * (1 - u / 44);
+      x.clearRect(0, Math.round((50 - u - t / 2) / 2) * 2, 100, Math.max(2, Math.round(t / 2) * 2));
+    }
+    sun.push(pixelize(c));
+  }
+  // OVERSCAN: chrome with the game logo's horizon, two pink cuts across its foot, a pink and a dark
+  // rim, and a magenta edge below it for depth, the letters leaning forward
+  const m = cv(540, 88), mx = m.getContext('2d'); mx.fillStyle = '#fff';
+  const lw = (8 * 7 + 7 * 2) * 6 + 8, lx = Math.round((540 - lw) / 4) * 2, ly = 22;
+  spell(mx, 'OVERSCAN', lx, ly, 6, 2, 8);
+  const cut = cv(540, 88), cx = cut.getContext('2d'); cx.drawImage(m, 0, 0); cx.clearRect(0, ly + 28, 540, 2); cx.clearRect(0, ly + 34, 540, 4);
+  const word = cv(540, 88), w = word.getContext('2d'), dark = tint(m, '#12002a'), pink = tint(m, '#ff71ce'), edge = tint(m, '#8a1a7a');
+  const ring = (src, r, oy) => { for (let dy = -r; dy <= r; dy += 2) for (let dx = -r; dx <= r; dx += 2) if (dx * dx + dy * dy <= r * r + 4) w.drawImage(src, dx, dy + oy); };
+  for (let oy = 0; oy <= 6; oy += 2) ring(dark, 4, oy);
+  ring(edge, 2, 4); ring(edge, 2, 2); ring(pink, 2, 0);
+  const chr = cv(540, 88), cr = chr.getContext('2d'); cr.drawImage(cut, 0, 0); cr.globalCompositeOperation = 'source-in';
+  g = cr.createLinearGradient(0, ly, 0, ly + 42);
+  [[0, '#163a9a'], [0.38, '#9ff6ff'], [0.5, '#ffffff'], [0.52, '#3a0a4a'], [0.62, '#7a1a6a'], [0.8, '#ff8a3c'], [1, '#fff27a']].forEach(([o, col]) => g.addColorStop(o, col));
+  cr.fillStyle = g; cr.fillRect(0, 0, 540, 88); w.drawImage(chr, 0, 0);
+  // PRESENTS, drawn straight at canvas size with a shadow
+  const pres = cv(78, 8), px = pres.getContext('2d');
+  px.fillStyle = '#3a0a4a'; spell(px, 'PRESENTS', 1, 1, 1, 3, 0); px.fillStyle = '#ffd1ff'; spell(px, 'PRESENTS', 0, 0, 1, 3, 0);
+  return { base: pixelize(base), sun, word: pixelize(word), chrome: pixelize(tint(cut, '#fff')), pres };
+}
+
+// times in seconds: the warm-up, the roll, the typing, the glint and the hold; then the switch-off
+const IDT = { dot: 0.12, line: 0.24, open: 0.38, flash: 0.52, roll0: 0.46, roll1: 0.8, type0: 0.72, type1: 1.04, glint0: 0.9, glint1: 1.2, hold: 1.3,
+  squash: 0.12, shrink: 0.22, fade: 0.3, black: 0.36, across: 0.44, slit: 0.66 };
+function ident(ready, go) {
+  const calm = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches), crt = store.get('nh_crt', true);
+  const A = identArt(), cvs = document.createElement('canvas'), x = cvs.getContext('2d');
+  cvs.id = 'ident'; document.body.appendChild(cvs);
+  const pic = document.createElement('canvas'); pic.width = 270; pic.height = 136; const pc = pic.getContext('2d');
+  const gl = document.createElement('canvas'); gl.width = 270; gl.height = 44; const gx = gl.getContext('2d');
+  const sl = document.createElement('canvas'); sl.width = 1; sl.height = 2; const sc = sl.getContext('2d'); sc.fillStyle = '#000'; sc.fillRect(0, 0, 1, 1);
+  const lines = x.createPattern(sl, 'repeat');
+  let cw = 0, ch = 0;
+  // the canvas is the window at the game's pixel size: the 270 x 480 box fitted inside it
+  const fit = () => { const k = Math.max(270 / innerWidth, 480 / innerHeight);
+    cw = Math.max(270, Math.round(innerWidth * k)); ch = Math.max(480, Math.round(innerHeight * k)); cvs.width = cw; cvs.height = ch; x.imageSmoothingEnabled = false; };
+  fit(); addEventListener('resize', fit);
+  const ease = u => 1 - (1 - u) * (1 - u), clamp = u => u < 0 ? 0 : u > 1 ? 1 : u, step = a => Math.round(a * 4) / 4;
+  // the mark at time t of the warm-up (the hold is its last frame)
+  function compose(t) {
+    pc.clearRect(0, 0, 270, 136); pc.drawImage(A.base, 0, 0);
+    pc.drawImage(A.sun[Math.floor(Math.min(t, IDT.hold) / 0.07) % 8], 110, 18);
+    pc.drawImage(A.word, 0, 70);
+    if (!calm && t > IDT.glint0 && t < IDT.glint1) {
+      const gx0 = -24 + 320 * (t - IDT.glint0) / (IDT.glint1 - IDT.glint0);
+      // the band row by row, then only where the chrome is (source-in would clear each row's neighbours)
+      gx.globalCompositeOperation = 'source-over'; gx.clearRect(0, 0, 270, 44); gx.fillStyle = '#ffffff';
+      for (let r = 0; r < 44; r++) gx.fillRect(Math.round(gx0 + (43 - r) / 2), r, 5, 1);
+      gx.globalCompositeOperation = 'destination-in'; gx.drawImage(A.chrome, 0, 0);
+      pc.drawImage(gl, 0, 70);
+    }
+    const n = calm ? 8 : Math.floor(8 * clamp((t - IDT.type0) / (IDT.type1 - IDT.type0)) + 0.001);
+    if (n) pc.drawImage(A.pres, 0, 0, n * 10 - 2, 8, 96, 118, n * 10 - 2, 8);
+    if (!calm && t > IDT.type0 && t < IDT.hold && Math.floor(t / 0.12) % 2 === 0) { pc.fillStyle = '#00f0ff'; pc.fillRect(96 + n * 10, 118, 6, 7); }
+  }
+  function draw(phase, t) {
+    const X = (cw - 270) >> 1, Y = (ch - 136) >> 1, cy = ch >> 1, LW = Math.min(cw, 300) - 30;
+    x.globalAlpha = 1; x.fillStyle = '#05010d';
+    if (phase === 'off' && t >= IDT.black && !calm) {
+      // the title comes on behind: black, a line across, then a slit opening from the middle
+      x.clearRect(0, 0, cw, ch);
+      if (t < IDT.across) { x.fillRect(0, 0, cw, ch); if (t > IDT.black + 0.03) { x.fillStyle = '#00f0ff'; x.fillRect(0, cy - 2, cw, 4); x.fillStyle = '#ffffff'; x.fillRect(0, cy - 1, cw, 2); } return; }
+      const u = ease(clamp((t - IDT.across) / (IDT.slit - IDT.across))), h = Math.max(2, Math.round(ch * u / 2) * 2), top = cy - h / 2;
+      x.fillRect(0, 0, cw, top); x.fillRect(0, top + h, cw, ch - top - h);
+      x.globalAlpha = step((1 - u) * 0.35); x.fillStyle = '#ffffff'; x.fillRect(0, top, cw, h);
+      x.globalAlpha = step(1 - u); x.fillStyle = '#e8fbff'; x.fillRect(0, top, cw, 1); x.fillRect(0, top + h - 1, cw, 1);
+      x.globalAlpha = 1; return;
+    }
+    x.fillRect(0, 0, cw, ch);
+    const tt = phase === 'on' ? t : IDT.hold;
+    if (calm) { compose(IDT.hold); x.drawImage(pic, X, Y); }
+    else if (phase === 'on' && t < IDT.dot) { x.fillStyle = '#00f0ff'; x.fillRect((cw >> 1) - 2, cy - 2, 4, 4); x.fillStyle = '#ffffff'; x.fillRect((cw >> 1) - 1, cy - 1, 2, 2); }
+    else if (phase === 'on' && t < IDT.line) { const w = Math.round(2 + (LW - 2) * ease((t - IDT.dot) / (IDT.line - IDT.dot)));
+      x.fillStyle = '#00f0ff'; x.fillRect((cw - w) >> 1, cy - 2, w, 4); x.fillStyle = '#ffffff'; x.fillRect((cw - w) >> 1, cy - 1, w, 2); }
+    else if (phase === 'off' && t >= IDT.squash) {
+      // switched off: the picture is a line, then a dot, then gone
+      if (t < IDT.shrink) { const w = Math.round(LW - (LW - 2) * clamp((t - IDT.squash) / (IDT.shrink - IDT.squash)) ** 2);
+        x.fillStyle = '#00f0ff'; x.fillRect((cw - w) >> 1, cy - 2, w, 4); x.fillStyle = '#ffffff'; x.fillRect((cw - w) >> 1, cy - 1, w, 2); }
+      else if (t < IDT.fade) { x.globalAlpha = step(1 - (t - IDT.shrink) / (IDT.fade - IDT.shrink)); x.fillStyle = '#ffffff'; x.fillRect((cw >> 1) - 1, cy - 1, 2, 2); x.globalAlpha = 1; }
+    } else {
+      compose(tt);
+      let h = 136, flash = 0;
+      if (phase === 'on' && t < IDT.open) h = Math.round(2 + 134 * ease((t - IDT.line) / (IDT.open - IDT.line)));
+      if (phase === 'on' && t < IDT.flash) flash = 0.8 * (1 - clamp((t - IDT.line) / (IDT.flash - IDT.line)));
+      if (phase === 'off') { const u = clamp(t / IDT.squash); h = Math.round(136 - 134 * u * u); flash = 0.7 * u; }
+      const top = cy - (h >> 1);
+      x.drawImage(pic, 0, 0, 270, 136, X, top, 270, h);
+      // the tracking band: a few rows pulled sideways, with specks of noise through it
+      if (phase === 'on' && t > IDT.roll0 && t < IDT.roll1) {
+        const f = Math.floor(t * 60), bc = Math.round(Y - 10 + 156 * (t - IDT.roll0) / (IDT.roll1 - IDT.roll0));
+        for (let r = bc - 8; r < bc + 8; r++) if (r >= Y && r < Y + 136) {
+          x.fillRect(X - 3, r, 276, 1); x.drawImage(pic, 0, r - Y, 270, 1, X + ((r * 7 + f * 3) % 5) - 2, r, 270, 1);
+        }
+        x.fillStyle = '#ffffff'; x.globalAlpha = 0.7;
+        for (let i = 0; i < 9; i++) x.fillRect(X + (i * 37 + f * 53) % 266, bc + (i % 3) - 1, 2 + (i * 13) % 5, 1);
+        x.globalAlpha = 1;
+      }
+      if (step(flash)) { x.globalAlpha = step(flash); x.fillStyle = '#ffffff'; x.fillRect(X, top, 270, h); x.globalAlpha = 1; }
+    }
+    if (crt) { x.globalAlpha = 0.2; x.fillStyle = lines; x.fillRect(0, 0, cw, ch); x.globalAlpha = 1; }
+  }
+  let phase = 'on', t0 = performance.now(), isReady = false, made = 0, still = false, offAt = 0, quick = false, pin = null, done = false;
+  ready.then(() => { isReady = true; });
+  const titleUp = () => { const g = window.__game, s = g && g.scene.keys.drive; return !!(s && s.state === 'title' && s.ttl && g.loop.frame > 3); };
+  function finish() {
+    if (done) return; done = true;
+    removeEventListener('resize', fit); removeEventListener('keydown', skip, true);
+    const s = window.__game && window.__game.scene.keys.drive; if (s && s.ttl) s.ttl.at = s.time.now;   // the title's first page gets its full turn
+    if (calm) { cvs.style.transition = 'opacity .3s'; cvs.style.opacity = '0'; setTimeout(() => cvs.remove(), 320); } else cvs.remove();
+  }
+  function skip(e) {
+    if (done) return;
+    if (e.type === 'keydown') e.stopPropagation();
+    if (phase === 'on') phase = 'hold'; else if (phase === 'hold') quick = true; else if (!pin) finish();
+  }
+  cvs.addEventListener('pointerdown', skip); addEventListener('keydown', skip, true);
+  function frame(now) {
+    if (done) return;
+    const t = (now - t0) / 1000;
+    if (phase === 'on' && t >= (calm ? 1 : IDT.hold)) phase = 'hold';
+    if (phase === 'hold') {
+      // the still frame is painted before Phaser starts, so the stall happens on it
+      if (!made && isReady && still) { made = now; try { go(); } catch (e) { finish(); throw e; } }
+      if (made && titleUp()) { if (quick && !pin) return finish(); phase = 'off'; offAt = now; }
+      else if (made && now - made > 20000) return finish();   // the game never came up: show what there is
+      still = true;
+    }
+    if (phase === 'off') {
+      if (pin) offAt = now;
+      else if ((now - offAt) / 1000 >= (calm ? 0 : IDT.slit)) return finish();
+    }
+    if (pin) draw(pin[0], pin[1]); else draw(phase, phase === 'off' ? (now - offAt) / 1000 : t);
+    requestAnimationFrame(frame);
+  }
+  draw('on', 0); document.getElementById('boot')?.remove();
+  requestAnimationFrame(frame);
+  window.__ident = { pin(ph, t) { pin = [ph, t]; draw(ph, t); }, go() { pin = null; }, get phase() { return done ? 'done' : phase; } };
+}
+
 /* ------------------------------ boot ------------------------------ */
-const boot = { data: {} };
-function start(data) {
-  boot.data = data || {};
+function start() {
   const fonts = document.fonts ? Promise.all([document.fonts.load('16px "Press Start 2P"')]) : Promise.resolve();
   // in the app, its safe insets before the first layout (NHNative); later changes come as nhinsets
   const C = window.Capacitor, ins = C && C.nativePromise && C.getPlatform && C.getPlatform() === 'android'
     ? C.nativePromise('NHNative', 'insets', {}).then(n => { window.__nhInsets = n; }).catch(() => {}) : null;
-  Promise.race([Promise.all([fonts, ins]), new Promise(r => setTimeout(r, 2500))]).catch(() => {}).then(() => {
-    document.getElementById('boot').remove();
+  const ready = Promise.race([Promise.all([fonts, ins]), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
+  const go = () => {
+    document.getElementById('boot')?.remove();
     measure(); fitArt();
     // the canvas is the view's size; FIT then fills the window with it, since they have the same shape
     const game = new Phaser.Game({
@@ -6109,10 +6329,11 @@ function start(data) {
     window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(refit, 150); });
     window.addEventListener('nhinsets', e => { window.__nhInsets = { t: e.t, r: e.r, b: e.b, l: e.l }; clearTimeout(rt); rt = setTimeout(refit, 50); });
     window.__refit = refit;
-    window.claude?.hot?.snapshot?.(() => ({ best: Math.floor(store.get('nh_top', 0)) }));
-  });
+  };
+  // the studio's ident covers the wait, except for the tests (see ident)
+  if (navigator.webdriver && !/[?&]ident\b/.test(location.search)) ready.then(go); else ident(ready, go);
 }
-window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+start();
 }
 </script>
 </body>

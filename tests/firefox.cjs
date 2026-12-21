@@ -3,9 +3,8 @@
 //
 //   cd tests && node firefox.cjs
 //
-// Ryan's phone browser is Firefox-based, and Gecko's Web Audio refuses things Chromium accepts:
-// an oscillator stop time past 2^23 s threw there, which left the music silent while the sound
-// effects still played. Playwright's Chromium never sees that kind of bug, so this check:
+// Firefox on Android is Gecko, and Gecko's Web Audio refuses things Chromium accepts: an oscillator
+// stop time past 2^23 s throws there, which leaves the music silent while the sound effects still play. Playwright's Chromium never sees that kind of bug, so this check:
 //   1. opens the garage (the vamp must play) and drives from it, checking the band starts and
 //      keeps stepping,
 //   2. fires every sound effect, maxes the combo layers and changes song, then ends a song into

@@ -30,7 +30,7 @@ def lan_address():
 
 
 def watch(port, addr):
-    # the router can hand the Mac a new address while this runs (it did, 2026-12-19), and the
+    # the router can hand the Mac a new address while this runs, and the
     # phone then gets nothing from the old one, so say so when it changes
     while True:
         time.sleep(10)

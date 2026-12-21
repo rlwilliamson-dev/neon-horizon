@@ -16,6 +16,7 @@
 //   8. dumps the driven car's frames, traffic and every truck kind (car-sprites.png), every
 //      playable car from behind (car-rears.png), the garage's side views and every theme's
 //      scenery to sheets,
+//   9. plays the studio ident in a second page and pins nine of its frames to a sheet (15-ident.png),
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
 
@@ -253,6 +254,30 @@ function serve() {
     return { state: s.state, score: Math.floor(s.score), fps: +window.__game.loop.actualFps.toFixed(1) };
   });
   console.log('state', info);
+
+  // the studio ident (off under automation, so turned on with ?ident), pinned at moments through
+  // its warm-up, hold and switch-off, the middle of each frame on one sheet (15-ident.png)
+  const ip = await browser.newPage({ viewport: { width: 540, height: 960 } });
+  ip.on('pageerror', e => errors.push(String(e)));
+  await ip.route('**/phaser.min.js', r => fs.existsSync(PHASER) ? r.fulfill({ path: PHASER, contentType: 'application/javascript' }) : r.continue());
+  await ip.goto(url + '?ident');
+  await ip.waitForFunction(() => window.__ident);
+  const frames = [];
+  for (const t of [0.18, 0.3, 0.6, 1.0, 1.1]) { await ip.evaluate(t => window.__ident.pin('on', t), t); await ip.waitForTimeout(50); frames.push(await ip.screenshot()); }
+  await ip.evaluate(() => window.__ident.pin('hold', 0)); await ip.waitForTimeout(50); frames.push(await ip.screenshot());
+  await ip.waitForFunction(() => window.__ident.phase === 'off', null, { timeout: 20000 });
+  for (const t of [0.06, 0.4, 0.52]) { await ip.evaluate(t => window.__ident.pin('off', t), t); await ip.waitForTimeout(50); frames.push(await ip.screenshot()); }
+  await ip.evaluate(() => window.__ident.go());
+  await ip.waitForFunction(() => window.__ident.phase === 'done', null, { timeout: 3000 });
+  const isheet = await ip.evaluate(async list => {
+    const ims = await Promise.all(list.map(b => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = 'data:image/png;base64,' + b; })));
+    const w = ims[0].width, y0 = Math.round(ims[0].height * 0.3), h = Math.round(ims[0].height * 0.4), c = document.createElement('canvas');
+    c.width = w * 3; c.height = h * 3; const x = c.getContext('2d');
+    ims.forEach((im, i) => x.drawImage(im, 0, y0, w, h, (i % 3) * w, Math.floor(i / 3) * h, w, h));
+    return c.toDataURL();
+  }, frames.map(b => b.toString('base64')));
+  fs.writeFileSync(path.join(SHOTS, '15-ident.png'), Buffer.from(isheet.split(',')[1], 'base64'));
+
   await browser.close();
   srv.close();
   if (errors.length) { console.error('PAGE ERRORS:\n' + errors.join('\n')); process.exit(1); }

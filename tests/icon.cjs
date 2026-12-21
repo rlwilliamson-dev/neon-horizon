@@ -44,7 +44,7 @@ function serve() {
 // runs in the page
 function draw() {
   const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; };
-  // pixelize returns the shrunk, dithered canvas; scale it back up in place, as it used to
+  // pixelize returns the shrunk, dithered canvas; scale it back up in place
   const px = (c, f) => { const sm = pixelize(c, f), x = c.getContext('2d'); x.clearRect(0, 0, c.width, c.height); x.imageSmoothingEnabled = false; x.drawImage(sm, 0, 0, sm.width * f, sm.height * f); return c; };
   const up = (c, size) => { const o = cv(size), x = o.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(c, 0, 0, size, size); return o; };
   const S = 512, HZ = 270, VX = 256, CARY = 392, CARS_ = 0.8;

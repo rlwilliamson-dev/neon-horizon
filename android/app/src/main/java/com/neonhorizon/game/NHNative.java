@@ -18,7 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What the page needs from Android to fill the screen (docs/research.md, pass 17).
+ * What the page needs from Android to fill the screen.
  *
  * insets: the safe area in CSS px, taken from the bars and the camera cutout whether or not the bars
  * are showing, so the layout does not move when they hide. Changes come to the page as the window

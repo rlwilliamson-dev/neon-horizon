@@ -1,6 +1,6 @@
 // Resource check: plays the first levels as an Android phone (Phaser's one-texture batches, as on
-// Ryan's Pixel) and reports, per level, what the game holds and what it costs. Exits 1 if anything
-// is over the limits below, which sit a little above what the game measured on 2026-12-20.
+// a phone) and reports, per level, what the game holds and what it costs. Exits 1 if anything
+// is over the limits below, which sit a little above what the game measures today.
 //   node perf.cjs          levels 1 to 5 (trucks from 3)
 //   node perf.cjs 8        more levels
 //   NH_HTML=path           another copy of the page (inside the project folder)
