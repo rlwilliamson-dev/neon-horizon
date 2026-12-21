@@ -1396,3 +1396,72 @@ Ryan took the recommended answer to all four choices: a tall screen's extra heig
 - Android. A small plugin in the app (`NHNative.java`) reports the safe area from the bars and the camera cutout whether or not the bars are showing, so nothing moves when they hide. It hides the bars while a run is on the road, keeping the side edges for steering meanwhile, and hands Back to the page, which pauses a run, resumes a paused one, goes back a screen from the results or the garage, and on the title sends the app to the background. SystemBars' own inset handling is off (`disable` rather than the `css` of proposal 2), since the page reads the insets itself.
 
 Checked in headless Chrome at the Pixel's shape with and without app insets, a 360 by 880 flip phone, a 375 by 667 phone, a tablet both ways up, an open foldable, a 2560 by 1000 window, and a phone turned sideways mid-run and back. There were no page errors; taps on the steering halves, the pause plate and the CRT plate landed after a resize; and with a stand-in for the bridge, Back did the right thing on every screen. The playtest, `perf.cjs` and `traps.cjs` pass, with draw calls, textures and heap in line with the build before. The Android code has not been compiled here, since this Mac has no Java: the GitHub build is its first test, and the phone the first look at the insets, the hidden bars and the edge swipes.
+
+# Pass 18: 25 more themes and 50 more songs
+
+Ryan asked for 50 new songs, unique and dealt to pools by mood, and 25 more levels, keeping what the earlier songs and levels taught, with research on 80s synthwave themes if more ideas were needed (2026-12-21).
+
+## Where the ideas came from
+
+The first 25 themes already use most of the obvious picture: sunsets over a city, palms, a grid floor, a desert, snow, a red planet, an eclipse. The research looked for what else the genre's pictures are made of.
+
+- The look itself is a short list that keeps coming back: low suns and grids out of Tron (1982), the magenta, cyan and sunset orange of Miami Vice, sports cars, palms, VHS sleeves and cassettes ([Wikipedia, Synthwave](https://en.wikipedia.org/wiki/Synthwave); [Joel Chua on the outrun aesthetic](https://medium.com/@cywjoel/outrun-the-aesthetic-deconstructed-dbd3cd8679b7); [TV Tropes, Synthwave](https://www.tvtropes.org/pmwiki/pmwiki.php/MediaNotes/Synthwave); [CARI, Synthwave](https://cari.institute/aesthetics/synthwave)).
+- The subgenres each carry a mood and a setting: outrun is the bright night drive, dreamwave is slower (80 to 110 BPM) with lush pads, darksynth leans on 80s horror and John Carpenter's scores, and chillwave is the hazy beach summer ([Producer Hive's subgenre guide](https://producerhive.com/ask-the-hive/synthwave-subgenres-guide/); [Forever Synth, subgenres](https://foreversynth.com/subgenres); [Darksynth](https://www.wikiwand.com/en/articles/Darksynth)).
+- Retrofuturism adds places: mall arcades and food courts, Miami and LA beaches, vector graphics, arcade marquees, vaporwave plazas ([Dribbble on 80s graphic design](https://dribbble.com/stories/2022/03/10/80s-graphic-design-trends); [Bandcamp Daily on vaporwave's imagery](https://daily.bandcamp.com/features/vaporwave-iconography-column)).
+- The racers themselves went for variety of scenery. OutRun's fifteen stages run from a beach through a canyon, the Alps, wheat fields and an autobahn, and Suzuki set it in Europe for that range ([StrategyWiki](https://strategywiki.org/wiki/Out_Run); [Sega Retro](https://segaretro.org/7003); [Wikipedia, OutRun](https://en.wikipedia.org/wiki/OutRun)). Top Gear 2 has rain, snow, fog and night courses ([Giant Bomb](https://giantbomb.com/wiki/Games/Top_Gear_2)), and Top Gear a rainforest ([Wikipedia, Top Gear](https://en.wikipedia.org/wiki/Top_Gear_(video_game))).
+- Album covers read like film posters, arcade flyers and VHS sleeves: night drives, beach sunsets, old science fiction, horror ([PC Gamer on synthwave in games](https://www.pcgamer.com/uk/how-synthwave-music-inspired-games-to-explore-a-past-that-never-existed); [New Retro on designing a synthwave cover](https://newretro.net/blogs/main/designing-a-synthwave-album-cover-from-scratch)).
+
+## The 25 themes
+
+Each takes one picture from that list and one mood for its two songs. In play order: SEAFOAM (Miami pastels, city pop and funk), PHOSPHOR (wireframe mountains, electro), HOLLOW PINES (a horror film's full moon over the pines, darksynth), APRES SKI (snowy peaks at sunset, Italo disco), GUTTER GLOW (a crescent over a tall city in toxic green, cyberpunk noir), SIDE B (a big hazy sun in peach and mint, chillwave), ATTRACT MODE (arcade primaries, chip-flavoured and fast), SINGING DUNE (a crescent over dunes, Phrygian), COUNTDOWN (a ringed planet and aurora over a spaceport, spacesynth), NO TELL INN (a desert motel's red and teal neon, sax noir), CLOUD FOREST (a small moon over green, Latin percussion), MAKEOUT HILL (a city of lights from the hill, power ballads), STAR'S END (a gold eclipse, the big chorus), TOP FUEL (black and orange, hard rock), PERFUME ROAD (lilac fields, dreamwave), DROWNTOWN (a teal moon over drowned towers, slow and wet), CLOVERLEAF (a tall city at sunset, a driving anthem), LAST LANDING (a bleached desert of dead airliners, a western), SNOWBOUND (a small town in snow, bells), BRIMSTONE (a red sun on black, heavy toms), PALM ATRIUM (a teal and pink mall, vaporwave lounge), LANTERN ROW (lanterns under a moon, city pop), SOLSTICE (a sun rolling along the horizon, glassy), BREAKNECK (a red crescent, the hardest and fastest) and HOME STRETCH (dawn over the city, the finale).
+
+Three of them needed something the art could not draw, so `themeArt` gained three options, all drawn once when the theme is first needed: `phase` puts the night side of the moon over the lit sphere for a crescent (GUTTER GLOW, SINGING DUNE, BREAKNECK), `wire` draws a range as neon lines with no lit faces (PHOSPHOR), and `dunes` lets the jitter die away and eases the heights so the ridges roll (SINGING DUNE). Every colour sits in `LEVELS` like the others, with leaf hues kept away from each theme's grid as pass 3 found they must be. Six skies first hid their sun or moon behind a tall skyline (SEAFOAM, GUTTER GLOW, COUNTDOWN, CLOVERLEAF, LANTERN ROW, HOME STRETCH) and were moved up or given a lower city, since the orb carries the beat's pulse.
+
+## The names
+
+Ryan found many of the level names generic (2026-12-21): NEON DUSK, CRIMSON NIGHT, COBALT COAST and the like are a colour and a time of day, and could hang on any theme. He asked for every level to be renamed after research on synthwave and darkwave themes. What the research added to the list above:
+
+- Darkwave and its colder French and Belgian branch, cold wave, are about isolation, loss and the occult, with monochrome and macabre covers; darksynth adds slasher films and dystopian cities by way of John Carpenter's scores and Blade Runner ([Wikipedia, Dark wave](https://en.wikipedia.org/wiki/Dark_wave); [Wikipedia, Cold wave](https://en.wikipedia.org/wiki/Cold_wave_(music)); [Side-Line on darkwave's roots](https://www.side-line.com/how-new-wave-and-post-punk-gave-birth-to-darkwave/); [Bandcamp Daily, scary synth records](https://daily.bandcamp.com/lists/scary-synth-records); [Louder on darksynth](https://loudersound.com/features/resonant-evil-how-synthwave-is-taking-over-the-underground)).
+- The 80s neo-noir that synthwave borrows its streets from was drenched in neon or in the orange and pink of Los Angeles and Florida, and Miami Vice took its wet streets and saturated neon from the film Diva ([Movie Jawn on the neo-noir boom](https://moviejawn.com/home/2022/11/15/how-to-start-watching-the-neo-noir-boom-of-1980-1992); [Mirror80, elements of neon noir](https://mirror80.com/2011/10/elements-of-neon-noir/); [the Hollywood Reporter on Diva](https://www.hollywoodreporter.com/movies/movie-features/miami-vice-reboot-diva-it-happened-in-hollywood-1236373818/)).
+- Cruising was its own ritual, the old stroll down Main Street done in a car, a long drive with nowhere in particular to go ([Wikipedia, Cruising](https://en.wikipedia.com/wiki/Car_cruising); [Mental Floss on 80s slang](https://www.mentalfloss.com/language/slang/slang-words-1980s-still-use-today)).
+- Italo disco and spacesynth sleeves were airbrushed science fiction: outer space, robots, the future ([Dangerous Minds on Italo disco covers](https://dangerousminds.net/comments/futuristic_fantasy_album_artwork_from_the_glossy_world_of_italo_disco_in_th)); vaporwave's mall is the atrium, the fountain and the potted palm, often after closing ([a mallsoft reference](https://chrislemke.github.io/website_designs/examples/Mallsoft.html); [Popular Music on vaporwave and dead malls](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/69219E5A39FAA81223864853F8912910/S0261143017000599a.pdf/vaporwave_or_music_optimised_for_abandoned_malls.pdf)).
+
+So each name is now a place on the drive or a thing in the theme's picture, in the words that world would use: a cruising strip is the MAIN DRAG, a vector screen's glow is PHOSPHOR, an arcade cabinet waiting for a coin is in ATTRACT MODE, a drag strip's fastest class is TOP FUEL, a motel that asks no questions is a NO TELL INN, the deep red under a blood moon is OXBLOOD, the temperature where both scales agree is MINUS FORTY. The rules: no two names share a word; no name is a song's title, since NOW PLAYING sits under the name on the level's banner; no famous film, album, game or brand (UPPER DECK went for the trading card maker), and nothing from OutRun's course map; and at most 12 characters, since 13 ran into the garage's arrows at its 32 px size.
+
+Themes 26 to 50 only ever had their working names, in this pass.
+
+| # | Was | Now | | # | Was | Now |
+|---|---|---|---|---|---|---|
+| 1 | SUNSET STRIP | MARINA MILE | | 26 | SOUTH BEACH | SEAFOAM |
+| 2 | NEON DUSK | VELVET HOUR | | 27 | VECTOR | PHOSPHOR |
+| 3 | MIDNIGHT RUN | LONG HAUL | | 28 | WOLF MOON | HOLLOW PINES |
+| 4 | ULTRAVIOLET | STROBE ALLEY | | 29 | ALPINE PASS | APRES SKI |
+| 5 | DESERT HEAT | COYOTE FLATS | | 30 | ACID RAIN | GUTTER GLOW |
+| 6 | ICE CIRCUIT | HOARFROST | | 31 | SUMMER TAPE | SIDE B |
+| 7 | RED PLANET | RUST BOWL | | 32 | HIGH SCORE | ATTRACT MODE |
+| 8 | EMERALD BAY | REEF BREAK | | 33 | SAND SEA | SINGING DUNE |
+| 9 | GOLDEN HOUR | HONEYLIGHT | | 34 | STARPORT | COUNTDOWN |
+| 10 | ECLIPSE | DARK NOON | | 35 | NO VACANCY | NO TELL INN |
+| 11 | CHROME CITY | ARCOLOGY | | 36 | RAINFOREST | CLOUD FOREST |
+| 12 | CRIMSON NIGHT | OXBLOOD | | 37 | LOOKOUT POINT | MAKEOUT HILL |
+| 13 | LAGOON | CORAL KEY | | 38 | SUPERNOVA | STAR'S END |
+| 14 | POLAR NIGHT | MINUS FORTY | | 39 | DRAG STRIP | TOP FUEL |
+| 15 | SYNTH CANYON | ECHO GULCH | | 40 | LAVENDER | PERFUME ROAD |
+| 16 | NEBULA | DEEP FIELD | | 41 | SUNKEN CITY | DROWNTOWN |
+| 17 | ROSE QUARTZ | LOVELOCK | | 42 | SKYWAY | CLOVERLEAF |
+| 18 | STORM FRONT | DOWNBURST | | 43 | BONEYARD | LAST LANDING |
+| 19 | COPPER SKY | MOTHER LODE | | 44 | SNOW GLOBE | SNOWBOUND |
+| 20 | MAGENTA MILE | MAIN DRAG | | 45 | MAGMA | BRIMSTONE |
+| 21 | COBALT COAST | MOONWATER | | 46 | PLAZA | PALM ATRIUM |
+| 22 | SOLAR FLARE | SUNSTROKE | | 47 | NIGHT MARKET | LANTERN ROW |
+| 23 | VAPOR TRAIL | THIN AIR | | 48 | MIDNIGHT SUN | SOLSTICE |
+| 24 | LAST LIGHT | DRIFTWOOD | | 49 | OVERDRIVE | BREAKNECK |
+| 25 | NEON HORIZON | PARADE ROUTE | | 50 | DAYBREAK | HOME STRETCH |
+
+## The 50 songs
+
+Two a theme, written the way decision 28's were: the story first, then a form, band, drum machine, groove, pad and room to tell it. They pass the same checks: every strong-beat note on its chord, every bass step on a chord tone, one breakdown, a last section of four bars or more, and no verse or chorus that repeats another song's in any key. The checker found thirteen choruses or verses that repeated an older one (several were the IV V iii vi shape in another key) and each was rewritten with its melody moved to fit. They run 61 to 85 s at 84 to 148 BPM. The secret songs keep their numbers, 65 to 67, and the new ones are 68 to 117.
+
+## Difficulty
+
+The first 25 levels keep their curve exactly. `tests/traps.cjs` has found the tightest spots from level 11 on, nearly all with a truck or a cutter in them, so the next 25 climb slowly and in a straight line from level 25 rather than on along the square root: by level 50 the road starts 0.8 faster (137 MPH against 127), a second hazard in a row is 42% likely against 38%, roadworks 19% against 17.5%, and trucks and cutters a few points more of the traffic. The gap between rows stays at its floor of 6.2 units, which is where `WALL` and `fits()` were tuned.

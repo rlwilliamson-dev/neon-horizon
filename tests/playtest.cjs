@@ -7,12 +7,12 @@
 // copy in tests/node_modules (so it runs offline), then:
 //   1. checks the title screen and the garage render, and drives from the garage (its GARAGE and DRIVE plates),
 //   2. drifts both ways,
-//   3. shows all 25 themes on one sheet (themes.png),
+//   3. shows every theme, 25 to a sheet (4-themes.png, 4-themes-2.png),
 //   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
 //   5. freezes a lineup of every hazard type at several depths (trucks and a signalling cutter
 //      included), then a roadworks closure,
 //   6. drives up to the finish gate, shows the results, then wrecks the car and retries,
-//   7. clears level 25 into the lap's ending (13-ending, 14-ending-card) and drives on into lap 2,
+//   7. clears the lap's last level (50) into its ending (13-ending, 14-ending-card) and drives on into lap 2,
 //   8. dumps the driven car's frames, traffic and every truck kind (car-sprites.png), every
 //      playable car from behind (car-rears.png), the garage's side views and every theme's
 //      scenery to sheets,
@@ -82,9 +82,12 @@ function serve() {
   await page.waitForTimeout(100);
   await page.screenshot({ path: path.join(SHOTS, '3-drift-right.png') });
 
-  // every theme, a second into it, on one sheet of 5 x 5 (each at 40%)
+  // every theme, a second into it, 25 to a sheet of 5 x 5 (each at 40%): 4-themes for levels 1 to 25,
+  // 4-themes-2 for 26 to 50
+  const NLV = await page.evaluate(() => window.__levels.length);
+  for (let sheet = 0; sheet * 25 < NLV; sheet++) {
   const themeShots = [];
-  for (let lv = 0; lv < 25; lv++) {
+  for (let lv = sheet * 25; lv < Math.min(NLV, sheet * 25 + 25); lv++) {
     await page.evaluate(n => window.__game.scene.keys.drive.setLevel(n, true), lv);
     await page.waitForTimeout(1000);
     themeShots.push((await page.screenshot()).toString('base64'));
@@ -98,7 +101,8 @@ function serve() {
     }
     return cv.toDataURL();
   }, themeShots);
-  fs.writeFileSync(path.join(SHOTS, '4-themes.png'), Buffer.from(themes.split(',')[1], 'base64'));
+  fs.writeFileSync(path.join(SHOTS, '4-themes' + (sheet ? '-' + (sheet + 1) : '') + '.png'), Buffer.from(themes.split(',')[1], 'base64'));
+  }
   await page.evaluate(() => window.__game.scene.keys.drive.setLevel(2, true));
   await page.waitForTimeout(1000);
   await page.screenshot({ path: path.join(SHOTS, '5-level3.png') });
@@ -161,23 +165,26 @@ function serve() {
   await page.waitForTimeout(500);
   await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
 
-  // the end of a lap: level 25 cleared leads to the roll of the lap's levels, then the last card, and a
-  // tap from there drives on into lap 2
-  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.endSeen = []; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.setLevel(24, true); });
-  await page.waitForTimeout(1500);
+  // the end of a lap: its last level cleared leads to the roll of the lap's levels, then the last card,
+  // and a tap from there drives on into lap 2
+  await page.evaluate(n => { const s = window.__game.scene.keys.drive; s.endSeen = []; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.setLevel(n - 1, true); }, NLV);
+  // the level is timed once its song's clock starts (songT), which waits for the old song's bar line:
+  // jumping to the gate before that left the level re-timed to the whole song, and the test timed out
+  await page.waitForFunction(() => window.__game.scene.keys.drive.songT !== null, null, { timeout: 6000 });
+  await page.waitForTimeout(300);
   await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.levelDist = s.len - 3; });
   await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 8000 });
   await page.waitForTimeout(2000);
   await page.mouse.click(270, 600);
   await page.waitForTimeout(4000);
-  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'ending') throw new Error('level 25 did not lead to the ending');
+  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'ending') throw new Error('level ' + NLV + ' did not lead to the ending');
   await page.screenshot({ path: path.join(SHOTS, '13-ending.png') });
   await page.mouse.click(270, 600);
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOTS, '14-ending-card.png') });
   await page.mouse.click(270, 600);
   await page.waitForTimeout(1500);
-  if (await page.evaluate(() => window.__game.scene.keys.drive.level) !== 25) throw new Error('the ending did not drive on into lap 2');
+  if (await page.evaluate(() => window.__game.scene.keys.drive.level) !== NLV) throw new Error('the ending did not drive on into lap 2');
   await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
 
   // every car frame on one sheet: the player's yaw x view, then traffic views, then trucks
@@ -218,25 +225,28 @@ function serve() {
   fs.writeFileSync(path.join(SHOTS, 'garage-cars.png'), Buffer.from(sides.split(',')[1], 'base64'));
 
   // scenery at half size: one row per theme, its four trees on its own ground, then its sky and
-  // mountain ranges. Only the current theme's textures exist, so each is shown in turn.
-  const scenery = await page.evaluate(() => {
+  // mountain ranges, 25 themes to a sheet (scenery, then scenery-2). Only the current theme's textures
+  // exist, so each is shown in turn.
+  for (let sheet = 0; sheet * 25 < NLV; sheet++) {
+  const scenery = await page.evaluate(([from, to]) => {
     const s = window.__game.scene.keys.drive, T = window.__game.textures, pw = 160, ph = 170, cv = document.createElement('canvas');
-    cv.width = pw * 4 + 270; cv.height = ph * 25;
+    cv.width = pw * 4 + 270; cv.height = ph * (to - from);
     const c = cv.getContext('2d'), was = s.themeI;
-    for (let i = 0; i < 25; i++) {
-      s.applyTheme(i);
-      c.fillStyle = '#' + s.theme.ground.toString(16).padStart(6, '0'); c.fillRect(0, i * ph, cv.width, ph);
-      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(window.__tex(k + i), j * pw, i * ph, pw, ph));
-      c.drawImage(window.__tex('sky' + i), 0, 340 - 260, 540, 260, pw * 4, i * ph, 270, 130);
+    for (let i = from; i < to; i++) {
+      s.applyTheme(i); const y = (i - from) * ph;
+      c.fillStyle = '#' + s.theme.ground.toString(16).padStart(6, '0'); c.fillRect(0, y, cv.width, ph);
+      ['palmA', 'palmB', 'palmC', 'palmD'].forEach((k, j) => c.drawImage(window.__tex(k + i), j * pw, y, pw, ph));
+      c.drawImage(window.__tex('sky' + i), 0, 340 - 260, 540, 260, pw * 4, y, 270, 130);
       const o = window.__tex('orb' + i), sc = s.orbBase * 0.5;
-      c.save(); c.beginPath(); c.rect(pw * 4, i * ph, 270, 130 + 20); c.clip();
-      c.drawImage(o, pw * 4 + 135 - 90 * sc, i * ph + (s.orb.y - 80) / 2 - 90 * sc + 0, 180 * sc, 180 * sc); c.restore();
-      c.drawImage(window.__tex('mtn' + i), pw * 4, i * ph + 135 - 95, 270, 95);
+      c.save(); c.beginPath(); c.rect(pw * 4, y, 270, 130 + 20); c.clip();
+      c.drawImage(o, pw * 4 + 135 - 90 * sc, y + (s.orb.y - 80) / 2 - 90 * sc + 0, 180 * sc, 180 * sc); c.restore();
+      c.drawImage(window.__tex('mtn' + i), pw * 4, y + 135 - 95, 270, 95);
     }
     s.applyTheme(was);
     return cv.toDataURL();
-  });
-  fs.writeFileSync(path.join(SHOTS, 'scenery.png'), Buffer.from(scenery.split(',')[1], 'base64'));
+  }, [sheet * 25, Math.min(NLV, sheet * 25 + 25)]);
+  fs.writeFileSync(path.join(SHOTS, 'scenery' + (sheet ? '-' + (sheet + 1) : '') + '.png'), Buffer.from(scenery.split(',')[1], 'base64'));
+  }
 
   const info = await page.evaluate(() => {
     const s = window.__game.scene.keys.drive;

@@ -35,7 +35,7 @@ const MIN = +(process.argv[2] || 30);
       for (const o of s.objs) if (!o.rec && o.z <= 1.192 + 0.08) {
         o.rec = true;
         const ls = [0, 1, 2].filter(l => Math.abs(o.X - LANES[l]) < 140);
-        ev.push({ d: s.dist, ls, type: o.type, wid: o.wid || 0, works: o.works || 0, v: s.v, car: !!o.car });
+        ev.push({ d: s.dist, ls, type: o.type, wid: o.wid || 0, works: o.works || 0, v: s.v, car: !!o.car, lv: s.level });
       }
     }
     return { ev, dist: s.dist, level: s.level };
@@ -55,15 +55,17 @@ const MIN = +(process.argv[2] || 30);
   }
   // perfect player: reachable lanes, one lane step per DELTA units
   const dp = DELTA => {
-    let R = 7, last = haz[0].d, traps = 0, inWorks = 0;
+    let R = 7, last = haz[0].d, traps = 0, inWorks = 0; const at = {};
     const sorted = haz.slice().sort((a, b) => a.d - b.d);
     for (const e of sorted) {
       for (let k = 0, steps = Math.min(2, Math.floor((e.d - last) / DELTA)); k < steps; k++) R |= ((R << 1) | (R >> 1)) & 7;
       last = e.d;
       e.ls.forEach(l => { R &= ~(1 << l); });
-      if (!R) { traps++; R = 7; if (windows.some(([a, z]) => e.d >= a && e.d <= z)) inWorks++; }
+      if (!R) { traps++; R = 7; if (windows.some(([a, z]) => e.d >= a && e.d <= z)) inWorks++; const k = Math.floor(e.lv / 25); at[k] = (at[k] || 0) + 1; }
     }
-    return traps + ' (' + inWorks + ' during roadworks)';
+    // where they fall, by 25 levels (1 to 25, 26 to 50, ...), against the hazards that came in each
+    const all = {}; for (const e of sorted) { const k = Math.floor(e.lv / 25); all[k] = (all[k] || 0) + 1; }
+    return traps + ' (' + inWorks + ' during roadworks; levels ' + Object.keys(all).sort((a, b) => a - b).map(k => (k * 25 + 1) + '-' + (k * 25 + 25) + ': ' + (at[k] || 0) + ' in ' + all[k] + ' hazards').join(', ') + ')';
   };
   console.log(`${MIN} min, ${res.dist.toFixed(0)} units, levels reached ${res.level + 1}, ${haz.length} hazards, ${ev.length - haz.length} tapes, page errors ${errs.length}`);
   console.log(`closures ${n} (middle lane ${mid}); a hazard in the arrow's lane during the closure: ${armed}; in the far side of a middle closure: ${other}`);

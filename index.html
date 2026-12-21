@@ -120,20 +120,28 @@ const TAPE = 1.3;   // the tape's scale at depth 1; it also swells a little on e
 // on level 6. A truck cruises faster than the cars, so it closes slowly (TRUCK_C) and holds its lane
 // for longer.
 const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
-// How hard level n (counted from 0) is. Over the 25 themes everything follows a square root, which
-// tracks the old curve over the first four levels and flattens out after; each time round the 25
-// adds a little speed (up to three times). speed is road speed at the start of the level, gap the
-// distance between rows, two the chance of a second hazard in a row, works the chance of roadworks,
-// truck and cut the share of traffic that is trucks and cutters.
+// How hard level n (counted from 0) is. Over the first 25 levels everything follows a square root,
+// which tracks the old curve over the first four levels and flattens out after. Levels 26 to 50
+// (decision 32) climb on from level 25 in a straight line, gently, since tests/traps.cjs finds the
+// tightest spots in the late levels, with trucks and cutters: by level 50 the road is 0.8 faster (137
+// MPH at the start against 127), a second hazard in a row and roadworks a little likelier and a little
+// more of the traffic trucks and cutters, and the gap between rows stays at its floor. Each lap after
+// the first is as hard as the first lap's last level and adds a little speed (up to three laps more).
+// speed is road speed at the start of the level, gap the distance between rows, two the chance of a
+// second hazard in a row, works the chance of roadworks, truck and cut the share of traffic that is
+// trucks and cutters.
 function ramp(n) {
-  const t = Math.min(n, LEVELS.length - 1) / (LEVELS.length - 1), e = Math.sqrt(t), loop = Math.floor(n / LEVELS.length);
+  const k = Math.min(n, LEVELS.length - 1), t = Math.min(k, 24) / 24, e = Math.sqrt(t), x = Math.max(0, k - 24) / 25, loop = Math.floor(n / LEVELS.length);
   return {
-    speed: 7 + 3.6 * e + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e, works: 0.12 + 0.055 * e,
-    truck: n < TRUCK_FROM ? 0 : 0.18 + 0.12 * t, cut: n < CUT_FROM ? 0 : 0.3 + 0.2 * t
+    speed: 7 + 3.6 * e + 0.8 * x + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e + 0.04 * x, works: 0.12 + 0.055 * e + 0.015 * x,
+    truck: n < TRUCK_FROM ? 0 : 0.18 + 0.12 * t + 0.04 * x, cut: n < CUT_FROM ? 0 : 0.3 + 0.2 * t + 0.05 * x
   };
 }
 
-// Twenty-five themes, played in order and then looping, faster each time round. kind is what hangs in
+// Fifty themes, played in order and then looping, faster each time round. Each is named for a place on
+// the drive or a thing in its picture, no two names share a word, and none is a song's title (the NOW
+// PLAYING line under it would read as a repeat). Names are 12 characters at most, which keeps them clear of
+// the garage's level arrows. kind is what hangs in
 // the sky: a striped 'sun', a 'moon', a ringed planet ('ring') or an 'eclipse', with its centre orbY
 // from the horizon and drawn orbS times the size of a 360 px orb (ORB has the defaults for each kind). Each theme has its own
 // songs (the songs with its index as level, dealt by Music.pick). Optional: flora ('palm' unless 'cactus' or
@@ -142,156 +150,309 @@ function ramp(n) {
 // needed (themeArt), not at boot.
 const ORB = { sun: [-40, 1], moon: [-125, 0.62], ring: [-120, 0.75], eclipse: [-130, 0.8] };
 const LEVELS = [
-  { name: 'SUNSET STRIP', kind: 'sun',
+  { name: 'MARINA MILE', kind: 'sun',
     sky: [[0, '#12002b'], [0.45, '#5b0a6b'], [0.78, '#ff2a6d'], [1, '#ffb35c']],
     orb: ['#fff27a', '#ff8a3d', '#ff2a6d'], stars: 0.15,
     grid: 0xff2bd6, edge: 0xff2bd6, dash: 0x9ff6ff, ground: 0x0b0017, road: 0x1a1d3d,
     mtn: '#2d3f86', mtnEdge: '#7fe3ff', city: '#1a0430', win: ['#ff71ce', '#ffd166'], rim: '#ff71ce', glow: '#ff2a6d',
     plant: { leaf: ['#082b2a', '#0f6b5a', '#27b08a'], bark: ['#2a1222', '#7a3a4a'], key: '#ffb35c', rim: '#7ff6ff' } },
-  { name: 'NEON DUSK', kind: 'sun',
+  { name: 'VELVET HOUR', kind: 'sun',
     sky: [[0, '#07012a'], [0.4, '#2d0b59'], [0.75, '#c2185b'], [1, '#ff6f3c']],
     orb: ['#ffd36e', '#ff5e3a', '#c2185b'], stars: 0.4,
     grid: 0x00e5ff, edge: 0x00e5ff, dash: 0xff71ce, ground: 0x060014, road: 0x151838,
     mtn: '#21307a', mtnEdge: '#00e5ff', city: '#12052a', win: ['#00e5ff', '#ff71ce'], rim: '#00e5ff', glow: '#ff5e3a',
     plant: { leaf: ['#2e0a3e', '#86268e', '#d84ab4'], bark: ['#1c0c22', '#6a2e4e'], key: '#ffc46e', rim: '#00e5ff' } },
-  { name: 'MIDNIGHT RUN', kind: 'moon',
+  { name: 'LONG HAUL', kind: 'moon',
     sky: [[0, '#01000a'], [0.5, '#070225'], [0.85, '#1a0b4a'], [1, '#3b1a78']],
     orb: ['#ffffff', '#cfd2ff', '#8f8cff'], stars: 1,
     grid: 0x00f0ff, edge: 0x00f0ff, dash: 0xb967ff, ground: 0x02000a, road: 0x0d1030,
     mtn: '#0b0630', mtnEdge: '#b967ff', city: '#08051c', win: ['#00f0ff', '#b967ff', '#fffb96'], rim: '#b967ff', glow: '#6a4cff',
     plant: { leaf: ['#080a24', '#1e2560', '#4a55b8'], bark: ['#0e0a20', '#34306a'], key: '#e8eaff', rim: '#ff71ce' } },
-  { name: 'ULTRAVIOLET', kind: 'sun',
+  { name: 'STROBE ALLEY', kind: 'sun',
     sky: [[0, '#0d0020'], [0.45, '#2b0057'], [0.78, '#7a00b8'], [1, '#ff4fd8']],
     orb: ['#ffd1ff', '#ff4fd8', '#7a00ff'], stars: 0.6,
     grid: 0xb967ff, edge: 0xff4fd8, dash: 0x00f0ff, ground: 0x07000f, road: 0x1a1240,
     mtn: '#22004a', mtnEdge: '#ff4fd8', city: '#14002b', win: ['#ff4fd8', '#00f0ff'], rim: '#ff4fd8', glow: '#ff4fd8',
     plant: { leaf: ['#06281a', '#0f6a3c', '#2fb866'], bark: ['#200a24', '#6a2a5a'], key: '#ffd1ff', rim: '#00f0ff' } },
-  { name: 'DESERT HEAT', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.5,
+  { name: 'COYOTE FLATS', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.5,
     sky: [[0, '#1a0410'], [0.42, '#6b0f2a'], [0.76, '#e8432a'], [1, '#ffc46b']],
     orb: ['#fff4b0', '#ffae3c', '#ff3a2a'], stars: 0.1,
     grid: 0xff7a2a, edge: 0xffb03c, dash: 0xfff27a, ground: 0x120408, road: 0x22101e,
     mtn: '#7a2a3a', mtnEdge: '#ffb36b', city: '#2a0814', win: ['#ffd166', '#ff7a3c'], rim: '#ffb03c', glow: '#ff5a2a',
     plant: { leaf: ['#0e3418', '#2a7438', '#6cc266'], bark: ['#3a1a1a', '#ff71ce'], key: '#ffc46b', rim: '#ff71ce' } },
-  { name: 'ICE CIRCUIT', kind: 'moon', flora: 'pine', snow: true, cityH: 0.6,
+  { name: 'HOARFROST', kind: 'moon', flora: 'pine', snow: true, cityH: 0.6,
     sky: [[0, '#020a24'], [0.45, '#0c2f6b'], [0.8, '#3aa0d8'], [1, '#bff4ff']],
     orb: ['#ffffff', '#d8f6ff', '#7fc8ff'], stars: 0.5,
     grid: 0x7fe8ff, edge: 0xbff4ff, dash: 0xff9ae6, ground: 0x030a1a, road: 0x0e1a38,
     mtn: '#5a7ab8', mtnEdge: '#e8fbff', city: '#08183a', win: ['#bff4ff', '#7fe8ff'], rim: '#7fe8ff', glow: '#5ac8ff',
     plant: { leaf: ['#06202a', '#0f4a50', '#2a8a80'], bark: ['#1a1020', '#4a3040'], key: '#e8fbff', rim: '#ff9ae6' } },
-  { name: 'RED PLANET', kind: 'ring', flora: 'cactus', mesa: true, cityH: 0.35,
+  { name: 'RUST BOWL', kind: 'ring', flora: 'cactus', mesa: true, cityH: 0.35,
     sky: [[0, '#0a0206'], [0.45, '#3a0a12'], [0.8, '#a8321e'], [1, '#ff8a4a']],
     orb: ['#ffe0c0', '#ff9a6a', '#b8402a'], stars: 0.7,
     grid: 0xff4a3a, edge: 0xff8a4a, dash: 0x7ff6ff, ground: 0x0e0306, road: 0x1e0c14,
     mtn: '#8a2a1a', mtnEdge: '#ffb38a', city: '#1e0608', win: ['#ff8a4a', '#7ff6ff'], rim: '#ff8a4a', glow: '#ff4a2a',
     plant: { leaf: ['#1a2a10', '#3a5a1a', '#8ab83a'], bark: ['#2a0a0a', '#7ff6ff'], key: '#ffb38a', rim: '#7ff6ff' } },
-  { name: 'EMERALD BAY', kind: 'sun',
+  { name: 'REEF BREAK', kind: 'sun',
     sky: [[0, '#011410'], [0.45, '#053a3a'], [0.78, '#0fa08a'], [1, '#d8ff8a']],
     orb: ['#fbffc0', '#c8ff6a', '#20c890'], stars: 0.3,
     grid: 0x2affb0, edge: 0x2affb0, dash: 0xff71ce, ground: 0x010e0c, road: 0x0a1e26,
     mtn: '#0a4a5a', mtnEdge: '#8affd8', city: '#022428', win: ['#2affb0', '#fff27a'], rim: '#2affb0', glow: '#20e0a0',
     plant: { leaf: ['#2a0a2a', '#7a1a5a', '#d04a9a'], bark: ['#1a0a1a', '#5a2a3a'], key: '#fbffc0', rim: '#2affb0' } },
-  { name: 'GOLDEN HOUR', kind: 'sun',
+  { name: 'HONEYLIGHT', kind: 'sun',
     sky: [[0, '#1a0a2a'], [0.4, '#6a2a5a'], [0.75, '#ff9a3c'], [1, '#fff0a0']],
     orb: ['#ffffe0', '#ffd23c', '#ff8a1a'], stars: 0.05,
     grid: 0xffd23c, edge: 0xff9a3c, dash: 0x9ff6ff, ground: 0x10060c, road: 0x241630,
     mtn: '#5a2a6a', mtnEdge: '#ffe08a', city: '#22082a', win: ['#ffd23c', '#ff71ce'], rim: '#ffd23c', glow: '#ffb03c',
     plant: { leaf: ['#082a2a', '#13705a', '#3ac08a'], bark: ['#2a1222', '#7a4a3a'], key: '#ffe08a', rim: '#9ff6ff' } },
-  { name: 'ECLIPSE', kind: 'eclipse',
+  { name: 'DARK NOON', kind: 'eclipse',
     sky: [[0, '#000000'], [0.5, '#0a0414'], [0.85, '#241030'], [1, '#5a2040']],
     orb: ['#ffffff', '#ffd1a0', '#ff4a6a'], stars: 0.9,
     grid: 0xff4a6a, edge: 0xffd1a0, dash: 0xb967ff, ground: 0x030006, road: 0x120a1e,
     mtn: '#140a24', mtnEdge: '#ff8aa0', city: '#0a0414', win: ['#ffd1a0', '#ff4a6a'], rim: '#ff8aa0', glow: '#ff4a6a',
     plant: { leaf: ['#0a0a20', '#22265a', '#4a50a8'], bark: ['#100a18', '#3a2a40'], key: '#ffd1a0', rim: '#ff4a6a' } },
-  { name: 'CHROME CITY', kind: 'sun', cityH: 1.6,
+  { name: 'ARCOLOGY', kind: 'sun', cityH: 1.6,
     sky: [[0, '#040818'], [0.45, '#1a2a5a'], [0.78, '#6a8ad8'], [1, '#e8f0ff']],
     orb: ['#ffffff', '#c8e8ff', '#6a8aff'], stars: 0.3,
     grid: 0x8ab8ff, edge: 0xe8f0ff, dash: 0xff4fd8, ground: 0x040614, road: 0x141a34,
     mtn: '#2a3a6a', mtnEdge: '#c8e8ff', city: '#0a1030', win: ['#e8f0ff', '#00f0ff', '#ff4fd8'], rim: '#c8e8ff', glow: '#8ab8ff',
     plant: { leaf: ['#2a0a30', '#6a1a6a', '#c03aa0'], bark: ['#140a20', '#4a3a5a'], key: '#ffffff', rim: '#00f0ff' } },
-  { name: 'CRIMSON NIGHT', kind: 'moon',
+  { name: 'OXBLOOD', kind: 'moon',
     sky: [[0, '#050003'], [0.5, '#1a0208'], [0.85, '#4a0818'], [1, '#8a1030']],
     orb: ['#ffe0e0', '#ff6a6a', '#b0102a'], stars: 0.8,
     grid: 0xff2a4d, edge: 0xff2a4d, dash: 0xfff27a, ground: 0x060003, road: 0x180812,
     mtn: '#2a0610', mtnEdge: '#ff6a8a', city: '#120208', win: ['#ff2a4d', '#fff27a'], rim: '#ff6a8a', glow: '#ff2a4d',
     plant: { leaf: ['#061a1a', '#0f3a40', '#2a7a80'], bark: ['#140608', '#4a1a24'], key: '#ffe0e0', rim: '#fff27a' } },
-  { name: 'LAGOON', kind: 'sun',
+  { name: 'CORAL KEY', kind: 'sun',
     sky: [[0, '#02102a'], [0.42, '#0a4a7a'], [0.76, '#2ad0c8'], [1, '#ffd0a0']],
     orb: ['#fff8e0', '#ffb08a', '#ff5a8a'], stars: 0.1,
     grid: 0x2ad0ff, edge: 0xff8ab0, dash: 0xfff27a, ground: 0x020a18, road: 0x10203a,
     mtn: '#1a4a8a', mtnEdge: '#8afff0', city: '#06183a', win: ['#2ad0ff', '#ffb08a'], rim: '#2ad0ff', glow: '#ff8a8a',
     plant: { leaf: ['#062a1a', '#1a7040', '#4ac060'], bark: ['#2a1a20', '#7a5a4a'], key: '#ffd0a0', rim: '#8afff0' } },
-  { name: 'POLAR NIGHT', kind: 'moon', flora: 'pine', snow: true, cityH: 0.5, aurora: ['#2affb0', '#b967ff'],
+  { name: 'MINUS FORTY', kind: 'moon', flora: 'pine', snow: true, cityH: 0.5, aurora: ['#2affb0', '#b967ff'],
     sky: [[0, '#000510'], [0.5, '#021030'], [0.85, '#0a2a50'], [1, '#1a4a70']],
     orb: ['#ffffff', '#e0f0ff', '#90b8ff'], stars: 1,
     grid: 0x2affb0, edge: 0x9fe8ff, dash: 0xb967ff, ground: 0x01040c, road: 0x0a1428,
     mtn: '#1a2a4a', mtnEdge: '#d0f0ff', city: '#040a1a', win: ['#9fe8ff', '#2affb0'], rim: '#9fe8ff', glow: '#2a8aff',
     plant: { leaf: ['#041418', '#0a3438', '#1a6a68'], bark: ['#100a14', '#3a2a3a'], key: '#d0f0ff', rim: '#2affb0' } },
-  { name: 'SYNTH CANYON', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
+  { name: 'ECHO GULCH', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
     sky: [[0, '#0a0220'], [0.42, '#3a0a5a'], [0.76, '#c03a8a'], [1, '#ff9a6a']],
     orb: ['#fff0c0', '#ff9a5a', '#e0306a'], stars: 0.35,
     grid: 0xb967ff, edge: 0xff71ce, dash: 0xfff27a, ground: 0x08020e, road: 0x1a0e2e,
     mtn: '#6a1a4a', mtnEdge: '#ffb08a', city: '#1a0420', win: ['#ff71ce', '#fff27a'], rim: '#ff71ce', glow: '#ff5a7a',
     plant: { leaf: ['#0a2a24', '#1a6a50', '#4ab88a'], bark: ['#2a0a1a', '#fff27a'], key: '#ffc08a', rim: '#b967ff' } },
-  { name: 'NEBULA', kind: 'ring', stars: 1, aurora: ['#ff4fd8', '#00e5ff'],
+  { name: 'DEEP FIELD', kind: 'ring', stars: 1, aurora: ['#ff4fd8', '#00e5ff'],
     sky: [[0, '#02000a'], [0.5, '#0a0630'], [0.85, '#2a0a5a'], [1, '#5a1a7a']],
     orb: ['#e8f8ff', '#8ad8ff', '#5a4aff'],
     grid: 0x00e5ff, edge: 0xff4fd8, dash: 0x00e5ff, ground: 0x02000a, road: 0x0e0a2a,
     mtn: '#1a0a40', mtnEdge: '#8ad8ff', city: '#0a0420', win: ['#00e5ff', '#ff4fd8'], rim: '#00e5ff', glow: '#7a4aff',
     plant: { leaf: ['#1a0a10', '#5a1a2a', '#b03a5a'], bark: ['#0a0614', '#3a2a5a'], key: '#e8f8ff', rim: '#00e5ff' } },
-  { name: 'ROSE QUARTZ', kind: 'sun',
+  { name: 'LOVELOCK', kind: 'sun',
     sky: [[0, '#2a1a4a'], [0.42, '#8a4a8a'], [0.76, '#ffa0c0'], [1, '#fff0e0']],
     orb: ['#ffffff', '#ffd0e0', '#ff7ab0'], stars: 0,
     grid: 0xff7ab0, edge: 0xffd0e0, dash: 0x7ff6ff, ground: 0x140a1e, road: 0x2a1a3e,
     mtn: '#6a4a9a', mtnEdge: '#ffe0f0', city: '#2a1440', win: ['#ffd0e0', '#7ff6ff'], rim: '#ff9ac8', glow: '#ff9ac8',
     plant: { leaf: ['#0a2a30', '#1a6a6a', '#4ab8a8'], bark: ['#2a1a2a', '#8a5a6a'], key: '#fff0e0', rim: '#7ff6ff' } },
-  { name: 'STORM FRONT', kind: 'moon', flora: 'pine', cityH: 0.8, orbY: -150, orbS: 0.5,
+  { name: 'DOWNBURST', kind: 'moon', flora: 'pine', cityH: 0.8, orbY: -150, orbS: 0.5,
     sky: [[0, '#020608'], [0.5, '#0a1a20'], [0.85, '#1a3a40'], [1, '#3a5a5a']],
     orb: ['#f0fff8', '#a0d8d0', '#4a8a8a'], stars: 0.2,
     grid: 0x3affd8, edge: 0xd0fff0, dash: 0xfff27a, ground: 0x020608, road: 0x0c1a20,
     mtn: '#14282e', mtnEdge: '#7affe0', city: '#060e12', win: ['#3affd8', '#fff27a'], rim: '#3affd8', glow: '#2a9a8a',
     plant: { leaf: ['#040c10', '#0c2228', '#1e4a50'], bark: ['#0a0a10', '#2a2a34'], key: '#d0fff0', rim: '#fff27a' } },
-  { name: 'COPPER SKY', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.45,
+  { name: 'MOTHER LODE', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.45,
     sky: [[0, '#140806'], [0.42, '#4a1a10'], [0.76, '#c0602a'], [1, '#ffd090']],
     orb: ['#fff8d0', '#ffb860', '#d05a20'], stars: 0.05,
     grid: 0xff9a4a, edge: 0xffd090, dash: 0x7ff6ff, ground: 0x0e0604, road: 0x22140e,
     mtn: '#6a3020', mtnEdge: '#ffc890', city: '#221008', win: ['#ffd090', '#7ff6ff'], rim: '#ffb860', glow: '#ff8a3c',
     plant: { leaf: ['#142a14', '#2e6a2a', '#78b850'], bark: ['#2a140a', '#ff9ae6'], key: '#ffd090', rim: '#7ff6ff' } },
-  { name: 'MAGENTA MILE', kind: 'sun',
+  { name: 'MAIN DRAG', kind: 'sun',
     sky: [[0, '#140014'], [0.45, '#4a0040'], [0.78, '#d0108a'], [1, '#ff90d0']],
     orb: ['#ffe0ff', '#ff5ad0', '#c0008a'], stars: 0.4,
     grid: 0xff2bd6, edge: 0xffa0e8, dash: 0x00f0ff, ground: 0x0c000c, road: 0x200a24,
     mtn: '#3a0040', mtnEdge: '#ff9ae6', city: '#1c0020', win: ['#ff2bd6', '#00f0ff'], rim: '#ff9ae6', glow: '#ff2bd6',
     plant: { leaf: ['#04221e', '#0c5a48', '#26a880'], bark: ['#1c0a1c', '#5a2a4a'], key: '#ffe0ff', rim: '#00f0ff' } },
-  { name: 'COBALT COAST', kind: 'moon',
+  { name: 'MOONWATER', kind: 'moon',
     sky: [[0, '#00020e'], [0.5, '#020a3a'], [0.85, '#0a2a8a'], [1, '#2a5ad0']],
     orb: ['#ffffff', '#c8d8ff', '#6a8aff'], stars: 0.85,
     grid: 0x2a8aff, edge: 0x8ad8ff, dash: 0xff71ce, ground: 0x00020c, road: 0x08102e,
     mtn: '#0a1a5a', mtnEdge: '#8ad8ff', city: '#020a2a', win: ['#8ad8ff', '#ff71ce'], rim: '#8ad8ff', glow: '#2a6aff',
     plant: { leaf: ['#0a0a2a', '#2a1a6a', '#6a3ab8'], bark: ['#0a0a1a', '#2a2a4a'], key: '#e0e8ff', rim: '#ff71ce' } },
-  { name: 'SOLAR FLARE', kind: 'sun', flora: 'cactus', orbS: 1.3, orbY: -20, cityH: 0.7,
+  { name: 'SUNSTROKE', kind: 'sun', flora: 'cactus', orbS: 1.3, orbY: -20, cityH: 0.7,
     sky: [[0, '#1a0006'], [0.42, '#7a0a10'], [0.76, '#ff5a10'], [1, '#fff0a0']],
     orb: ['#ffffff', '#ffe050', '#ff4a10'], stars: 0,
     grid: 0xffe050, edge: 0xffffff, dash: 0xff2a6d, ground: 0x100004, road: 0x24081a,
     mtn: '#5a0a1a', mtnEdge: '#ffe050', city: '#200408', win: ['#ffe050', '#ff2a6d'], rim: '#ffe050', glow: '#ff7a1a',
     plant: { leaf: ['#102010', '#2a4a1a', '#6a9a2a'], bark: ['#200808', '#ffe050'], key: '#fff0a0', rim: '#ff2a6d' } },
-  { name: 'VAPOR TRAIL', kind: 'sun',
+  { name: 'THIN AIR', kind: 'sun',
     sky: [[0, '#1a1050'], [0.42, '#4a3a9a'], [0.76, '#ff8ad0'], [1, '#8affff']],
     orb: ['#ffffff', '#ff9ae6', '#7a6aff'], stars: 0.2,
     grid: 0x8affff, edge: 0xff9ae6, dash: 0xfff27a, ground: 0x0e0a2a, road: 0x221a4a,
     mtn: '#3a2a8a', mtnEdge: '#8affff', city: '#1a1040', win: ['#8affff', '#ff9ae6'], rim: '#8affff', glow: '#ff9ae6',
     plant: { leaf: ['#2a0a3a', '#6a2a8a', '#b060d0'], bark: ['#1a1030', '#5a4a7a'], key: '#ffffff', rim: '#8affff' } },
-  { name: 'LAST LIGHT', kind: 'sun', orbY: 30, stars: 0.6,
+  { name: 'DRIFTWOOD', kind: 'sun', orbY: 30, stars: 0.6,
     sky: [[0, '#04020e'], [0.45, '#140a30'], [0.82, '#5a1a4a'], [1, '#c04a3a']],
     orb: ['#ffe0a0', '#ff7a3c', '#a01a3a'],
     grid: 0xff6a5a, edge: 0xffa070, dash: 0x9ff6ff, ground: 0x04020a, road: 0x140c22,
     mtn: '#1e0e30', mtnEdge: '#ff8a6a', city: '#0e0618', win: ['#ffa070', '#9ff6ff'], rim: '#ff8a6a', glow: '#c0402a',
     plant: { leaf: ['#061418', '#0e3436', '#226a64'], bark: ['#140a14', '#4a2a34'], key: '#ffa070', rim: '#9ff6ff' } },
-  { name: 'NEON HORIZON', kind: 'sun', orbS: 1.15, cityH: 1.3,
+  { name: 'PARADE ROUTE', kind: 'sun', orbS: 1.15, cityH: 1.3,
     sky: [[0, '#06001a'], [0.4, '#2a0a6a'], [0.74, '#ff2a8a'], [1, '#ffd060']],
     orb: ['#fffbd0', '#ff9a3c', '#ff2a8a'], stars: 0.5,
     grid: 0xff2bd6, edge: 0x00f0ff, dash: 0xfff27a, ground: 0x06000e, road: 0x1a0e38,
     mtn: '#2a1070', mtnEdge: '#00f0ff', city: '#140630', win: ['#00f0ff', '#ff71ce', '#fff27a'], rim: '#00f0ff', glow: '#ff2a8a',
-    plant: { leaf: ['#062a22', '#0f6a4a', '#2fb878'], bark: ['#200a28', '#6a2a6a'], key: '#ffd060', rim: '#00f0ff' } }
+    plant: { leaf: ['#062a22', '#0f6a4a', '#2fb878'], bark: ['#200a28', '#6a2a6a'], key: '#ffd060', rim: '#00f0ff' } },
+  // Levels 26 to 50 (decision 32): 25 more themes from the 80s synthwave picture book, each with the
+  // two songs written for its mood. phase makes a crescent moon, wire a wireframe range, dunes rolling
+  // ridges (see themeArt).
+  { name: 'SEAFOAM', kind: 'sun', cityH: 1,
+    sky: [[0, '#0a1a3a'], [0.42, '#3a5aa0'], [0.76, '#ff8ab8'], [1, '#ffe0b0']],
+    orb: ['#fffbe0', '#ffb0a0', '#ff5a9a'], stars: 0.05,
+    grid: 0x2affe0, edge: 0xff71ce, dash: 0xfff27a, ground: 0x06101e, road: 0x1a2240,
+    mtn: '#2a4a8a', mtnEdge: '#8affe8', city: '#141e40', win: ['#ff9ad0', '#2affe0', '#fff0c0'], rim: '#2affe0', glow: '#ff7ab0',
+    plant: { leaf: ['#1a2a0a', '#3a6a1a', '#7ab83a'], bark: ['#2a1a22', '#8a5a5a'], key: '#ffe0b0', rim: '#2affe0' } },
+  { name: 'PHOSPHOR', kind: 'sun', wire: true, cityH: 0.7,
+    sky: [[0, '#000000'], [0.5, '#020a10'], [0.85, '#06303a'], [1, '#1a7a7a']],
+    orb: ['#e0fff8', '#4affd0', '#0a8a8a'], stars: 0.6,
+    grid: 0x3aff8a, edge: 0x3aff8a, dash: 0xff4fd8, ground: 0x000604, road: 0x041410,
+    mtn: '#021a14', mtnEdge: '#3aff8a', city: '#020c0a', win: ['#3aff8a', '#4affd0'], rim: '#3aff8a', glow: '#1ad0a0',
+    plant: { leaf: ['#2a0a2a', '#7a1a6a', '#d04ab0'], bark: ['#140a14', '#4a2a4a'], key: '#e0fff8', rim: '#3aff8a' } },
+  { name: 'HOLLOW PINES', kind: 'moon', flora: 'pine', orbS: 0.95, orbY: -110,
+    sky: [[0, '#020004'], [0.5, '#0e0214'], [0.85, '#2a0620'], [1, '#5a0a2a']],
+    orb: ['#fff4e8', '#e8d0c0', '#a07a8a'], stars: 0.7,
+    grid: 0xd02aff, edge: 0xff3a5a, dash: 0xe8d0c0, ground: 0x020004, road: 0x0e0614,
+    mtn: '#1a0618', mtnEdge: '#ff5a7a', city: '#0a020c', win: ['#ff3a5a', '#e8d0c0'], rim: '#ff5a7a', glow: '#a01040',
+    plant: { leaf: ['#04100c', '#0c2a20', '#1e5040'], bark: ['#0e0608', '#3a1e22'], key: '#e8d0c0', rim: '#d02aff' } },
+  { name: 'APRES SKI', kind: 'sun', flora: 'pine', snow: true, cityH: 0.5,
+    sky: [[0, '#0a0a3a'], [0.42, '#3a2a8a'], [0.76, '#ff7aa0'], [1, '#ffd8a0']],
+    orb: ['#fffbe0', '#ffb070', '#ff5a7a'], stars: 0.15,
+    grid: 0x8a7aff, edge: 0xffd8a0, dash: 0x7ff6ff, ground: 0x080a20, road: 0x181a40,
+    mtn: '#6a5ab8', mtnEdge: '#ffe0f0', city: '#14143a', win: ['#ffd8a0', '#7ff6ff'], rim: '#ffb0d0', glow: '#ff7aa0',
+    plant: { leaf: ['#04201a', '#0e4a3a', '#2a8a6a'], bark: ['#1a1018', '#4a3040'], key: '#ffd8a0', rim: '#8a7aff' } },
+  { name: 'GUTTER GLOW', kind: 'moon', phase: 0.42, orbY: -190, orbS: 0.55, cityH: 1.15,
+    sky: [[0, '#020604'], [0.5, '#0a1a12'], [0.85, '#2a3a10'], [1, '#6a7a1a']],
+    orb: ['#f8ffe0', '#d0e890', '#7a9a3a'], stars: 0.15,
+    grid: 0xc8ff2a, edge: 0xff2bd6, dash: 0xc8ff2a, ground: 0x020402, road: 0x0c120e,
+    mtn: '#14200e', mtnEdge: '#c8ff2a', city: '#060c08', win: ['#c8ff2a', '#ff2bd6', '#2affe0'], rim: '#c8ff2a', glow: '#8ab82a',
+    plant: { leaf: ['#1a0a24', '#4a1a5a', '#8a3aa0'], bark: ['#0a0a0a', '#3a2a3a'], key: '#f8ffe0', rim: '#ff2bd6' } },
+  { name: 'SIDE B', kind: 'sun', orbS: 1.25, orbY: -10,
+    sky: [[0, '#2a2a5a'], [0.42, '#7a5a9a'], [0.76, '#ffaa9a'], [1, '#ffe8c0']],
+    orb: ['#fffff0', '#ffd0a0', '#ff8a8a'], stars: 0,
+    grid: 0x8affc8, edge: 0xffc0a0, dash: 0xff9ad0, ground: 0x14122a, road: 0x2a2448,
+    mtn: '#5a4a8a', mtnEdge: '#ffe8c0', city: '#2a2050', win: ['#ffd0a0', '#8affc8'], rim: '#ffc0a0', glow: '#ffaa9a',
+    plant: { leaf: ['#2a1a0a', '#6a4a1a', '#b88a3a'], bark: ['#2a1a22', '#8a5a5a'], key: '#fff0d0', rim: '#8affc8' } },
+  { name: 'ATTRACT MODE', kind: 'sun',
+    sky: [[0, '#000020'], [0.45, '#0a0a6a'], [0.78, '#3a2ad0'], [1, '#ff4a8a']],
+    orb: ['#ffffa0', '#ffe02a', '#ff8a1a'], stars: 0.5,
+    grid: 0x2a6aff, edge: 0xffe02a, dash: 0xff2a4a, ground: 0x000010, road: 0x0a0a2a,
+    mtn: '#1a1a8a', mtnEdge: '#ffe02a', city: '#060630', win: ['#ffe02a', '#ff2a4a', '#2aff6a'], rim: '#ffe02a', glow: '#ff4a8a',
+    plant: { leaf: ['#06280a', '#0a6a1a', '#2ac03a'], bark: ['#2a1a0a', '#8a5a2a'], key: '#ffffa0', rim: '#2a6aff' } },
+  { name: 'SINGING DUNE', kind: 'moon', flora: 'cactus', dunes: true, phase: 0.5, orbY: -140, orbS: 0.6,
+    sky: [[0, '#02020e'], [0.5, '#0a0a30'], [0.85, '#2a1a50'], [1, '#6a3a5a']],
+    orb: ['#fff8e0', '#ffe0a0', '#c09a5a'], stars: 1,
+    grid: 0xffb83a, edge: 0xffe0a0, dash: 0x7a8aff, ground: 0x06040e, road: 0x14101e,
+    mtn: '#6a4a5a', mtnEdge: '#ffd8a0', city: '#0e0a1a', win: ['#ffb83a', '#7a8aff'], rim: '#ffb83a', glow: '#8a5a7a',
+    plant: { leaf: ['#0a2018', '#1a4a38', '#3a8a6a'], bark: ['#1a0e1a', '#ffb83a'], key: '#fff8e0', rim: '#7a8aff' } },
+  { name: 'COUNTDOWN', kind: 'ring', orbY: -190, stars: 1, cityH: 1.4, aurora: ['#2ad8ff', '#ff8a4a'],
+    sky: [[0, '#000008'], [0.5, '#04082a'], [0.85, '#1a1a6a'], [1, '#4a2a9a']],
+    orb: ['#fff0e0', '#ffb07a', '#c05a4a'],
+    grid: 0x4ab8ff, edge: 0xffb07a, dash: 0x4ab8ff, ground: 0x000208, road: 0x080c24,
+    mtn: '#141a5a', mtnEdge: '#7ad8ff', city: '#04061e', win: ['#4ab8ff', '#ffb07a', '#ffffff'], rim: '#7ad8ff', glow: '#5a4aff',
+    plant: { leaf: ['#20100a', '#5a2a1a', '#b05a2a'], bark: ['#0a0a18', '#3a3a5a'], key: '#fff0e0', rim: '#4ab8ff' } },
+  { name: 'NO TELL INN', kind: 'moon', flora: 'cactus', mesa: true, cityH: 0.4,
+    sky: [[0, '#010406'], [0.5, '#04141a'], [0.85, '#0a2a30'], [1, '#1a4a4a']],
+    orb: ['#fffff0', '#e0f0e0', '#8aa8a0'], stars: 0.9,
+    grid: 0xff3a3a, edge: 0x2affd0, dash: 0xff3a3a, ground: 0x020406, road: 0x0a1214,
+    mtn: '#122a2e', mtnEdge: '#2affd0', city: '#040c0e', win: ['#ff3a3a', '#2affd0', '#fff0a0'], rim: '#2affd0', glow: '#1a8a8a',
+    plant: { leaf: ['#081a10', '#1a3a20', '#3a7a40'], bark: ['#0e0a0a', '#ff3a3a'], key: '#e0f0e0', rim: '#ff3a3a' } },
+  { name: 'CLOUD FOREST', kind: 'moon', orbY: -150, orbS: 0.45,
+    sky: [[0, '#000604'], [0.5, '#021a12'], [0.85, '#0a3a2a'], [1, '#2a6a4a']],
+    orb: ['#f0fff0', '#c0e8c0', '#6a9a7a'], stars: 0.3,
+    grid: 0xff8a3a, edge: 0xffd05a, dash: 0x2affe0, ground: 0x010604, road: 0x081410,
+    mtn: '#06281a', mtnEdge: '#7affb0', city: '#020e0a', win: ['#ffd05a', '#ff8a3a'], rim: '#7affb0', glow: '#2a8a5a',
+    plant: { leaf: ['#04200e', '#0e5a22', '#2aa83a'], bark: ['#140a06', '#5a3a1a'], key: '#ffd05a', rim: '#7affb0' } },
+  { name: 'MAKEOUT HILL', kind: 'moon', orbY: -170, cityH: 1.2,
+    sky: [[0, '#02000e'], [0.5, '#0a0630'], [0.85, '#2a1a6a'], [1, '#6a3aa0']],
+    orb: ['#ffffff', '#e0d8ff', '#9a8aff'], stars: 0.8,
+    grid: 0xff6ad0, edge: 0xffb0e8, dash: 0xffe08a, ground: 0x02000a, road: 0x0e0a26,
+    mtn: '#1a1450', mtnEdge: '#b0a0ff', city: '#0a0628', win: ['#ffe08a', '#ff6ad0', '#ffffff'], rim: '#b0a0ff', glow: '#7a5aff',
+    plant: { leaf: ['#04181c', '#0a3a40', '#1a7070'], bark: ['#0e0a18', '#3a2a4a'], key: '#e0d8ff', rim: '#ff6ad0' } },
+  { name: "STAR'S END", kind: 'eclipse', stars: 1, aurora: ['#ffb03a', '#ff4a8a'],
+    sky: [[0, '#000004'], [0.5, '#020a20'], [0.85, '#0a2a4a'], [1, '#3a4a6a']],
+    orb: ['#ffffff', '#fff0a0', '#ff7a3a'],
+    grid: 0xffb03a, edge: 0xffffff, dash: 0x4ad8ff, ground: 0x000004, road: 0x0a0a20,
+    mtn: '#0a1a3a', mtnEdge: '#ffd08a', city: '#040a1a', win: ['#ffd08a', '#4ad8ff'], rim: '#ffd08a', glow: '#ff7a3a',
+    plant: { leaf: ['#04141e', '#0a3a4a', '#1a7a8a'], bark: ['#0a0a14', '#3a3a4a'], key: '#fff0a0', rim: '#4ad8ff' } },
+  { name: 'TOP FUEL', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
+    sky: [[0, '#0e0400'], [0.42, '#4a1400'], [0.76, '#e85a0a'], [1, '#ffd84a']],
+    orb: ['#ffffff', '#ffe84a', '#ff6a0a'], stars: 0,
+    grid: 0x2ab8ff, edge: 0xffe84a, dash: 0xffffff, ground: 0x080402, road: 0x161214,
+    mtn: '#5a1e0a', mtnEdge: '#ffc84a', city: '#1a0804', win: ['#ffe84a', '#2ab8ff'], rim: '#ffc84a', glow: '#ff6a0a',
+    plant: { leaf: ['#142010', '#2a4a1a', '#5a8a2a'], bark: ['#1a0a04', '#2ab8ff'], key: '#ffe84a', rim: '#2ab8ff' } },
+  { name: 'PERFUME ROAD', kind: 'sun', flora: 'pine', orbY: -30,
+    sky: [[0, '#1a1040'], [0.42, '#5a3a9a'], [0.76, '#c890e0'], [1, '#ffe0f0']],
+    orb: ['#ffffff', '#ffd0f0', '#d08ae0'], stars: 0.05,
+    grid: 0xd08aff, edge: 0xffe0f0, dash: 0x8affc8, ground: 0x140a24, road: 0x2a1a44,
+    mtn: '#4a3a8a', mtnEdge: '#f0d8ff', city: '#1e1440', win: ['#ffd0f0', '#8affc8'], rim: '#e0b0ff', glow: '#c890e0',
+    plant: { leaf: ['#0a2018', '#1a4a38', '#3a8a60'], bark: ['#1a1020', '#5a4060'], key: '#ffe0f0', rim: '#d08aff' } },
+  { name: 'DROWNTOWN', kind: 'moon', orbY: -170, orbS: 0.7, cityH: 1.3,
+    sky: [[0, '#00040a'], [0.5, '#001a2a'], [0.85, '#003a4a'], [1, '#0a6a7a']],
+    orb: ['#e0fff8', '#8affe0', '#2a9a9a'], stars: 0.4,
+    grid: 0x2affd8, edge: 0x8affff, dash: 0xff8ad0, ground: 0x00040a, road: 0x041420,
+    mtn: '#022a3a', mtnEdge: '#5affe8', city: '#001218', win: ['#5affe8', '#ff8ad0'], rim: '#5affe8', glow: '#0a8aa0',
+    plant: { leaf: ['#1a0a24', '#4a1a5a', '#9a4ab0'], bark: ['#0a0a14', '#2a3a4a'], key: '#e0fff8', rim: '#ff8ad0' } },
+  { name: 'CLOVERLEAF', kind: 'sun', cityH: 1.5,
+    sky: [[0, '#0a0018'], [0.42, '#3a0a5a'], [0.76, '#ff4a3a'], [1, '#ffc04a']],
+    orb: ['#fffbd0', '#ffb03a', '#ff3a3a'], stars: 0.2,
+    grid: 0xff8a2a, edge: 0xff2bd6, dash: 0x00f0ff, ground: 0x08000e, road: 0x1a0a2a,
+    mtn: '#2a0a4a', mtnEdge: '#ffa04a', city: '#14062a', win: ['#ffc04a', '#00f0ff', '#ff2bd6'], rim: '#ffa04a', glow: '#ff4a3a',
+    plant: { leaf: ['#062418', '#0f5a3a', '#2a9a5a'], bark: ['#200a1a', '#6a3a3a'], key: '#ffc04a', rim: '#00f0ff' } },
+  { name: 'LAST LANDING', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.35,
+    sky: [[0, '#2a2030'], [0.42, '#7a6070'], [0.76, '#e0b090'], [1, '#fff4d8']],
+    orb: ['#ffffff', '#fffbe0', '#ffe0a0'], stars: 0,
+    grid: 0xff5a3a, edge: 0xffe0a0, dash: 0xfff4d8, ground: 0x120c10, road: 0x2a2028,
+    mtn: '#8a5a4a', mtnEdge: '#fff0d0', city: '#2a1a1e', win: ['#ffe0a0', '#ff5a3a'], rim: '#fff0d0', glow: '#e0a07a',
+    plant: { leaf: ['#1a2a1a', '#3a5a3a', '#6a8a5a'], bark: ['#2a1a14', '#ff5a3a'], key: '#fff4d8', rim: '#ff5a3a' } },
+  { name: 'SNOWBOUND', kind: 'moon', flora: 'pine', snow: true, cityH: 0.6, orbY: -140, orbS: 0.55,
+    sky: [[0, '#00020e'], [0.5, '#04103a'], [0.85, '#1a3a7a'], [1, '#5a7ab8']],
+    orb: ['#ffffff', '#f0f4ff', '#a0b0e0'], stars: 0.9,
+    grid: 0xff3a5a, edge: 0xffe8a0, dash: 0x5aff8a, ground: 0x02040e, road: 0x0a1230,
+    mtn: '#3a4a8a', mtnEdge: '#f0f8ff', city: '#060c2a', win: ['#ffe8a0', '#ff8a5a'], rim: '#ffe8a0', glow: '#5a8aff',
+    plant: { leaf: ['#04180e', '#0a3a20', '#1a6a3a'], bark: ['#140a0a', '#4a2a2a'], key: '#fff4e0', rim: '#ff3a5a' } },
+  { name: 'BRIMSTONE', kind: 'sun', flora: 'cactus', orbS: 0.9, orbY: -10, cityH: 0.5,
+    sky: [[0, '#020000'], [0.45, '#1a0204'], [0.8, '#6a0a0a'], [1, '#e03a0a']],
+    orb: ['#ffe0a0', '#ff5a1a', '#a0100a'], stars: 0.3,
+    grid: 0xff3a0a, edge: 0xffb02a, dash: 0xffe0a0, ground: 0x040000, road: 0x120606,
+    mtn: '#1a0404', mtnEdge: '#ff5a1a', city: '#0a0202', win: ['#ff5a1a', '#ffb02a'], rim: '#ff5a1a', glow: '#ff2a0a',
+    plant: { leaf: ['#0a1414', '#1a2a2a', '#3a5a50'], bark: ['#0e0404', '#ffb02a'], key: '#ffb02a', rim: '#ff3a0a' } },
+  { name: 'PALM ATRIUM', kind: 'sun',
+    sky: [[0, '#0a3a4a'], [0.42, '#2a7a8a'], [0.76, '#ffa0b0'], [1, '#ffe0c0']],
+    orb: ['#ffffff', '#ffc0d0', '#ff7ab0'], stars: 0,
+    grid: 0xff7ab0, edge: 0x5affe0, dash: 0xffffff, ground: 0x061a24, road: 0x14304a,
+    mtn: '#2a6a8a', mtnEdge: '#d0fff8', city: '#0e2a3a', win: ['#ff9ad8', '#5affe0'], rim: '#5affe0', glow: '#ff9ab0',
+    plant: { leaf: ['#1a3a10', '#4a7a1a', '#9ac83a'], bark: ['#3a2a2a', '#9a6a5a'], key: '#ffe0c0', rim: '#5affe0' } },
+  { name: 'LANTERN ROW', kind: 'moon', flora: 'pine', orbY: -180, orbS: 0.6, cityH: 1.4,
+    sky: [[0, '#00000a'], [0.5, '#060a2a'], [0.85, '#1a1a5a'], [1, '#4a2a6a']],
+    orb: ['#ffffff', '#ffe8d0', '#d0a08a'], stars: 0.5,
+    grid: 0xff5a3a, edge: 0xffd05a, dash: 0x5ad0ff, ground: 0x02020a, road: 0x0e0e24,
+    mtn: '#141a4a', mtnEdge: '#ff8a6a', city: '#06081e', win: ['#ffd05a', '#ff5a3a', '#5ad0ff'], rim: '#ff8a6a', glow: '#c04a5a',
+    plant: { leaf: ['#041810', '#0a3a24', '#1a6a40'], bark: ['#140a0a', '#4a2a24'], key: '#ffe8d0', rim: '#5ad0ff' } },
+  { name: 'SOLSTICE', kind: 'sun', flora: 'pine', orbY: 10, orbS: 0.85, cityH: 0.6,
+    sky: [[0, '#0a1a3a'], [0.45, '#2a4a7a'], [0.8, '#a0b0c0'], [1, '#ffe8b0']],
+    orb: ['#ffffff', '#fff0b0', '#ffb05a'], stars: 0,
+    grid: 0x5ad0ff, edge: 0xffe8b0, dash: 0xff9ad0, ground: 0x060c1a, road: 0x141e34,
+    mtn: '#3a5a8a', mtnEdge: '#ffe8c0', city: '#0e1a30', win: ['#ffe8b0', '#5ad0ff'], rim: '#ffe8b0', glow: '#ffc07a',
+    plant: { leaf: ['#0a1a14', '#1a3a2a', '#3a6a4a'], bark: ['#1a1418', '#4a3a3a'], key: '#ffe8b0', rim: '#5ad0ff' } },
+  { name: 'BREAKNECK', kind: 'moon', phase: 0.36, orbY: -120, orbS: 0.7,
+    sky: [[0, '#000000'], [0.5, '#0a0010'], [0.85, '#3a0030'], [1, '#8a0040']],
+    orb: ['#ffe0e0', '#ff4a6a', '#a0002a'], stars: 0.6,
+    grid: 0xff0a5a, edge: 0xff0a5a, dash: 0x00f0ff, ground: 0x020002, road: 0x0e0410,
+    mtn: '#1e0018', mtnEdge: '#ff2a7a', city: '#0a0008', win: ['#ff0a5a', '#00f0ff'], rim: '#ff2a7a', glow: '#ff0a5a',
+    plant: { leaf: ['#020e14', '#062a34', '#0e5a6a'], bark: ['#0a0208', '#3a0a2a'], key: '#ffe0e0', rim: '#00f0ff' } },
+  { name: 'HOME STRETCH', kind: 'sun', orbS: 1.2, orbY: -10, cityH: 1,
+    sky: [[0, '#0a1a4a'], [0.4, '#3a5aa0'], [0.74, '#ffa0a0'], [1, '#fff0a0']],
+    orb: ['#ffffff', '#ffe060', '#ff8a3a'], stars: 0.1,
+    grid: 0xffd03a, edge: 0xff71ce, dash: 0x00f0ff, ground: 0x080e24, road: 0x1a2244,
+    mtn: '#2a3a8a', mtnEdge: '#ffe8a0', city: '#101a44', win: ['#ffe060', '#00f0ff', '#ff71ce'], rim: '#ffe8a0', glow: '#ffa06a',
+    plant: { leaf: ['#062a22', '#0f6a4a', '#2fb878'], bark: ['#200a28', '#6a3a5a'], key: '#ffe060', rim: '#00f0ff' } }
 ];
 
 /* ------------------------------ storage ------------------------------ */
@@ -696,7 +857,13 @@ const Music = (() => {
       bq(bq(cow, 'bp', 900, 1.2), 'lp', 4000); amp(cow, 0.0005, 0.03, 0.18, 0.4); drive(cow, 1.5);
       const tamb = mix(metal(0.3, 3.3), hiss(0.3), 0.6); bq(bq(tamb, 'hp', 7000), 'hp', 7000); amp(tamb, 0.002, 0.06, 0.15, 0.3); drive(tamb, 1.2);
       const shaker = bq(bq(hiss(0.12), 'hp', 6000), 'lp', 11000); amp(shaker, 0.012, 0.03); drive(shaker, 1.2);
-      const ride = mix(metal(1.6, 1.9), hiss(1.6), 0.3); bq(bq(ride, 'hp', 4500), 'hp', 4500); mix(ride, amp(sweep(1.6, () => 3150), 0.001, 0.5), 0.15); amp(ride, 0.001, 0.4, 1.1, 0.5); drive(ride, 1.2);
+      // the ride: two of the square clusters ring-modulated, so the partials spread into a wash, over
+      // hiss, with a short clang of three partials for the stick. It had a held 3150 Hz sine for its
+      // bell, and played on every eighth that sine never died away: a whistle under the whole song
+      const ride = metal(1.6, 1.9), m2 = metal(1.6, 2.63); for (let i = 0; i < ride.length; i++) ride[i] *= m2[i];
+      mix(ride, hiss(1.6), 0.5); bq(bq(ride, 'hp', 5000), 'hp', 5000);
+      for (const f of [2380, 3530, 5010]) mix(ride, amp(sweep(0.3, () => f), 0.0005, 0.05), 0.05);
+      amp(ride, 0.001, 0.3, 0.8, 0.35); drive(ride, 1.2);
       const K = { cow: toBuf(cow, 'mu'), chi: toBuf(hit(330, 0.08, 0.12, 0.6, 0.004, 2000), 'mu'), clo: toBuf(hit(215, 0.08, 0.16, 0.5, 0.004, 1600), 'mu'),
         tim: toBuf(mix(hit(520, 0.03, 0.22, 0.9, 0.01, 2500), amp(sweep(0.8, () => 790), 0.0005, 0.12), 0.5), 'mu'), clave: toBuf(hit(2500, 0, 0.025, 0, 0, 0), 'mu'),
         shaker: toBuf(shaker, 'mu'), tamb: toBuf(tamb, 'mu'), rim: toBuf(mix(hit(1700, 0, 0.012, 0.8, 0.004, 1500), amp(sweep(0.1, () => 480), 0.0003, 0.01), 0.6), 'mu'), ride: toBuf(ride, 'mu') };
@@ -810,9 +977,11 @@ const Music = (() => {
       bassR: part('bass'), arpR: arp.none ? null : arp, vampArp: arp, compR: part('comp'), hookR: part('hook'), leadR: part('lead'), soloR: part('solo'), bridgeR: part('bridge'),
       counterR: part('counter'), softR: part('soft'), sparkR: part('sparkle') || { P: Object.assign(patch({ patch: 'bell' }, s.name), { part: 'sparkle' }) } };
   }
-  // Sixty-four songs and three secret ones, each written for one level theme's pool (see pick), so no
-  // two themes share a song. Each has a story first and is built to tell it: its form, its band, its
-  // drums and its room are its own (docs/research.md, pass 14).
+  // A hundred and fourteen songs and three secret ones, each written for one level theme's pool (see
+  // pick), so no two themes share a song. The secret songs sit in the middle, as songs 65 to 67, so the
+  // fifty written for themes 26 to 50 (decision 32) come after them and every older song keeps its
+  // number. Each has a story first and is built to tell it: its form, its band, its drums and its room
+  // are its own (docs/research.md, pass 14).
   const SONGS = [
     { // SUNSET STRIP: the anthem. A minor outrun, a build into a soaring chorus, the last chorus a tone up
       name: 'SUNSET STRIP', level: 0, bpm: 126, story: 'The first run of the night: top down, the whole strip lit up, the coast road opening ahead.',
@@ -1464,11 +1633,490 @@ const Music = (() => {
       arp: { patch: 'pluck', fig: [0, 0, 4, 0, 2, 2, 6, 2, 0, 0, 4, 0, 5, 3, 1, 3] },
       hook: { patch: 'stab', tune: 'G5:1 G5:1 G5:1 G5:1 Bb5:2 -:2 D6:1 D6:1 D6:1 D6:1 Bb5:4 | G5:1 G5:1 G5:1 G5:1 Bb5:2 -:2 F5:1 F5:1 F5:1 F5:1 D5:4 | G5:1 G5:1 G5:1 G5:1 Bb5:2 -:2 D6:1 D6:1 D6:1 D6:1 Bb5:4 | G5:1 G5:1 G5:1 G5:1 Bb5:2 -:2 D6:1 D6:1 D6:1 D6:1 G6:4 | Eb5:1 Eb5:1 Eb5:1 Eb5:1 G5:2 -:2 Bb5:1 Bb5:1 Bb5:1 Bb5:1 G5:4 | Eb5:1 Eb5:1 Eb5:1 Eb5:1 G5:2 -:2 Bb5:1 Bb5:1 Bb5:1 Bb5:1 Eb6:4 | F5:1 F5:1 F5:1 F5:1 A5:2 -:2 C6:1 C6:1 C6:1 C6:1 A5:4 | F5:1 F5:1 F5:1 F5:1 A5:2 -:2 C6:1 C6:1 C6:1 C6:1 F6:4' },
       lead: { patch: 'square', dist: 4, tune: 'G5:6 Bb5:2 Eb6:8 | A5:6 C6:2 F6:8 | G6:6 F6:2 D6:8 | Bb5:12 -:4 | Eb6:6 D6:2 C6:8 | A5:6 D6:2 F#6:8 | G6:8 D6:4 Bb5:4 | G5:12 -:4' }
+    },
+    { // DECO DRIVE: South Beach at sundown. Disco hats, a vibraphone hook over major sevenths, a saxophone in the chorus
+      name: 'DECO DRIVE', level: 25, bpm: 118, story: 'Cruising past the pastel hotels at sundown, neon script flickering on one sign at a time.',
+      form: 'I4 V8 C8 B4 V4 F8', intro: 'drums', kit: 'linn', groove: 'disco', pad: 'strings', room: { hall: 1, echo: 3, pump: 0.45 },
+      chords: { v: 'Amaj7 - G#m7 C#m7 F#m9 - B7sus4 B7', c: 'Amaj7 B G#m7 C#m7 F#m7 B E.C#m7 Bsus4.B' },
+      bass: { patch: 'synth', fig: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, null, 12, 7], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 1, null, 3, null, 2, null, 4, null, 3, null, 1, null] },
+      hook: { patch: 'vibe', tune: 'E5:4 C#5:2 E5:2 G#5:6 A5:2 | C#6:4 G#5:4 E5:8 | D#5:4 F#5:2 G#5:2 B5:6 G#5:2 | C#6:4 B5:4 G#5:8 | A5:4 G#5:2 F#5:2 E5:6 C#5:2 | A5:4 C#6:4 G#5:8 | F#5:4 E5:2 F#5:2 A5:6 B5:2 | D#6:4 B5:4 F#5:4 D#5:4' },
+      lead: { patch: 'sax', tune: 'C#5:4 E5:4 G#5:6 A5:2 | F#5:6 D#5:2 B4:8 | B4:4 D#5:4 F#5:6 G#5:2 | G#5:12 -:4 | A5:4 C#6:4 E6:6 C#6:2 | D#6:6 B5:2 F#5:8 | G#5:4 B5:4 E6:4 C#6:4 | E5:8 D#5:8' },
+      sparkle: { patch: 'chime' }
+    },
+    { // FLAMINGO: a motel pool party. Latin percussion, slap bass, a marimba hook, brass in the chorus and a sax solo
+      name: 'FLAMINGO', level: 25, bpm: 124, story: 'A pink neon flamingo over a motel pool, standing on one leg all night while the party goes on below.',
+      form: 'I4 V8 C8 B4 S4 F8', intro: 'cold', kit: '808', groove: 'latin', pad: 'brass', room: { hall: 0.9, echo: 3, fb: 0.35, pump: 0.45 },
+      chords: { v: 'Dmaj7 F#m7 Gmaj7 Gm6 Dmaj7 Bm7 Em7.A7 Dmaj7', c: 'Gmaj7 A F#m7 Bm7 Em7 A7sus4.A D.Bm Gmaj7.A' },
+      bass: { patch: 'slap', fig: [0, null, 12, null, null, 12, 0, null, 7, null, 12, null, 0, null, 12, null], drive: [0, null, 12, 0, null, 12, 0, 12, 7, null, 12, 0, null, 12, 7, 12] },
+      arp: null,
+      hook: { patch: 'mallet', tune: 'A5:2 F#5:2 A5:2 D6:2 -:2 C#6:2 A5:4 | C#6:2 A5:2 C#6:2 E6:2 -:2 C#6:2 A5:4 | B5:2 G5:2 B5:2 D6:2 -:2 B5:2 F#5:4 | Bb5:2 G5:2 Bb5:2 D6:2 -:2 Bb5:2 E5:4 | A5:2 F#5:2 A5:2 D6:2 -:2 C#6:2 A5:4 | D6:2 B5:2 D6:2 F#6:2 -:2 D6:2 B5:4 | G5:2 E5:2 G5:2 B5:2 -:2 C#6:2 A5:4 | F#5:4 A5:4 D6:8' },
+      lead: { patch: 'brass', tune: 'B5:4 G5:2 B5:2 D6:6 B5:2 | C#6:6 B5:2 A5:8 | A5:4 C#6:4 F#6:6 E6:2 | D6:12 -:4 | E6:4 D6:2 B5:2 G5:6 B5:2 | D6:4 E6:4 C#6:6 A5:2 | A5:4 F#5:4 D6:4 B5:4 | B5:6 A5:2 C#6:8' },
+      solo: { patch: 'sax', tune: 'D6:3 B5:1 A5:2 G5:2 F#5:4 D5:4 | E5:2 C#5:2 E5:2 A5:2 -:2 G#5:1 A5:1 C#6:4 | F#6:4 E6:2 C#6:2 A5:4 F#5:4 | B5:2 D6:2 F#6:2 E6:2 D6:8' }
+    },
+    { // WIREFRAME: a world drawn in vector lines. Electro drums, no pad, an FM bass, a plucked hook in fifths and a square lead
+      name: 'WIREFRAME', level: 26, bpm: 128, story: 'A world drawn in glowing lines on a black screen, the road rendered one frame at a time.',
+      form: 'I4 V8 P4 C8 B4 F8', kit: 'dmx', groove: 'electro', pad: 'none', room: { hall: 0.7, echo: 3, fb: 0.5, pump: 0.4, top: 11500 },
+      chords: { v: 'Em - Gsus2 - Cmaj7 - D6 -', p: 'Am7 Bm7 Cmaj7 D', c: 'Em Cmaj7 G D Em Cmaj7 Am7 B7' },
+      bass: { patch: 'fm', fig: [0, null, null, 0, null, null, 12, null, 0, null, null, 0, null, 7, 12, null], drive: [0, 0, 12, 0, 0, 12, 0, 12, 0, 0, 12, 0, 7, 0, 12, 0] },
+      arp: { patch: 'blip', fig: [0, 2, 4, 2, 0, 2, 4, 2, 1, 3, 5, 3, 1, 3, 5, 3] },
+      hook: { patch: 'pluck', tune: 'E5:2 -:2 B5:2 -:2 G5:2 E5:2 B4:4 | E5:2 -:2 B5:2 -:2 D6:2 B5:2 G5:4 | D5:2 -:2 A5:2 -:2 G5:2 D5:2 A4:4 | D5:2 -:2 A5:2 -:2 D6:2 A5:2 G5:4 | E5:2 -:2 B5:2 -:2 G5:2 E5:2 C5:4 | E5:2 -:2 B5:2 -:2 C6:2 B5:2 G5:4 | F#5:2 -:2 A5:2 -:2 D6:2 A5:2 F#5:4 | F#5:2 -:2 B5:2 -:2 A5:2 F#5:2 D5:4' },
+      lead: { patch: 'square', tune: 'B5:6 G5:2 E5:8 | E5:4 G5:4 B5:6 C6:2 | D6:6 B5:2 G5:8 | A5:4 F#5:4 D5:8 | E5:4 G5:4 B5:4 E6:4 | E6:6 D6:2 C6:4 G5:4 | A5:4 C6:4 E6:6 D6:2 | D#6:8 B5:8' }
+    },
+    { // MAINFRAME: a room-sized computer at work. Motorik drums, a constant sixteenth arpeggio, a chime hook and a vocal lead
+      name: 'MAINFRAME', level: 26, bpm: 112, story: 'A computer the size of a room thinking out loud, tape reels spinning, lights blinking in patterns only it understands.',
+      form: 'I4 V8 C8 B4 H4 F8', intro: 'pad', kit: 'simmons', groove: 'motorik', pad: 'glass', room: { hall: 0.8, echo: 4, fb: 0.5, pump: 0.6 },
+      chords: { v: 'Am - Fmaj7 - Dm7 - Esus4 E', c: 'C G/B Am Em/G F C/E Dm7 Esus4.E', h: 'Fmaj7 G Em Am' },
+      bass: { patch: 'pick', fig: [0, null, 0, null, 12, null, 0, null, 0, null, 0, null, 12, null, 0, 12], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12] },
+      arp: { patch: 'pluck', fig: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1] },
+      hook: { patch: 'chime', tune: 'A5:4 C6:4 E6:4 C6:4 | C6:4 A5:4 E5:8 | A5:4 C6:4 E6:4 C6:4 | C6:4 A5:4 F5:8 | F5:4 A5:4 D6:4 C6:4 | C6:4 A5:4 D5:8 | E5:4 A5:4 B5:4 A5:4 | G#5:4 B5:4 E6:8' },
+      lead: { patch: 'vox', tune: 'E5:4 G5:4 C6:8 | B5:6 A5:2 G5:8 | A5:4 C6:4 E6:6 D6:2 | B5:12 -:4 | A5:4 C6:4 F6:6 E6:2 | E6:6 D6:2 C6:8 | D6:4 F6:4 A6:4 F6:4 | E6:8 G#5:8' },
+      bridge: { patch: 'vibe', tune: 'C6:4 A5:4 E5:8 | D6:4 B5:4 G5:8 | E6:4 B5:4 G5:8 | C6:4 A5:4 E5:8' }
+    },
+    { // HOWL: a horror film's night drive. A pedal under the verse, a music-box chime, an ostinato, a distorted lead
+      name: 'HOWL', level: 27, bpm: 104, story: 'A full moon over the pines, and something running alongside the car just past the reach of the headlights.',
+      form: 'I4 V8 C8 B4 F8 O4', intro: 'pad', lift: 1, kit: '808', groove: 'half', pad: 'dark', room: { hall: 1.4, echo: 3, fb: 0.55, pump: 0.6, top: 9500 },
+      chords: { v: 'Dm - Bb/D - Gm/D - A7 -', c: 'Bb C Dm - Gm Bb A7sus4 A7' },
+      bass: { patch: '808', fig: [0, null, null, null, null, null, 0, null, null, null, 12, null, null, null, 0, null], drive: [0, null, 0, null, 0, null, 0, 12, 0, null, 0, null, 0, null, 12, null] },
+      arp: { patch: 'pluck', fig: [0, null, 1, null, 2, null, 1, null, 0, null, 1, null, 2, null, 1, null] },
+      hook: { patch: 'chime', tune: 'A5:4 F5:4 D5:8 | F5:4 A5:4 D6:8 | Bb5:4 F5:4 D5:8 | D6:4 Bb5:4 F5:8 | G5:4 Bb5:4 D6:8 | D6:4 Bb5:4 G5:8 | A5:4 C#6:4 E6:8 | G5:4 E5:4 C#5:8' },
+      lead: { patch: 'dist', tune: 'D5:4 F5:4 Bb5:8 | C6:6 Bb5:2 G5:8 | A5:4 F5:4 D5:8 | F5:4 A5:4 D6:8 | D6:4 Bb5:4 G5:8 | F5:4 Bb5:4 D6:8 | E6:8 D6:8 | C#6:8 A5:8' }
+    },
+    { // TIMBERLINE: a chase through the forest. Electronic toms on a broken beat, an acid bass, orchestra hits, a synced lead
+      name: 'TIMBERLINE', level: 27, bpm: 140, story: 'Running out of road at the treeline, the forest closing in on both sides and the radio dissolving into static.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'bass', kit: 'simmons', groove: 'break', pad: 'choir', room: { hall: 0.9, echo: 3, fb: 0.45, pump: 0.45 },
+      chords: { v: 'C#m - Amaj7 - F#m7 - G#7sus4 G#7', p: 'A B G#sus4 G#', c: 'C#m E B F#m C#m E F#m7.G#7 G#7' },
+      bass: { patch: 'acid', fig: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 7, 0], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'blip', fig: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 3, 2, 1, 2] },
+      hook: { patch: 'orch', tune: 'C#5:2 -:2 C#5:2 E5:2 -:4 G#5:4 | G#5:2 -:2 E5:2 C#5:2 -:8 | C#5:2 -:2 C#5:2 E5:2 -:4 A5:4 | G#5:2 -:2 E5:2 C#5:2 -:8 | A4:2 -:2 A4:2 C#5:2 -:4 F#5:4 | E5:2 -:2 C#5:2 A4:2 -:8 | G#4:2 -:2 C#5:2 D#5:2 -:4 F#5:4 | G#4:2 -:2 C5:2 D#5:2 -:4 F#5:4' },
+      lead: { patch: 'sync', tune: 'G#5:4 E5:4 C#5:8 | B5:6 G#5:2 E5:8 | D#6:4 B5:4 F#5:8 | A5:4 C#6:4 F#6:8 | E6:4 C#6:4 G#5:8 | G#5:4 B5:4 E6:8 | E6:4 C#6:4 C6:8 | D#6:8 G#5:8' }
+    },
+    { // SWITCHBACK: Italo disco up a mountain road. An octave bass in sixteenths, a plucked hook, a vocal lead, the last chorus a tone up
+      name: 'SWITCHBACK', level: 28, bpm: 126, story: 'Hairpin bends up the mountain at dusk, the valley lights swinging past the windscreen at every turn.',
+      form: 'I4 V8 C8 B4 V4 F8', lift: 2, kit: 'linn', groove: 'four', pad: 'strings', room: { hall: 1.1, echo: 3, fb: 0.4, pump: 0.4, top: 11500 },
+      chords: { v: 'Bm7 Gmaj7 D/F# Em7 Bm7 Gmaj7 Em7 F#7', c: 'Em7 F#m7 Gmaj7 A Em7 F#m7 G.A Bm' },
+      bass: { patch: 'synth', fig: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12] },
+      arp: { patch: 'blip', fig: [0, 2, 4, 2, 0, 2, 4, 2, 1, 3, 5, 3, 1, 3, 5, 3] },
+      hook: { patch: 'pluck', tune: 'F#5:2 D5:2 F#5:2 B5:2 -:2 A5:2 F#5:4 | D6:2 B5:2 D6:2 F#6:2 -:2 D6:2 B5:4 | A5:2 F#5:2 A5:2 D6:2 -:2 A5:2 F#5:4 | G5:2 E5:2 G5:2 B5:2 -:2 D6:2 B5:4 | F#5:2 D5:2 F#5:2 B5:2 -:2 A5:2 F#5:4 | D6:2 B5:2 D6:2 F#6:2 -:2 D6:2 B5:4 | B5:2 G5:2 B5:2 E6:2 -:2 D6:2 B5:4 | A#5:2 F#5:2 A#5:2 C#6:2 -:2 E6:2 C#6:4' },
+      lead: { patch: 'vox', tune: 'B5:4 G5:4 E5:8 | C#6:4 A5:4 F#5:8 | D6:4 B5:4 F#6:8 | E6:12 -:4 | G5:4 B5:4 E6:6 D6:2 | C#6:4 E6:4 A6:6 F#6:2 | G6:4 D6:4 E6:4 C#6:4 | B5:12 -:4' }
+    },
+    { // SUMMIT: the top of the pass. Wide-open chords, a bell hook, a flute in the chorus and a marimba bridge
+      name: 'SUMMIT', level: 28, bpm: 120, story: 'The top of the pass at sunset, the snow gone pink and the whole range laid out below.',
+      form: 'I2 V8 C8 B4 H4 F8', intro: 'pad', kit: 'dmx', groove: 'motorik', pad: 'glass', room: { hall: 1.3, echo: 4, fb: 0.5, pump: 0.6 },
+      chords: { v: 'Eadd9 - B/D# - C#m7 - Asus2 A', c: 'Amaj7 B6 G#m7 C#m7 F#m7 B7sus4 E.B/D# C#m7', h: 'F#m7 G#m7 Amaj7 B' },
+      bass: { patch: 'fm', fig: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, null, 0, null], drive: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, null, 12, 0] },
+      arp: { patch: 'ep', fig: [0, null, 2, null, 4, null, 2, null, 1, null, 3, null, 5, null, 3, null] },
+      hook: { patch: 'bell', tune: 'B5:4 G#5:4 F#5:8 | E5:4 G#5:4 B5:8 | D#6:4 B5:4 F#5:8 | F#5:4 D#5:4 B4:8 | E5:4 G#5:4 C#6:8 | B5:4 G#5:4 E5:8 | B5:4 A5:4 E5:8 | C#6:4 A5:4 E5:8' },
+      lead: { patch: 'flute', tune: 'C#6:6 B5:2 G#5:8 | D#6:6 F#6:2 B5:8 | B5:4 D#6:4 F#6:8 | E6:12 -:4 | A5:4 C#6:4 F#6:6 E6:2 | E6:8 F#6:4 A6:4 | G#6:4 E6:4 F#6:4 D#6:4 | E6:12 -:4' },
+      bridge: { patch: 'mallet', tune: 'A5:2 C#6:2 E6:2 C#6:2 A5:4 F#5:4 | B5:2 D#6:2 F#6:2 D#6:2 B5:4 G#5:4 | C#6:2 E6:2 G#6:2 E6:2 C#6:4 A5:4 | D#6:2 F#6:2 B6:2 F#6:2 D#6:8' }
+    },
+    { // NEON RAIN: cyberpunk noir. Slow 808s, brass pads like an old film score, an electric piano and a saxophone, a synced solo
+      name: 'NEON RAIN', level: 29, bpm: 96, story: 'Rain that tastes of metal, the streets running with reflected signs, a long coat and a longer night.',
+      form: 'I2 V8 C8 B2 S4 F8', intro: 'pad', kit: '808', groove: 'two', pad: 'brass', room: { hall: 1.5, echo: 3, fb: 0.55, pump: 0.7, tape: 3, top: 9000 },
+      chords: { v: 'Fm9 - Dbmaj7 - Bbm7 - C7sus4 C7', c: 'Dbmaj7 Eb Cm7 Fm7 Dbmaj7 Eb Fm7 C7' },
+      bass: { patch: 'pick', fig: [0, null, null, null, 0, null, null, 12, null, null, 0, null, 7, null, null, null], drive: [0, null, 0, 12, null, 12, 0, null, 0, null, 0, 12, null, 12, 7, null] },
+      arp: null,
+      hook: { patch: 'ep', tune: 'C5:4 Eb5:4 G5:6 F5:2 | Ab5:8 -:8 | C5:4 F5:4 Ab5:6 C6:2 | F5:8 -:8 | Db5:4 F5:4 Bb5:6 Ab5:2 | F5:8 -:8 | G5:4 F5:4 C5:8 | E5:4 G5:4 Bb5:8' },
+      lead: { patch: 'sax', tune: 'F5:4 Ab5:4 C6:6 Bb5:2 | Bb5:6 G5:2 Eb5:8 | G5:4 Bb5:2 C6:2 Eb6:8 | C6:12 -:4 | Db6:4 Bb5:4 F5:6 Ab5:2 | G5:4 Bb5:4 Eb6:8 | C6:4 Eb6:4 Ab6:6 F6:2 | E6:8 C6:8' },
+      solo: { patch: 'sync', tune: 'Ab5:2 C6:2 F6:2 Eb6:2 C6:4 Ab5:4 | G5:2 Bb5:2 Eb6:2 F6:2 G6:8 | G6:3 F6:1 Eb6:2 C6:2 Bb5:4 G5:4 | Ab5:2 C6:2 Eb6:2 F6:2 C6:8' }
+    },
+    { // UNDERCITY: under the stacked highways. Electro drums on a heavy kit, a squelching bass, a clavinet riff, a resonant lead
+      name: 'UNDERCITY', level: 29, bpm: 124, story: 'Down where the sun never reaches, under the stacked highways, the market never closes.',
+      form: 'I4 V8 C8 B4 H4 F8', intro: 'drums', kit: 'heavy', groove: 'electro', pad: 'none', room: { hall: 0.6, room: 0.3, echo: 3, fb: 0.4, pump: 0.4 },
+      chords: { v: 'Gm - Abmaj7 - Gm - Eb D7', c: 'Cm7 D7 Gm - Cm7 Eb F D7', h: 'Ebmaj7 F Gm D7' },
+      bass: { patch: 'acid', fig: [0, null, 0, 0, 12, null, 0, null, 0, null, 0, 0, 12, null, 7, null], drive: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 7, 12, 0] },
+      arp: null,
+      hook: { patch: 'clav', tune: 'G4:2 -:1 G4:1 Bb4:2 -:2 D5:2 -:2 C5:2 Bb4:2 | G4:2 -:2 D5:2 -:2 Bb4:4 -:4 | G4:2 -:1 G4:1 C5:2 -:2 Eb5:2 -:2 G5:2 Eb5:2 | Ab4:2 -:2 Eb5:2 -:2 C5:4 -:4 | G4:2 -:1 G4:1 Bb4:2 -:2 D5:2 -:2 C5:2 Bb4:2 | G4:2 -:2 D5:2 -:2 Bb4:4 -:4 | G4:2 -:1 G4:1 Bb4:2 -:2 Eb5:2 -:2 G5:2 Eb5:2 | F#4:2 -:1 F#4:1 A4:2 -:2 D5:2 -:2 C5:2 A4:2' },
+      lead: { patch: 'saw', cut: 2200, q: 8, tune: 'G5:4 Eb5:4 C5:8 | F#5:4 A5:4 D6:6 C6:2 | Bb5:12 -:4 | D6:4 Bb5:4 G5:8 | C6:4 Eb6:4 G6:6 F6:2 | G6:4 Eb6:4 Bb5:8 | A5:4 C6:4 F6:8 | F#6:8 D6:8' },
+      bridge: { patch: 'orch', tune: 'G5:4 Bb5:4 D6:8 | A5:4 C6:4 F6:8 | Bb5:4 D6:4 G6:8 | A5:4 F#5:4 D5:8' }
+    },
+    { // POLAROID: chillwave, slow and hazy. Ninth chords held two bars, an electric piano, a soft square lead, the top rolled off
+      name: 'POLAROID', level: 30, bpm: 86, story: 'An old photograph from a summer that felt endless, the colours faded to peach and mint.',
+      form: 'I2 V8 C8 B2 F8', intro: 'pad', kit: 'dmx', groove: 'two', pad: 'glass', room: { hall: 1.5, echo: 4, fb: 0.55, pump: 0.75, tape: 3, top: 8500 },
+      chords: { v: 'Amaj9 - F#m9 - Dmaj9 - E6 -', c: 'Dmaj7 E C#m7 F#m7 Bm7 E A.F#m D.E' },
+      bass: { patch: 'synth', fig: [0, null, null, null, null, null, null, 12, 0, null, null, null, 7, null, null, null], drive: [0, null, 0, null, 12, null, 0, null, 0, null, 0, null, 12, null, 7, null] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 4, null, 5, null, 4, null, 2, null, 1, null, 3, null] },
+      hook: { patch: 'ep', tune: 'E5:6 C#5:2 B4:8 | C#5:4 E5:4 G#5:8 | A5:6 G#5:2 F#5:8 | C#5:4 E5:4 A5:8 | F#5:6 E5:2 C#5:8 | A4:4 D5:4 E5:8 | B4:6 C#5:2 E5:8 | G#5:12 -:4' },
+      lead: { patch: 'square', cut: 1600, tune: 'F#5:4 A5:4 C#6:8 | B5:6 G#5:2 E5:8 | E5:4 G#5:4 B5:8 | A5:12 -:4 | D6:4 B5:4 F#5:8 | G#5:4 B5:4 E6:8 | C#6:4 E6:4 C#6:4 A5:4 | A5:8 B5:8' }
+    },
+    { // SUNBLEACHED: a warped summer cassette. Tambourine and shaker, an FM bass, a marimba hook, a flute, tape driven hard
+      name: 'SUNBLEACHED', level: 30, bpm: 98, story: 'A cassette left on the dashboard all July, warped just enough that every song on it wobbles a little.',
+      form: 'I2 V8 C8 B2 F8 O4', intro: 'drums', kit: 'linn', groove: 'tamb', pad: 'choir', room: { hall: 1.2, echo: 3, fb: 0.5, pump: 0.65, tape: 4, top: 9000 },
+      chords: { v: 'Dmaj7 G6 Dmaj7 G6 Bm7 Em7 Gmaj7 A7sus4', c: 'Gmaj7 A Bm7 D/F# Gmaj7 A Bm7.A G' },
+      bass: { patch: 'fm', fig: [0, null, null, 12, null, null, 0, null, 0, null, 12, null, 0, null, null, null], drive: [0, null, 12, null, 0, 12, null, 12, 0, null, 12, null, 0, 12, null, 12] },
+      arp: { patch: 'pluck', fig: [0, null, null, 2, null, null, 4, null, 1, null, null, 3, null, null, 5, null] },
+      hook: { patch: 'mallet', tune: 'A5:2 F#5:2 A5:2 C#6:2 A5:4 F#5:4 | B5:2 G5:2 B5:2 D6:2 E6:4 D6:4 | A5:2 F#5:2 A5:2 C#6:2 D6:4 A5:4 | G5:2 E5:2 G5:2 B5:2 D6:8 | F#5:2 D5:2 F#5:2 A5:2 B5:4 F#5:4 | G5:2 E5:2 G5:2 B5:2 E6:4 B5:4 | B5:2 G5:2 B5:2 D6:2 F#6:4 D6:4 | E6:4 D6:4 A5:8' },
+      lead: { patch: 'flute', tune: 'D6:4 B5:4 F#6:8 | E6:6 C#6:2 A5:8 | F#6:4 D6:4 B5:8 | A5:12 -:4 | B5:4 D6:4 G6:6 F#6:2 | E6:4 C#6:4 A6:8 | F#6:4 D6:4 E6:4 C#6:4 | D6:4 B5:4 G5:8' }
+    },
+    { // INSERT COIN: the arcade's last quarter. Straight in on a square-wave hook, a sixteenth arpeggio, no pad, everything bright
+      name: 'INSERT COIN', level: 31, bpm: 140, story: 'The last quarter in your pocket, and your name one place off the top of the high score table.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'cold', kit: 'dmx', groove: 'four', pad: 'none', room: { hall: 0.6, room: 0.3, echo: 2, fb: 0.35, pump: 0.4, top: 12000 },
+      chords: { v: 'Cm - Ab Bb Cm - Fm7 G', p: 'Ab - Bb G7', c: 'Ab Bb Gm7 Cm Ab Bb Cm G7' },
+      bass: { patch: 'synth', fig: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0] },
+      arp: { patch: 'blip', fig: [0, 2, 4, 6, 4, 2, 0, 2, 1, 3, 5, 3, 1, 3, 5, 3] },
+      hook: { patch: 'blip', tune: 'C6:2 Eb6:2 G6:2 Eb6:2 C6:2 G5:2 C6:4 | Eb6:2 D6:2 C6:2 D6:2 Eb6:4 G5:4 | Ab5:2 C6:2 Eb6:2 C6:2 Ab5:2 Eb5:2 Ab5:4 | Bb5:2 D6:2 F6:2 D6:2 Bb5:2 F5:2 Bb5:4 | C6:2 Eb6:2 G6:2 Eb6:2 C6:2 G5:2 C6:4 | Eb6:2 D6:2 C6:2 Bb5:2 G5:4 -:4 | F5:2 Ab5:2 C6:2 Eb6:2 F6:4 C6:4 | B5:2 D6:2 G6:2 D6:2 B5:4 G5:4' },
+      lead: { patch: 'square', tune: 'C6:4 Eb6:4 Ab6:6 G6:2 | F6:4 D6:4 Bb5:8 | D6:4 Bb5:4 G5:6 F5:2 | G5:12 -:4 | Ab5:4 C6:4 Eb6:6 F6:2 | D6:4 F6:4 Bb6:8 | G6:4 Eb6:4 C6:8 | B5:8 D6:4 F6:4' }
+    },
+    { // EXTRA LIFE: a happy electro romp. Busy hats, slap bass, stabbed chords, a plucked hook, a triangle lead and a saw solo
+      name: 'EXTRA LIFE', level: 31, bpm: 132, story: 'A one-up chiming at the last second, and the game going on a little longer than it had any right to.',
+      form: 'I4 V8 C8 B4 S4 F8 O4', kit: '808', groove: 'electro', pad: 'saw', room: { hall: 0.8, echo: 3, fb: 0.4, pump: 0.45, top: 12000 },
+      chords: { v: 'Fmaj7 Am7 Bbmaj7 C Fmaj7 Am7 Gm7 C7', c: 'Bb C Am7 Dm Gm7 C7 Fsus4.F -' },
+      bass: { patch: 'slap', fig: [0, null, 12, null, 0, 12, null, 12, 0, null, 12, null, 0, 12, 7, null], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'blip', fig: [0, null, 2, 4, null, 2, 4, null, 1, null, 3, 5, null, 3, 5, null] },
+      comp: { patch: 'stab', pat: 'x..x..x...x..x..' },
+      hook: { patch: 'pluck', tune: 'A5:2 C6:2 F6:2 E6:2 C6:4 A5:4 | G5:2 A5:2 C6:2 E6:2 G6:4 E6:4 | F5:2 A5:2 D6:2 F6:2 A6:4 F6:4 | E6:2 D6:2 C6:2 D6:2 E6:4 G5:4 | A5:2 C6:2 F6:2 E6:2 C6:4 A5:4 | G5:2 A5:2 C6:2 E6:2 G6:4 E6:4 | Bb5:2 D6:2 G6:2 F6:2 D6:4 Bb5:4 | G5:2 Bb5:2 C6:2 E6:2 G6:8' },
+      lead: { patch: 'tri', tune: 'D6:4 F6:4 Bb6:6 A6:2 | G6:6 E6:2 C6:8 | E6:4 C6:4 A5:8 | F6:12 -:4 | D6:4 Bb5:4 G5:6 A5:2 | Bb5:4 C6:4 E6:8 | Bb5:4 C6:4 A5:8 | F5:12 -:4' },
+      solo: { patch: 'saw', tune: 'F6:2 D6:2 Bb5:2 D6:2 F6:4 Bb6:4 | G6:2 E6:2 C6:2 E6:2 G6:2 A6:2 G6:4 | E6:2 C6:2 A5:2 C6:2 E6:2 G6:2 E6:4 | F6:2 A6:2 F6:2 D6:2 A5:8' }
+    },
+    { // NOMAD: across the dunes by starlight. Half-time 808s, a choir, a reese bass, a marimba hook with a phrygian turn, a vocal lead
+      name: 'NOMAD', level: 32, bpm: 110, story: 'Following the stars across the dunes, the car one small light moving over a sea of sand.',
+      form: 'I4 V8 C8 B4 F8', intro: 'pad', kit: '808', groove: 'half', pad: 'choir', room: { hall: 1.6, echo: 3, fb: 0.55, pump: 0.6, top: 10000 },
+      chords: { v: 'Em - Fmaj7 - Em - G F', c: 'Am Fmaj7 G Em Am Fmaj7 Esus4 E' },
+      bass: { patch: 'reese', fig: [0, null, null, null, null, null, 12, null, 0, null, null, null, 7, null, null, null], drive: [0, null, 0, null, 12, null, 0, null, 0, null, 0, null, 7, null, 12, null] },
+      arp: { patch: 'pluck', fig: [0, null, 1, 2, null, 1, 0, null, 0, null, 1, 2, null, 4, 2, null] },
+      hook: { patch: 'mallet', tune: 'E5:2 F5:1 E5:1 D5:2 E5:2 G5:4 B5:4 | B5:2 C6:1 B5:1 A5:2 G5:2 E5:8 | F5:2 G5:1 F5:1 E5:2 F5:2 A5:4 C6:4 | C6:2 D6:1 C6:1 A5:2 G5:2 E5:8 | E5:2 F5:1 E5:1 D5:2 E5:2 G5:4 B5:4 | B5:2 C6:1 B5:1 A5:2 G5:2 E5:8 | D5:2 E5:1 D5:1 B4:2 D5:2 G5:8 | C5:2 D5:1 C5:1 A4:2 C5:2 F5:8' },
+      lead: { patch: 'vox', tune: 'E5:4 A5:4 C6:8 | C6:6 A5:2 E5:8 | D6:4 B5:4 G5:8 | B5:12 -:4 | A5:4 C6:4 E6:6 D6:2 | F6:6 E6:2 C6:8 | B5:4 A5:4 E5:8 | G#5:12 -:4' }
+    },
+    { // SCARAB: an old desert story. Electronic toms, an FM bass, orchestra hits on a harmonic minor riff, a wailing lead and a synced solo
+      name: 'SCARAB', level: 32, bpm: 122, story: 'A beetle rolling its sun across the sand all night, the oldest story the desert tells.',
+      form: 'I4 V8 C8 B4 S4 F8', intro: 'drums', kit: 'simmons', groove: 'tom', pad: 'strings', room: { hall: 1.3, echo: 3, fb: 0.5, pump: 0.5 },
+      chords: { v: 'Dm Ebmaj7 Dm Ebmaj7 Gm6 - A7sus4 A7', c: 'Gm Dm Bb A Gm Dm Ebmaj7 A7' },
+      bass: { patch: 'fm', fig: [0, null, 0, null, 7, null, 0, null, 0, null, 0, null, 7, null, 12, null], drive: [0, 0, 12, 0, 0, 7, 0, 0, 12, 0, 0, 7, 0, 12, 7, 12] },
+      arp: null,
+      hook: { patch: 'orch', tune: 'D5:2 -:2 F5:2 -:2 A5:4 -:4 | D5:2 -:2 G5:2 -:2 Bb5:4 -:4 | F5:2 -:2 A5:2 -:2 D6:4 -:4 | G5:2 -:2 Bb5:2 -:2 Eb6:4 -:4 | G5:2 -:2 Bb5:2 -:2 E5:4 -:4 | D5:2 -:2 G5:2 -:2 Bb5:4 -:4 | A4:2 -:2 D5:2 -:2 E5:4 -:4 | C#5:2 -:2 E5:2 -:2 G5:4 A5:4' },
+      lead: { patch: 'wail', tune: 'D6:6 Bb5:2 G5:8 | A5:4 F5:4 D5:8 | F5:4 Bb5:4 D6:8 | C#6:12 -:4 | Bb5:4 D6:4 G6:6 F6:2 | F6:4 D6:4 A5:8 | G5:4 Bb5:4 Eb6:8 | E6:8 C#6:8' },
+      solo: { patch: 'sync', tune: 'G5:2 A5:1 Bb5:1 D6:2 Bb5:2 G5:4 D5:4 | F5:2 E5:1 F5:1 A5:2 F5:2 D5:8 | Bb5:2 C6:1 D6:1 F6:2 D6:2 Bb5:8 | A5:2 Bb5:1 A5:1 E5:2 G5:2 C#5:8' }
+    },
+    { // LIFTOFF: spacesynth. A galloping octave bass, a bell hook, a vocoder-like lead, a build that lifts the last chorus a tone
+      name: 'LIFTOFF', level: 33, bpm: 136, story: 'Engines lighting under the launch tower, the ground shaking and the sky opening up overhead.',
+      form: 'I4 V8 P4 C8 B4 F8', lift: 2, kit: 'linn', groove: 'four', pad: 'saw', room: { hall: 1, echo: 3, fb: 0.45, pump: 0.4, top: 12000 },
+      chords: { v: 'Am Fmaj7 Dm7 Esus4 Am Fmaj7 G6 E7', p: 'F G Esus4 E', c: 'Dm7 G Cmaj7 Fmaj7 Dm7 E7 Am.G Fmaj7.E' },
+      bass: { patch: 'synth', fig: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'blip', fig: [0, 1, 2, 4, 2, 1, 0, 1, 2, 4, 5, 4, 2, 1, 2, 4] },
+      hook: { patch: 'bell', tune: 'E6:4 C6:4 A5:8 | A5:4 C6:4 E6:8 | F6:4 D6:4 A5:8 | B5:4 A5:4 E5:8 | C6:4 E6:4 A6:8 | F6:4 E6:4 C6:8 | D6:4 B5:4 G5:8 | G#5:4 B5:4 D6:4 E6:4' },
+      lead: { patch: 'vox', tune: 'F5:4 A5:4 D6:6 C6:2 | B5:6 G5:2 D6:8 | E6:4 G6:4 B6:6 G6:2 | A6:12 -:4 | F6:4 D6:4 A5:6 C6:2 | B5:4 G#5:4 E5:8 | C6:4 E6:4 D6:4 B5:4 | C6:8 B5:8' }
+    },
+    { // DOCKING BAY: a slow approach to a space station. A ride cymbal, strings, an electric piano, a synced lead, a vibraphone bridge
+      name: 'DOCKING BAY', level: 33, bpm: 118, story: 'Sliding into the docking bay of a station that turns slowly over a blue planet.',
+      form: 'I2 V8 C8 B4 H4 F8', intro: 'pad', kit: '808', groove: 'ride', pad: 'strings', room: { hall: 1.4, echo: 4, fb: 0.5, pump: 0.6 },
+      chords: { v: 'Bbmaj7 - Dm7 - Ebmaj7 - Cm7 F', c: 'Ebmaj7 F/Eb Dm7 Gm7 Cm7 F Bbmaj7 F', h: 'Gm7 Ebmaj7 Cm7 F7sus4' },
+      bass: { patch: 'fm', fig: [0, null, null, 12, null, null, 0, null, null, 12, null, null, 0, null, 12, null], drive: [0, null, 12, null, 0, null, 12, 0, 0, null, 12, null, 0, null, 12, 0] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 4, null, 6, null, 5, null, 4, null, 2, null, 1, null] },
+      hook: { patch: 'ep', tune: 'F5:6 D5:2 A5:8 | Bb5:4 A5:4 F5:8 | A5:6 F5:2 C6:8 | D6:4 C6:4 A5:8 | G5:6 Eb5:2 Bb5:8 | D6:4 Bb5:4 G5:8 | G5:4 Eb5:4 C5:8 | A5:4 C6:4 F5:8' },
+      lead: { patch: 'sync', tune: 'Bb5:4 G5:4 D6:8 | C6:6 A5:2 F5:8 | A5:4 C6:4 F6:8 | D6:12 -:4 | Eb6:4 C6:4 G5:6 Bb5:2 | F5:4 A5:4 C6:8 | G6:6 F6:2 D6:8 | C6:12 -:4' },
+      bridge: { patch: 'vibe', tune: 'D6:4 Bb5:4 F5:8 | D6:4 Bb5:4 G5:8 | Eb6:4 C6:4 G5:8 | Eb6:4 C6:4 Bb5:8' }
+    },
+    { // NEON MOTEL: a roadside noir. A shuffle on the 808, an organ, slap bass, a vibraphone hook, a saxophone and a brass solo over jazz changes
+      name: 'NEON MOTEL', level: 34, bpm: 92, story: 'A buzzing sign, an empty lot and one light on in the office, and you decide not to stop.',
+      form: 'I2 V8 C8 B2 S4 F8', intro: 'bass', kit: '808', groove: 'shuffle', pad: 'organ', room: { hall: 1.4, echo: 3, fb: 0.5, pump: 0.7, tape: 3, top: 9500 },
+      chords: { v: 'Em9 - Am9 - Em9 - Cmaj7 B7', c: 'Am7 D7 Gmaj7 Cmaj7 F#m7b5 B7 Em7 -' },
+      bass: { patch: 'slap', fig: [0, null, null, 12, null, null, 0, null, 0, null, 12, null, null, 12, 0, null], drive: [0, null, 12, 0, null, 12, 0, null, 0, null, 12, 0, null, 12, 0, 12] },
+      arp: null,
+      hook: { patch: 'vibe', tune: 'B5:6 G5:2 F#5:8 | E5:4 G5:4 B5:8 | C6:6 A5:2 B5:8 | G5:4 E5:4 A5:8 | D6:6 B5:2 G5:8 | F#5:4 E5:4 B4:8 | E5:4 G5:4 B5:8 | A5:4 F#5:4 D#5:8' },
+      lead: { patch: 'sax', tune: 'C6:4 A5:4 E5:6 G5:2 | F#5:6 A5:2 C6:8 | B5:4 D6:4 F#6:8 | E6:12 -:4 | C6:4 A5:4 F#5:6 E5:2 | D#5:4 F#5:4 A5:8 | G5:12 -:4 | B5:4 G5:4 E5:8' },
+      solo: { patch: 'brass', tune: 'E5:2 G5:2 A5:2 C6:2 E6:4 C6:4 | D6:2 C6:2 A5:2 F#5:2 D5:8 | B5:2 D6:2 F#6:2 E6:2 D6:4 B5:4 | C6:2 B5:2 G5:2 E5:2 G5:8' }
+    },
+    { // LAST EXIT: the last gas station for a hundred miles. Straight in on a stabbed phrygian riff, an 808, a wailing lead, a bell bridge
+      name: 'LAST EXIT', level: 34, bpm: 116, story: 'The last gas for a hundred miles, a payphone ringing, and nobody on the line when you answer.',
+      form: 'I4 V8 C8 B4 H4 F8', intro: 'cold', kit: 'dmx', groove: 'two', pad: 'dark', room: { hall: 1.2, echo: 3, fb: 0.6, pump: 0.55, top: 9500 },
+      chords: { v: 'Am - Bb - Am - Dm E7', c: 'Dm7 F G Am Dm7 Bb E7 -', h: 'F Dm E Am' },
+      bass: { patch: '808', fig: [0, null, null, null, 0, null, null, null, 0, null, null, 12, null, null, 0, null], drive: [0, null, 0, null, 12, null, 0, null, 0, null, 0, null, 12, null, 7, null] },
+      arp: { patch: 'pluck', fig: [0, null, 1, null, 2, null, 1, null, 0, null, 1, null, 2, null, 4, null] },
+      hook: { patch: 'stab', tune: 'A4:2 -:2 C5:2 -:2 E5:2 -:2 C5:4 | A4:2 -:2 E5:2 -:2 A5:4 -:4 | Bb4:2 -:2 D5:2 -:2 F5:2 -:2 D5:4 | Bb4:2 -:2 F5:2 -:2 Bb5:4 -:4 | A4:2 -:2 C5:2 -:2 E5:2 -:2 C5:4 | A4:2 -:2 E5:2 -:2 A5:4 -:4 | A4:2 -:2 D5:2 -:2 F5:2 -:2 D5:4 | B4:2 -:2 E5:2 -:2 G#5:4 -:4' },
+      lead: { patch: 'wail', tune: 'A5:4 F5:4 D5:8 | C6:6 A5:2 F5:8 | B5:4 D6:4 G6:8 | E6:12 -:4 | F6:4 D6:4 C6:6 A5:2 | Bb5:4 D6:4 F6:8 | E6:4 D6:4 B5:8 | G#5:12 -:4' },
+      bridge: { patch: 'bell', tune: 'A5:4 C6:4 F6:8 | F6:4 D6:4 A5:8 | G#5:4 B5:4 E6:8 | E6:4 C6:4 A5:8' }
+    },
+    { // CANOPY: a rainforest road at night. Latin percussion on a LinnDrum, a picked bass, pizzicato strings for the hook, a triangle lead
+      name: 'CANOPY', level: 35, bpm: 108, story: 'Headlights in a tunnel of leaves, the air thick and loud with frogs, the last storm still dripping off everything.',
+      form: 'I4 V8 C8 B4 F8 O4', intro: 'drums', kit: 'linn', groove: 'latin', pad: 'glass', room: { hall: 1.2, echo: 3, fb: 0.5, pump: 0.6, top: 10500 },
+      chords: { v: 'Gmaj7 Am7 Bm7 Am7 Gmaj7 Am7 Cmaj7 D7', c: 'Cmaj7 D Bm7 Em7 Am7 Bm7 Cmaj7 D7' },
+      bass: { patch: 'pick', fig: [0, null, null, 12, null, null, 7, null, 0, null, null, 12, null, null, 7, null], drive: [0, null, 0, 12, null, 12, 7, null, 0, null, 0, 12, null, 12, 7, null] },
+      arp: null,
+      hook: { patch: 'pizz', tune: 'B5:2 D6:2 B5:2 G5:2 F#5:4 D5:4 | C6:2 E6:2 C6:2 A5:2 G5:4 E5:4 | D6:2 F#6:2 D6:2 B5:2 A5:4 F#5:4 | C6:2 E6:2 C6:2 A5:2 E5:8 | B5:2 D6:2 B5:2 G5:2 F#5:4 D5:4 | C6:2 E6:2 C6:2 A5:2 G5:4 E5:4 | E6:2 G6:2 E6:2 C6:2 B5:4 G5:4 | D6:2 F#6:2 A6:2 F#6:2 C6:8' },
+      lead: { patch: 'tri', tune: 'E6:6 D6:2 B5:8 | A5:4 D6:4 F#6:8 | F#6:4 D6:4 A5:8 | G6:12 -:4 | E6:4 C6:4 A5:6 B5:2 | A5:4 F#5:4 D6:8 | B5:4 D6:4 E6:4 G6:4 | A6:8 F#6:8' }
+    },
+    { // MONSOON: the rain arriving all at once. Tom-led drums, a dark pad, a reese bass, orchestra hits and a brass lead
+      name: 'MONSOON', level: 35, bpm: 128, story: 'The rain arrives all at once, drumming on the roof so hard you can no longer hear the engine.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'drums', kit: 'simmons', groove: 'tom', pad: 'dark', room: { hall: 1.1, echo: 3, fb: 0.45, pump: 0.45 },
+      chords: { v: 'F#m - D - E - C#7 -', p: 'D E F#m E', c: 'D E C#m F#m Bm E C#7 -' },
+      bass: { patch: 'reese', fig: [0, null, 0, 0, null, 0, 12, null, 0, null, 0, 0, null, 0, 7, null], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 0, 12, 0] },
+      arp: { patch: 'blip', fig: [0, 2, 1, 2, 0, 2, 1, 2, 0, 2, 1, 2, 4, 2, 1, 2] },
+      hook: { patch: 'orch', tune: 'F#5:2 -:2 F#5:2 A5:2 -:4 C#6:4 | C#6:2 -:2 A5:2 F#5:2 -:8 | F#5:2 -:2 F#5:2 A5:2 -:4 D6:4 | D6:2 -:2 A5:2 F#5:2 -:8 | E5:2 -:2 E5:2 G#5:2 -:4 B5:4 | B5:2 -:2 G#5:2 E5:2 -:8 | C#5:2 -:2 C#5:2 F5:2 -:4 G#5:4 | B5:2 -:2 G#5:2 F5:2 -:8' },
+      lead: { patch: 'brass', tune: 'F#5:4 A5:4 D6:8 | E6:6 B5:2 G#5:8 | G#5:4 C#6:4 E6:8 | F#6:12 -:4 | D6:4 F#6:4 B6:6 A6:2 | G#6:6 E6:2 B5:8 | F6:4 G#6:4 C#6:8 | B5:12 -:4' }
+    },
+    { // PARKED: a power ballad above the city. A falling bass line, an electric piano, a saw lead, a bell answering, the last chorus a tone up
+      name: 'PARKED', level: 36, bpm: 84, story: 'Parked above the city with the engine off, the whole grid of lights below, and neither of you saying a word.',
+      form: 'I2 V8 C8 B2 F8', intro: 'pad', lift: 2, kit: 'linn', groove: 'two', pad: 'strings', room: { hall: 1.6, echo: 4, fb: 0.5, pump: 0.75, top: 10000 },
+      chords: { v: 'Ebmaj7 Bb/D Cm7 Gm/Bb Abmaj7 Eb/G Fm7 Bbsus4', c: 'Abmaj7 Bb Gm7 Cm7 Fm7 Bb Eb.Cm7 Ab.Bb' },
+      bass: { patch: 'synth', fig: [0, null, null, null, null, null, null, null, 0, null, null, null, 12, null, null, null], drive: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, null, 0, null] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 4, null, 2, null, 1, null, 3, null, 4, null, 2, null] },
+      hook: { patch: 'ep', tune: 'G5:6 F5:2 D5:8 | F5:4 D5:4 Bb4:8 | Eb5:6 D5:2 C5:8 | D5:4 Bb4:4 G4:8 | C5:6 Bb4:2 Ab4:8 | Bb4:4 G4:4 Eb5:8 | Ab5:4 F5:4 C5:8 | Bb4:4 Eb5:4 F5:8' },
+      lead: { patch: 'saw', cut: 2000, tune: 'C6:4 Eb6:4 G6:8 | F6:6 D6:2 Bb5:8 | Bb5:4 D6:4 F6:8 | Eb6:12 -:4 | Ab5:4 C6:4 F6:6 Eb6:2 | D6:4 F6:4 Bb6:8 | G6:4 Eb6:4 G6:4 Eb6:4 | C6:8 D6:8' },
+      counter: { patch: 'bell', tune: '-:8 Eb6:4 C6:4 | D6:8 -:8 | -:8 Bb5:4 D6:4 | G6:8 -:8 | -:8 C6:4 Ab5:4 | F6:8 -:8 | -:8 Eb6:4 G6:4 | Eb6:8 F6:8' }
+    },
+    { // SLOWDANCE: a dance on the gravel. Half-time 808s, a choir pad, an FM bass, a bell hook and a vocal lead
+      name: 'SLOWDANCE', level: 36, bpm: 96, story: 'A song comes on the car radio that makes you both get out and dance on the gravel.',
+      form: 'I2 V8 C8 B2 F8 O4', intro: 'pad', kit: '808', groove: 'half', pad: 'choir', room: { hall: 1.5, echo: 4, fb: 0.5, pump: 0.7, top: 9500 },
+      chords: { v: 'Dmaj7 - Bm7 - Gmaj7 - Em7 A7', c: 'Gmaj7 A/G F#m7 Bm7 Em7 A Dmaj7 -' },
+      bass: { patch: 'fm', fig: [0, null, null, null, null, null, 12, null, 0, null, null, null, null, null, 12, null], drive: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, null, 0, 12] },
+      arp: { patch: 'ep', fig: [0, null, null, 2, null, null, 4, null, null, 2, null, null, 1, null, 3, null] },
+      hook: { patch: 'bell', tune: 'F#5:4 A5:4 C#6:8 | A5:4 F#5:4 D5:8 | D5:4 F#5:4 B5:8 | A5:4 F#5:4 D5:8 | B4:4 D5:4 G5:8 | F#5:4 D5:4 B4:8 | G5:4 E5:4 B4:8 | C#5:4 E5:4 G5:8' },
+      lead: { patch: 'vox', tune: 'B5:6 A5:2 F#5:8 | E5:4 A5:4 C#6:8 | C#6:6 E6:2 A5:8 | D6:12 -:4 | E6:4 G6:4 B6:6 A6:2 | A6:6 E6:2 C#6:8 | D6:4 F#6:4 A6:8 | F#6:12 -:4' }
+    },
+    { // SUPERNOVA: the biggest thing in the sky. Heavy drums, a choir, a reese bass, orchestra hits, a saw lead, a bell over the last chorus
+      name: 'SUPERNOVA', level: 37, bpm: 132, story: 'A star dying in the biggest light the sky has seen in a thousand years, and you driving straight toward it.',
+      form: 'I4 V8 P4 C8 B4 F8', lift: 2, kit: 'heavy', groove: 'four', pad: 'choir', room: { hall: 1.2, echo: 3, fb: 0.45, pump: 0.4 },
+      chords: { v: 'Bm - Gmaj7 - Em9 - F#sus4 F#', p: 'G A Bm F#', c: 'G D A Bm Em G F#sus4 F#' },
+      bass: { patch: 'reese', fig: [0, null, 0, null, 12, null, 0, 7, 0, null, 0, null, 12, null, 0, 7], drive: [0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 0, 0, 12, 7] },
+      arp: { patch: 'blip', fig: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 5, 4, 3, 2] },
+      hook: { patch: 'orch', tune: 'B4:2 -:2 D5:2 -:2 F#5:4 -:4 | F#5:2 -:2 D5:2 -:2 B4:4 -:4 | B4:2 -:2 D5:2 -:2 G5:4 -:4 | F#5:2 -:2 D5:2 -:2 B4:4 -:4 | B4:2 -:2 E5:2 -:2 G5:4 -:4 | F#5:2 -:2 E5:2 -:2 B4:4 -:4 | C#5:2 -:2 F#5:2 -:2 B5:4 -:4 | A#5:2 -:2 F#5:2 -:2 C#5:4 -:4' },
+      lead: { patch: 'saw', tune: 'D6:4 B5:4 G5:8 | F#6:6 D6:2 A5:8 | E6:4 C#6:4 A5:8 | B5:12 -:4 | G5:4 B5:4 E6:6 F#6:2 | G6:4 D6:4 B5:8 | C#6:4 B5:4 F#5:8 | A#5:12 -:4' },
+      counter: { patch: 'bell', tune: '-:8 B5:4 D6:4 | F#6:8 -:8 | -:8 E6:4 C#6:4 | D6:8 -:8 | -:8 G6:4 E6:4 | D6:8 -:8 | -:8 C#6:4 F#6:4 | C#6:8 -:8' }
+    },
+    { // STARDUST: after the blast. A drum machine kept low, an organ, a vibraphone over a mallet arpeggio, a flute, a chime bridge
+      name: 'STARDUST', level: 37, bpm: 100, story: 'What is left after the blast, drifting and glittering, slowly gathering into something new.',
+      form: 'I2 V8 C8 B4 H4 F8', intro: 'pad', kit: 'dmx', groove: 'two', pad: 'organ', room: { hall: 1.6, echo: 4, fb: 0.55, pump: 0.7, top: 10000 },
+      chords: { v: 'Abmaj7 - Cm7 - Fm9 - Dbmaj7 Eb', c: 'Dbmaj7 Ebsus4 Cm7 Fm7 Bbm7 Eb Ab -', h: 'Fm7 Ebsus4 Dbmaj7 Eb' },
+      bass: { patch: 'synth', fig: [0, null, null, null, 12, null, null, null, 0, null, null, 7, null, null, 12, null], drive: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 7, 12, null] },
+      arp: { patch: 'mallet', fig: [0, null, 2, null, 4, null, 6, null, 4, null, 2, null, 1, null, 3, null] },
+      hook: { patch: 'vibe', tune: 'C6:6 Bb5:2 G5:8 | Eb5:4 Ab5:4 C6:8 | Bb5:6 G5:2 Eb5:8 | G5:4 Eb5:4 C5:8 | Ab5:6 G5:2 C6:8 | Eb6:4 C6:4 G5:8 | F5:4 Ab5:4 C6:8 | Bb5:4 G5:4 Eb5:8' },
+      lead: { patch: 'flute', tune: 'F5:4 Ab5:4 C6:8 | Bb5:6 Ab5:2 Eb5:8 | G5:4 C6:4 Eb6:8 | F6:12 -:4 | Db6:4 F6:4 Ab6:6 F6:2 | G6:6 Eb6:2 Bb5:8 | C6:4 Eb6:4 Ab6:8 | Eb6:4 C6:4 Ab5:8' },
+      bridge: { patch: 'chime', tune: 'C6:4 Ab5:4 F5:8 | Bb5:4 Ab5:4 Eb5:8 | C6:4 Ab5:4 F5:8 | Bb5:4 G5:4 Eb5:8' }
+    },
+    { // QUARTER MILE: a drag race. Rock drums on the heavy kit, a picked bass hammering eighths, orchestra hits, a distorted lead, a wailing solo
+      name: 'QUARTER MILE', level: 38, bpm: 146, story: 'Two cars on the line, the lights counting down, and a quarter mile of nothing but noise.',
+      form: 'I4 V8 C8 B4 S8 F8', intro: 'cold', kit: 'heavy', groove: 'heavy', pad: 'none', room: { hall: 0.7, room: 0.3, echo: 3, fb: 0.35, pump: 0.4 },
+      chords: { v: 'Em G D A Em G C B7', c: 'C D Em G C D B7sus4 B7', s: 'Em C D B7' },
+      bass: { patch: 'pick', fig: [0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 12, 0, 7, 0], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0] },
+      arp: null,
+      hook: { patch: 'orch', tune: 'E5:2 -:2 G5:2 E5:2 B5:4 -:4 | D5:2 -:2 G5:2 D5:2 B5:4 -:4 | D5:2 -:2 F#5:2 D5:2 A5:4 -:4 | C#5:2 -:2 E5:2 C#5:2 A5:4 -:4 | E5:2 -:2 G5:2 E5:2 B5:4 -:4 | D5:2 -:2 G5:2 D5:2 B5:4 -:4 | C5:2 -:2 E5:2 C5:2 G5:4 -:4 | B4:2 -:2 D#5:2 F#5:2 A5:4 -:4' },
+      lead: { patch: 'dist', tune: 'E5:4 G5:4 C6:8 | F#5:4 A5:4 D6:8 | E6:6 D6:2 B5:8 | D6:12 -:4 | C6:4 E6:4 G6:6 E6:2 | F#6:4 D6:4 A5:8 | E6:4 F#6:4 B5:8 | D#6:12 -:4' },
+      solo: { patch: 'wail', tune: 'E6:2 D6:1 B5:1 G5:2 B5:2 E6:4 G6:4 | G6:2 E6:1 C6:1 G5:2 C6:2 E6:8 | F#6:2 E6:1 D6:1 A5:2 D6:2 F#6:8 | D#6:2 E6:1 D#6:1 B5:2 F#5:2 A5:8' }
+    },
+    { // BURNOUT: smoke before the start. Half-time 808s, a squelching bass, a clavinet riff in B flat minor, a wailing lead, stabs in the bridge
+      name: 'BURNOUT', level: 38, bpm: 120, story: 'Smoke pouring off the back tyres before the start, and the whole crowd lost in it.',
+      form: 'I4 V8 C8 B4 H4 F8', intro: 'bass', kit: '808', groove: 'half', pad: 'dark', room: { hall: 0.8, echo: 3, fb: 0.4, pump: 0.45 },
+      chords: { v: 'Bbm - Gb Ab Bbm - Ebm F7', c: 'Gb Ab Bbm Db Gb Ab F7 -', h: 'Ebm Gb Ab F' },
+      bass: { patch: 'acid', fig: [0, null, 12, 0, null, 0, 12, null, 0, null, 12, 0, null, 0, 7, 12], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12, 0] },
+      arp: null,
+      hook: { patch: 'clav', tune: 'Bb4:2 -:1 Bb4:1 Db5:2 -:2 F5:2 -:2 Db5:2 Bb4:2 | F5:2 -:2 Db5:2 -:2 Bb4:4 -:4 | Bb4:2 -:1 Bb4:1 Db5:2 -:2 Gb5:2 -:2 Db5:2 Bb4:2 | C5:2 -:1 C5:1 Eb5:2 -:2 Ab5:2 -:2 Eb5:2 C5:2 | Bb4:2 -:1 Bb4:1 Db5:2 -:2 F5:2 -:2 Db5:2 Bb4:2 | F5:2 -:2 Db5:2 -:2 Bb4:4 -:4 | Bb4:2 -:1 Bb4:1 Eb5:2 -:2 Gb5:2 -:2 Eb5:2 Bb4:2 | A4:2 -:1 A4:1 C5:2 -:2 Eb5:2 -:2 F5:2 A5:2' },
+      lead: { patch: 'wail', tune: 'Db6:4 Bb5:4 Gb5:8 | C6:6 Ab5:2 Eb5:8 | F5:4 Bb5:4 Db6:8 | Ab5:12 -:4 | Gb5:4 Bb5:4 Db6:6 Eb6:2 | Eb6:4 C6:4 Ab5:8 | A5:4 C6:4 Eb6:8 | F6:12 -:4' },
+      bridge: { patch: 'stab', tune: 'Eb5:2 -:2 Gb5:2 -:2 Bb5:4 -:4 | Db5:2 -:2 Gb5:2 -:2 Bb5:4 -:4 | Eb5:2 -:2 Ab5:2 -:2 C6:4 -:4 | C5:2 -:2 F5:2 -:2 A5:4 -:4' }
+    },
+    { // LILAC: purple fields with the windows down. Electronic drums kept soft, an 808 bass, a plucked hook climbing through the chords, a triangle lead
+      name: 'LILAC', level: 39, bpm: 92, story: 'A drive through purple fields with the windows down, and the whole car smelling of summer.',
+      form: 'I2 V8 C8 B2 F8 O4', intro: 'pad', kit: 'simmons', groove: 'two', pad: 'glass', room: { hall: 1.3, echo: 4, fb: 0.5, pump: 0.7, tape: 3, top: 9500 },
+      chords: { v: 'Fmaj7 Gm7 Am7 Bbmaj7 Fmaj7 Gm7 Bbmaj7 C', c: 'Bbmaj7 C/Bb Am7 Dm7 Gm7 Am7 Bbmaj7 C' },
+      bass: { patch: '808', fig: [0, null, null, null, null, null, 0, null, null, null, 12, null, null, null, null, null], drive: [0, null, null, 0, null, null, 12, null, 0, null, null, 0, null, null, 12, null] },
+      arp: { patch: 'mallet', fig: [0, null, 2, null, 4, null, 2, null, 1, null, 3, null, 5, null, 3, null] },
+      hook: { patch: 'pluck', tune: 'A5:2 C6:2 E6:2 C6:2 A5:4 F5:4 | Bb5:2 D6:2 F6:2 D6:2 Bb5:4 G5:4 | C6:2 E6:2 G6:2 E6:2 C6:4 A5:4 | D6:2 F6:2 A6:2 F6:2 D6:8 | A5:2 C6:2 E6:2 C6:2 A5:4 F5:4 | Bb5:2 D6:2 F6:2 D6:2 Bb5:4 G5:4 | F6:2 D6:2 Bb5:2 D6:2 F6:4 A6:4 | G6:2 E6:2 C6:2 E6:2 G6:8' },
+      lead: { patch: 'tri', tune: 'D6:6 C6:2 A5:8 | G5:4 C6:4 E6:8 | E6:6 G6:2 C6:8 | A5:12 -:4 | Bb5:4 D6:4 F6:6 G6:2 | E6:6 C6:2 G5:8 | A5:4 C6:4 F6:8 | E6:12 -:4' }
+    },
+    { // SLOW BLOOM: an evening with nowhere to be. A ride cymbal on the 808, strings, a vibraphone hook, a saxophone, a marimba solo
+      name: 'SLOW BLOOM', level: 39, bpm: 104, story: 'Flowers opening as the heat comes off them, the evening cooling, and nothing at all to hurry for.',
+      form: 'I4 V8 C8 B4 S4 F8', intro: 'drums', kit: '808', groove: 'ride', pad: 'strings', room: { hall: 1.4, echo: 3, fb: 0.45, pump: 0.65, top: 10000 },
+      chords: { v: 'Dbmaj7 - Bbm9 - Gbmaj7 Fm7 Ebm7 Ab', c: 'Gbmaj7 Ab Fm7 Bbm7 Gbmaj7 Ab7 Db -' },
+      bass: { patch: 'synth', fig: [0, null, null, 12, null, null, 0, null, null, null, 7, null, 0, null, null, null], drive: [0, null, 12, 0, null, 12, 0, null, 0, null, 7, 0, null, 12, 0, null] },
+      arp: null,
+      hook: { patch: 'vibe', tune: 'F5:6 Ab5:2 C6:8 | Ab5:4 F5:4 Db5:8 | Db5:6 F5:2 C6:8 | Bb5:4 Ab5:4 F5:8 | Bb5:4 Db6:4 F6:8 | Eb6:4 C6:4 Ab5:8 | Gb5:4 Bb5:4 Db6:8 | C6:4 Ab5:4 Eb5:8' },
+      lead: { patch: 'sax', tune: 'Bb5:6 Ab5:2 F5:8 | C6:4 Eb6:4 Ab5:8 | Ab5:4 C6:4 Eb6:8 | Db6:12 -:4 | Gb5:4 Bb5:4 Eb6:6 Db6:2 | C6:4 Eb6:4 Gb6:8 | F6:4 Db6:4 Ab5:8 | F5:12 -:4' },
+      solo: { patch: 'mallet', tune: 'Db6:2 Bb5:2 Gb5:2 Bb5:2 Db6:4 F6:4 | Eb6:2 C6:2 Ab5:2 C6:2 Eb6:4 Ab6:4 | Ab6:2 F6:2 C6:2 F6:2 Ab6:4 Eb6:4 | F6:2 Db6:2 Bb5:2 Db6:2 F6:8' }
+    },
+    { // DEEP BLUE: down into the sea. Soft electronic drums, a reese bass held long, a chime over an electric piano, a vocal lead, a long echo
+      name: 'DEEP BLUE', level: 40, bpm: 100, story: 'The old road running on down into the sea, and the towers of a drowned city lit green below.',
+      form: 'I2 V8 C8 B4 F8', intro: 'pad', kit: 'simmons', groove: 'two', pad: 'glass', room: { hall: 1.8, echo: 4, fb: 0.6, pump: 0.7, top: 8000 },
+      chords: { v: 'C#m9 - Amaj9 - Emaj7 - B6 -', c: 'Amaj7 B G#m7 C#m7 F#m7 B Emaj7 G#7' },
+      bass: { patch: 'reese', fig: [0, null, null, null, null, null, null, null, 0, null, null, null, 12, null, null, null], drive: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, 7, 0, null] },
+      arp: { patch: 'ep', fig: [0, null, null, 2, null, null, 4, null, null, 6, null, null, 4, null, 2, null] },
+      hook: { patch: 'chime', tune: 'G#5:6 E5:2 D#5:8 | E5:4 G#5:4 B5:8 | C#6:6 B5:2 G#5:8 | E5:4 A5:4 B5:8 | B5:6 G#5:2 D#6:8 | E6:4 B5:4 G#5:8 | F#5:6 D#5:2 B4:8 | D#5:4 F#5:4 G#5:8' },
+      lead: { patch: 'vox', tune: 'C#6:4 E6:4 G#6:8 | F#6:6 D#6:2 B5:8 | B5:4 D#6:4 F#6:8 | E6:12 -:4 | A5:4 C#6:4 F#6:6 E6:2 | D#6:4 F#6:4 B6:8 | G#6:4 E6:4 B5:8 | C6:4 D#6:4 F#6:8' }
+    },
+    { // PRESSURE: deep under the hull. Motorik drums, a dark pad, an 808 bass, a bell over a blip arpeggio, a synced lead
+      name: 'PRESSURE', level: 40, bpm: 124, story: 'A long way down, the hull ticking as it squeezes, and a light in the dark that should not be there.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'bass', kit: 'dmx', groove: 'motorik', pad: 'dark', room: { hall: 1.4, echo: 3, fb: 0.55, pump: 0.5, top: 9000 },
+      chords: { v: 'Em7 - Cmaj7 - Em7 - F#m7b5 B7', p: 'Am7 Bm7 Cmaj7 B7', c: 'Cmaj7 Am7 Em7 Bm7 Cmaj7 D B7sus4 B7' },
+      bass: { patch: '808', fig: [0, null, null, 0, null, null, 12, null, 0, null, null, 0, null, null, 12, null], drive: [0, null, 0, 12, null, 0, 12, null, 0, null, 0, 12, null, 0, 12, null] },
+      arp: { patch: 'blip', fig: [0, null, 1, null, 2, null, 4, null, 2, null, 1, null, 0, null, 1, null] },
+      hook: { patch: 'bell', tune: 'B5:6 G5:2 E5:8 | D6:4 B5:4 G5:8 | E6:6 C6:2 G5:8 | B5:4 G5:4 E5:8 | G5:6 B5:2 D6:8 | B5:4 G5:4 E5:8 | A5:4 C6:4 E6:8 | D#6:4 B5:4 F#5:8' },
+      lead: { patch: 'sync', tune: 'G5:4 C6:4 E6:8 | E6:6 C6:2 A5:8 | B5:4 G5:4 D6:8 | F#6:12 -:4 | E6:4 G6:4 B6:6 A6:2 | F#6:4 D6:4 A5:8 | B5:4 E6:4 F#6:8 | D#6:12 -:4' }
+    },
+    { // SKYWAY: an elevated road through the towers. Four on the floor, strings, stabbed chords for the hook, a square lead, horns in the last chorus
+      name: 'SKYWAY', level: 41, bpm: 130, story: 'An elevated road threaded between the towers, every lit window racing past at eye level.',
+      form: 'I4 V8 P2 C8 B4 F8', lift: 1, kit: 'linn', groove: 'four', pad: 'strings', room: { hall: 1, echo: 3, fb: 0.4, pump: 0.4, top: 11500 },
+      chords: { v: 'Em - C - G - Dsus4 D', p: 'C D', c: 'C D Bm Em C D Em D' },
+      bass: { patch: 'synth', fig: [0, null, 0, 12, null, 0, 12, null, 0, null, 0, 12, null, 0, 7, null], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'blip', fig: [4, 2, 0, 2, 4, 2, 0, 2, 5, 3, 1, 3, 5, 3, 1, 3] },
+      hook: { patch: 'stab', tune: 'B5:2 -:2 G5:2 -:2 E5:2 G5:2 B5:4 | E6:2 -:2 D6:2 -:2 B5:4 G5:4 | C6:2 -:2 G5:2 -:2 E5:2 G5:2 C6:4 | E6:2 -:2 D6:2 -:2 C6:4 G5:4 | B5:2 -:2 G5:2 -:2 D5:2 G5:2 B5:4 | D6:2 -:2 B5:2 -:2 G5:4 D5:4 | A5:2 -:2 G5:2 -:2 D5:2 G5:2 A5:4 | F#5:2 -:2 A5:2 -:2 D6:4 F#6:4' },
+      lead: { patch: 'square', tune: 'E6:4 G6:4 C6:8 | F#6:6 D6:2 A5:8 | B5:4 D6:4 F#6:8 | G6:12 -:4 | E6:4 C6:4 G5:6 A5:2 | A5:4 D6:4 F#6:8 | G6:6 D6:2 B5:8 | D6:12 -:4' },
+      counter: { patch: 'horns', tune: '-:8 G5:4 E5:4 | A5:8 -:8 | -:8 F#5:4 D5:4 | E5:8 -:8 | -:8 G5:4 C6:4 | D6:8 -:8 | -:8 B5:4 D6:4 | A5:8 -:8' }
+    },
+    { // INTERCHANGE: four levels of road. Disco hats on electronic drums, an FM bass, a clavinet riff, horns on the off-beats, a synced lead
+      name: 'INTERCHANGE', level: 41, bpm: 138, story: 'Four levels of road crossing in the night, every ramp lit and every way open.',
+      form: 'I4 V8 C8 B4 V4 F8 O4', intro: 'cold', kit: 'simmons', groove: 'disco', pad: 'brass', room: { hall: 0.9, echo: 3, fb: 0.4, pump: 0.4, top: 12000 },
+      chords: { v: 'F#m7 Bm7 E A F#m7 Bm7 Dmaj7 E', c: 'Dmaj7 E C#m7 F#m7 Dmaj7 E A.E/G# F#m' },
+      bass: { patch: 'fm', fig: [0, null, 0, 12, null, 12, 0, null, 0, null, 0, 12, null, 12, 0, 12], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12] },
+      arp: null,
+      comp: { patch: 'horns', pat: '..x...x...x..x..' },
+      hook: { patch: 'clav', tune: 'C#5:2 -:1 C#5:1 E5:2 -:2 F#5:2 -:2 E5:2 C#5:2 | D5:2 -:1 D5:1 F#5:2 -:2 A5:2 -:2 F#5:2 D5:2 | B4:2 -:1 B4:1 E5:2 -:2 G#5:2 -:2 E5:2 B4:2 | C#5:2 -:1 C#5:1 E5:2 -:2 A5:2 -:2 E5:2 C#5:2 | C#5:2 -:1 C#5:1 E5:2 -:2 F#5:2 -:2 E5:2 C#5:2 | D5:2 -:1 D5:1 F#5:2 -:2 A5:2 -:2 F#5:2 D5:2 | C#5:2 -:1 C#5:1 F#5:2 -:2 A5:2 -:2 F#5:2 D5:2 | B4:2 -:1 B4:1 E5:2 -:2 G#5:2 -:2 B5:2 G#5:2' },
+      lead: { patch: 'sync', tune: 'F#5:4 A5:4 C#6:8 | B5:6 G#5:2 E5:8 | G#5:4 B5:4 E6:8 | C#6:12 -:4 | D6:4 F#6:4 A6:6 F#6:2 | G#6:6 E6:2 B5:8 | A5:4 C#6:4 B5:4 G#5:4 | A5:12 -:4' }
+    },
+    { // DUST AND BONES: an aircraft boneyard. A gallop at a walking pace, strings, an FM bass, a whistled hook, a twanging distorted lead
+      name: 'DUST AND BONES', level: 42, bpm: 96, story: 'Rows of dead airliners in the desert, and the wind in their engines whistling a lonely tune.',
+      form: 'I2 V8 C8 B2 F8 O4', intro: 'pad', kit: '808', groove: 'gallop', pad: 'strings', room: { hall: 1.6, echo: 3, fb: 0.55, pump: 0.6, top: 9500 },
+      chords: { v: 'Dm - Gm/D - Dm - A7sus4 A7', c: 'F C Gm Dm Bb F A7 -' },
+      bass: { patch: 'fm', fig: [0, null, null, null, 12, null, null, null, 0, null, null, null, 12, null, 0, null], drive: [0, null, 0, 12, null, 12, 0, null, 0, null, 0, 12, null, 12, 0, null] },
+      arp: null,
+      hook: { patch: 'flute', tune: 'A5:6 F5:2 D5:8 | F5:4 D5:2 F5:2 A5:8 | Bb5:6 G5:2 D5:8 | G5:4 Bb5:4 D6:8 | D6:6 A5:2 F5:8 | F5:2 E5:2 D5:4 A4:8 | E5:6 D5:2 A4:8 | C#5:6 E5:2 A5:8' },
+      lead: { patch: 'dist', tune: 'A5:4 C6:4 F6:8 | E6:6 C6:2 G5:8 | Bb5:4 D6:4 G6:8 | F6:12 -:4 | D6:4 F6:4 Bb6:6 A6:2 | A6:6 F6:2 C6:8 | C#6:4 E6:4 G6:8 | A6:12 -:4' }
+    },
+    { // SHOWDOWN: a standoff at dawn. Tom-led heavy drums, a choir, a reese bass, orchestra hits, a twanging lead, a whistle over the last chorus
+      name: 'SHOWDOWN', level: 42, bpm: 112, story: 'Two sets of headlights at either end of a dead straight road at dawn, and neither one turning off.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'drums', kit: 'heavy', groove: 'tom', pad: 'choir', room: { hall: 1.4, echo: 3, fb: 0.5, pump: 0.5, top: 10500 },
+      chords: { v: 'Cm - Eb - Fm - Gsus4 G', p: 'Ab Bb Ab G', c: 'Ab Eb Bb Cm Fm Ab G7 -' },
+      bass: { patch: 'reese', fig: [0, null, 0, null, 0, null, 7, null, 0, null, 0, null, 12, null, 7, null], drive: [0, 0, 7, 0, 12, 0, 7, 0, 0, 0, 7, 0, 12, 0, 7, 12] },
+      arp: null,
+      hook: { patch: 'orch', tune: 'C5:2 -:2 Eb5:2 -:2 G5:4 C6:4 | G5:2 -:2 Eb5:2 -:2 C5:8 | Eb5:2 -:2 G5:2 -:2 Bb5:4 Eb6:4 | Bb5:2 -:2 G5:2 -:2 Eb5:8 | F5:2 -:2 Ab5:2 -:2 C6:4 F6:4 | C6:2 -:2 Ab5:2 -:2 F5:8 | G5:2 -:2 C6:2 -:2 D6:4 G6:4 | D6:2 -:2 B5:2 -:2 G5:8' },
+      lead: { patch: 'wail', tune: 'C6:4 Eb6:4 Ab6:8 | G6:6 Eb6:2 Bb5:8 | F6:4 D6:4 Bb5:8 | C6:12 -:4 | Eb6:4 C6:4 Ab5:6 Bb5:2 | Bb5:4 Eb6:4 Ab6:8 | F6:4 D6:4 B5:8 | G5:12 -:4' },
+      counter: { patch: 'flute', tune: '-:8 Eb6:4 C6:4 | Bb5:8 -:8 | -:8 D6:4 F6:4 | G6:8 -:8 | -:8 C6:4 Eb6:4 | Ab6:8 -:8 | -:8 B5:4 D6:4 | B5:8 -:8' }
+    },
+    { // SNOW GLOBE: a small town under fresh snow. Tambourine and shaker for sleigh bells, a synth bass, a bell hook, brass in the chorus
+      name: 'SNOW GLOBE', level: 43, bpm: 110, story: 'A little town under fresh snow with every window warm, and the car the only thing moving.',
+      form: 'I4 V8 C8 B4 F8 O4', intro: 'pad', kit: 'dmx', groove: 'tamb', pad: 'strings', room: { hall: 1.3, echo: 3, fb: 0.45, pump: 0.55, top: 11500 },
+      chords: { v: 'Cmaj7 Em7 Fmaj7 G6 Cmaj7 Em7 Dm7 G7sus4', c: 'F G Em Am Dm7 G C.Am F.G' },
+      bass: { patch: 'synth', fig: [0, null, 12, null, 7, null, 12, null, 0, null, 12, null, 7, null, 12, null], drive: [0, 12, 7, 12, 0, 12, 7, 12, 0, 12, 7, 12, 0, 12, 7, 12] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 4, null, 5, null, 4, null, 2, null, 4, null, 5, null] },
+      hook: { patch: 'bell', tune: 'E6:4 G6:4 B6:8 | B5:4 D6:4 G6:8 | A5:4 C6:4 E6:8 | D6:4 E6:4 B5:8 | G5:4 C6:4 E6:8 | G6:4 E6:4 B5:8 | A5:4 D6:4 F6:8 | F6:4 D6:4 C6:8' },
+      lead: { patch: 'brass', tune: 'A5:4 C6:4 F6:8 | G6:6 D6:2 B5:8 | B5:4 E6:4 G6:8 | A6:12 -:4 | F6:4 D6:4 A5:6 C6:2 | B5:4 D6:4 G6:8 | E6:4 G6:4 E6:4 C6:4 | C6:8 B5:8' },
+      sparkle: { patch: 'chime' }
+    },
+    { // FIRST SNOW: the year's first flakes. Half-time electronic drums, an organ, an 808 bass, a vibraphone hook and a flute
+      name: 'FIRST SNOW', level: 43, bpm: 88, story: 'The first flakes of the year drifting into the headlights, huge and slow, and everyone on the road slowing down to watch.',
+      form: 'I2 V8 C8 B2 F8', intro: 'pad', kit: 'simmons', groove: 'half', pad: 'organ', room: { hall: 1.8, echo: 4, fb: 0.5, pump: 0.75, top: 9000 },
+      chords: { v: 'Emaj7 - G#m7 - Amaj7 - Bsus4 B', c: 'Amaj7 B/A G#m7 C#m7 F#m7 B E -' },
+      bass: { patch: '808', fig: [0, null, null, null, null, null, null, null, 12, null, null, null, 0, null, null, null], drive: [0, null, null, null, 12, null, null, null, 0, null, null, 0, 12, null, null, null] },
+      arp: { patch: 'mallet', fig: [0, null, null, null, 2, null, null, null, 4, null, null, null, 2, null, null, null] },
+      hook: { patch: 'vibe', tune: 'G#5:6 B5:2 D#6:8 | B5:4 G#5:4 E5:8 | D#5:6 F#5:2 B5:8 | G#5:4 F#5:4 D#5:8 | C#6:6 E6:2 G#5:8 | A5:4 C#6:4 E6:8 | F#5:4 B5:4 E6:8 | D#6:4 B5:4 F#5:8' },
+      lead: { patch: 'flute', tune: 'E6:6 C#6:2 A5:8 | F#6:6 D#6:2 B5:8 | D#6:4 B5:4 G#5:8 | E6:12 -:4 | C#6:4 E6:4 A6:6 F#6:2 | F#6:4 D#6:4 B5:8 | G#5:4 B5:4 E6:8 | G#6:12 -:4' }
+    },
+    { // MAGMA: heat through the floor. A rock kick on the 808, a dark pad, a reese bass, stabbed chords, a wailing lead over a blip arpeggio
+      name: 'MAGMA', level: 44, bpm: 142, story: 'Red rock glowing through the cracks in the road, and the heat coming up through the floor of the car.',
+      form: 'I4 V8 P4 C8 B4 F8', intro: 'cold', kit: '808', groove: 'heavy', pad: 'dark', room: { hall: 0.8, echo: 3, fb: 0.4, pump: 0.4 },
+      chords: { v: 'Dm - Eb - C - A -', p: 'Bb C Bb A', c: 'Bb F C Dm Gm Bb A -' },
+      bass: { patch: 'reese', fig: [0, 0, 0, null, 12, 0, 0, null, 0, 0, 0, null, 12, 0, 7, null], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 7, 12] },
+      arp: { patch: 'blip', fig: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 2, 4, 2] },
+      hook: { patch: 'stab', tune: 'D5:2 -:2 D5:2 F5:2 -:4 A5:4 | A5:2 -:2 F5:2 D5:2 -:8 | Eb5:2 -:2 Eb5:2 G5:2 -:4 Bb5:4 | Bb5:2 -:2 G5:2 Eb5:2 -:8 | C5:2 -:2 C5:2 E5:2 -:4 G5:4 | G5:2 -:2 E5:2 C5:2 -:8 | C#5:2 -:2 C#5:2 E5:2 -:4 A5:4 | A5:2 -:2 E5:2 C#5:2 -:8' },
+      lead: { patch: 'wail', tune: 'D6:4 F6:4 Bb6:8 | A6:6 F6:2 C6:8 | G6:4 E6:4 C6:8 | D6:12 -:4 | F6:4 D6:4 Bb5:6 C6:2 | C6:4 F6:4 Bb6:8 | E6:4 C#6:4 A5:8 | C#6:12 -:4' }
+    },
+    { // CALDERA: the rim of a burning crater. A broken beat on the heavy kit, no pad, an 808 bass, orchestra hits in G sharp minor, brass, a chime bridge
+      name: 'CALDERA', level: 44, bpm: 118, story: 'Driving the rim of a crater with a lake of fire in the middle, and the whole sky orange with it.',
+      form: 'I4 V8 C8 B4 H4 F8', intro: 'bass', kit: 'heavy', groove: 'break', pad: 'none', room: { hall: 1, echo: 3, fb: 0.45, pump: 0.45 },
+      chords: { v: 'G#m - F# - E - C#m D#', c: 'E F# G#m - C#m F# D#7 -', h: 'C#m E F# D#' },
+      bass: { patch: '808', fig: [0, null, null, 0, null, null, 12, null, null, 0, null, null, 12, null, null, null], drive: [0, null, 0, 12, null, 0, 12, null, 0, null, 0, 12, null, 0, 7, null] },
+      arp: null,
+      hook: { patch: 'orch', tune: 'G#4:2 -:2 B4:2 -:2 D#5:4 G#5:4 | D#5:2 -:2 B4:2 -:2 G#4:8 | F#4:2 -:2 A#4:2 -:2 C#5:4 F#5:4 | C#5:2 -:2 A#4:2 -:2 F#4:8 | E4:2 -:2 G#4:2 -:2 B4:4 E5:4 | B4:2 -:2 G#4:2 -:2 E4:8 | C#5:2 -:2 E5:2 -:2 G#5:4 C#6:4 | A#5:2 -:2 G5:2 -:2 D#5:8' },
+      lead: { patch: 'brass', tune: 'G#5:4 B5:4 E6:8 | F#6:6 C#6:2 A#5:8 | B5:4 D#6:4 G#6:8 | D#6:12 -:4 | C#6:4 E6:4 G#6:6 F#6:2 | F#6:4 C#6:4 A#5:8 | A#5:4 C#6:4 G6:8 | D#6:12 -:4' },
+      bridge: { patch: 'chime', tune: 'E6:4 C#6:4 G#5:8 | G#6:4 E6:4 B5:8 | F#6:4 C#6:4 A#5:8 | D#6:4 A#5:4 G5:8' }
+    },
+    { // FOOD COURT: an empty mall after hours. A lazy swung beat, an organ, slap bass, an electric piano on ninth chords, a saxophone
+      name: 'FOOD COURT', level: 45, bpm: 90, story: 'An empty mall after closing, the fountain still running and the music still playing for nobody.',
+      form: 'I2 V8 C8 B2 F8 O4', intro: 'pad', swing: 0.2, kit: 'dmx', groove: 'two', pad: 'organ', room: { hall: 1.4, echo: 3, fb: 0.5, pump: 0.75, tape: 4, top: 8500 },
+      chords: { v: 'Bbmaj9 - Gm9 - Cm9 - F9 -', c: 'Ebmaj9 Dm7 Cm9 F9 Ebmaj9 Dm7 Gm9 C9' },
+      bass: { patch: 'slap', fig: [0, null, 7, 12, null, 7, 0, null, 0, null, 7, 12, null, 7, 0, null], drive: [0, null, 12, 7, null, 12, 0, null, 0, null, 12, 7, null, 12, 0, 7] },
+      arp: null,
+      hook: { patch: 'ep', tune: 'D5:6 F5:2 A5:8 | C6:4 A5:4 F5:8 | Bb4:6 D5:2 A5:8 | F5:4 D5:4 Bb4:8 | Eb5:6 G5:2 D6:8 | Bb5:4 G5:4 Eb5:8 | A5:6 G5:2 Eb5:8 | C5:4 F5:4 A5:8' },
+      lead: { patch: 'sax', tune: 'G5:4 Bb5:4 D6:8 | C6:6 A5:2 F5:8 | Eb5:4 G5:4 D6:8 | Eb6:12 -:4 | F6:6 D6:2 Bb5:8 | A5:4 C6:4 F6:8 | D6:4 Bb5:4 A5:8 | E6:12 -:4' }
+    },
+    { // ESCALATOR: up through the mall. Disco on the 808, glass pads, an FM bass, a marimba hook climbing with the chords, a square lead
+      name: 'ESCALATOR', level: 45, bpm: 108, story: 'Riding up past a dozen shop windows, with a palm tree in a pot on every level.',
+      form: 'I4 V8 C8 B4 V4 F8', kit: '808', groove: 'disco', pad: 'glass', room: { hall: 1.1, echo: 3, fb: 0.45, pump: 0.55, tape: 3, top: 10000 },
+      chords: { v: 'Dmaj7 F#m7 Gmaj7 A Bm7 F#m7 Gmaj7 A6', c: 'Em7 A7 Dmaj7 Bm7 Em7 A7 F#7 Bm7' },
+      bass: { patch: 'fm', fig: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, null, 12, null], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12] },
+      arp: { patch: 'pluck', fig: [0, null, 1, null, 2, null, 3, null, 4, null, 3, null, 2, null, 1, null] },
+      hook: { patch: 'mallet', tune: 'F#5:2 A5:2 C#6:2 A5:2 F#5:4 D5:4 | A5:2 C#6:2 E6:2 C#6:2 A5:4 F#5:4 | B5:2 D6:2 F#6:2 D6:2 B5:4 G5:4 | C#6:2 E6:2 A6:2 E6:2 C#6:8 | D6:2 F#6:2 A6:2 F#6:2 D6:4 B5:4 | A5:2 C#6:2 E6:2 C#6:2 A5:4 F#5:4 | B5:2 D6:2 F#6:2 D6:2 B5:4 G5:4 | C#6:2 E6:2 F#6:2 E6:2 A5:8' },
+      lead: { patch: 'square', tune: 'B5:4 G5:4 E5:8 | C#6:6 E6:2 G6:8 | F#6:4 A6:4 C#6:8 | D6:12 -:4 | E6:4 G6:4 B6:6 A6:2 | A6:6 G6:2 E6:8 | A#5:4 C#6:4 E6:8 | D6:12 -:4' }
+    },
+    { // LAST TRAIN: city pop at one in the morning. Disco drums, slap bass, clavinet chords, an electric piano, brass, a sax solo
+      name: 'LAST TRAIN', level: 46, bpm: 120, story: 'Running for the last train home through a market that is still lit up at one in the morning.',
+      form: 'I4 V8 C8 B4 S4 F8', intro: 'drums', kit: 'linn', groove: 'disco', pad: 'strings', room: { hall: 1.1, echo: 3, fb: 0.4, pump: 0.5, top: 11000 },
+      chords: { v: 'Amaj7 G#7 C#m7 F#m7 Amaj7 G#7 C#m7 B7sus4', c: 'F#m7 B7 G#m7 C#m7 F#m7 B7 Emaj7 G#7' },
+      bass: { patch: 'slap', fig: [0, null, 12, 0, null, 12, 7, null, 0, null, 12, 0, null, 12, 7, null], drive: [0, 12, 0, 12, 7, 12, 0, 12, 0, 12, 0, 12, 7, 12, 0, 12] },
+      arp: null,
+      comp: { patch: 'clav', pat: '..x..x....x..x..' },
+      hook: { patch: 'ep', tune: 'E5:6 C#5:2 G#5:8 | F#5:4 C5:4 D#5:8 | E5:6 G#5:2 B5:8 | A5:4 F#5:4 C#5:8 | C#6:6 A5:2 E5:8 | D#5:4 F#5:4 C5:8 | G#5:6 E5:2 B4:8 | A4:4 B4:4 E5:8' },
+      lead: { patch: 'brass', tune: 'A5:4 C#6:4 E6:8 | D#6:6 F#6:2 A5:8 | B5:4 D#6:4 F#6:8 | E6:12 -:4 | F#6:4 E6:4 C#6:6 A5:2 | B5:4 D#6:4 F#6:8 | G#6:6 E6:2 B5:8 | C6:12 -:4' },
+      solo: { patch: 'sax', tune: 'C#6:2 A5:2 F#5:2 A5:2 C#6:4 E6:4 | D#6:2 B5:2 F#5:2 B5:2 D#6:2 E6:2 F#6:4 | D#6:2 B5:2 G#5:2 B5:2 D#6:4 F#6:4 | E6:2 C#6:2 G#5:2 C#6:2 E6:8' }
+    },
+    { // PAPER LANTERN: a crowded night street. A broken beat on the 808, glass pads, an FM bass, a marimba hook, a vocal lead over the royal road
+      name: 'PAPER LANTERN', level: 46, bpm: 102, story: 'Lanterns strung over a narrow street, the smell of grilled food, and someone you lost somewhere in the crowd.',
+      form: 'I2 V8 C8 B4 F8 O4', intro: 'pad', kit: '808', groove: 'break', pad: 'glass', room: { hall: 1.5, echo: 3, fb: 0.55, pump: 0.6, top: 10000 },
+      chords: { v: 'Em7 - Cmaj7 - Am7 - Bm7 D', c: 'Cmaj7 D7 Bm7 Em7 Cmaj7 D7 G.Em Am7.D' },
+      bass: { patch: 'fm', fig: [0, null, null, 0, null, null, 7, null, 12, null, null, 0, null, null, 7, null], drive: [0, null, 0, 7, null, 0, 12, null, 0, null, 0, 7, null, 0, 12, null] },
+      arp: { patch: 'pluck', fig: [0, null, 2, 4, null, 2, 0, null, 1, null, 3, 5, null, 3, 1, null] },
+      hook: { patch: 'mallet', tune: 'B5:2 D6:2 E6:2 D6:2 B5:4 G5:4 | E5:2 G5:2 B5:2 G5:2 E5:8 | G5:2 B5:2 C6:2 B5:2 G5:4 E5:4 | E5:2 G5:2 B5:2 G5:2 C5:8 | A5:2 C6:2 E6:2 C6:2 A5:4 G5:4 | E5:2 G5:2 A5:2 G5:2 E5:8 | D6:2 B5:2 A5:2 B5:2 F#5:8 | A5:2 D6:2 F#6:2 D6:2 A5:8' },
+      lead: { patch: 'vox', tune: 'E6:4 G6:4 B5:8 | A5:6 C6:2 F#6:8 | F#6:4 D6:4 B5:8 | G6:12 -:4 | C6:4 E6:4 G6:6 E6:2 | F#6:4 D6:4 A5:8 | B5:4 D6:4 E6:4 G6:4 | E6:8 F#6:8' }
+    },
+    { // WHITE NIGHT: a sun that never sets. Motorik drums, a choir, a synth bass, a chime hook, a triangle lead, a bell bridge
+      name: 'WHITE NIGHT', level: 47, bpm: 112, story: 'A summer night that never gets dark, the sun rolling along the horizon instead of setting.',
+      form: 'I4 V8 C8 B4 H4 F8', kit: 'linn', groove: 'motorik', pad: 'choir', room: { hall: 1.4, echo: 4, fb: 0.5, pump: 0.6, top: 11000 },
+      chords: { v: 'Badd9 - F#/A# - G#m7 - Emaj7 -', c: 'Emaj7 F# D#m7 G#m7 Emaj7 F#/A# B -', h: 'G#m7 F# Emaj7 F#' },
+      bass: { patch: 'synth', fig: [0, null, null, 12, null, null, 0, null, 0, null, null, 12, null, null, 0, null], drive: [0, 12, null, 12, 0, 12, null, 12, 0, 12, null, 12, 0, 12, null, 12] },
+      arp: { patch: 'blip', fig: [0, 2, 4, 6, 4, 2, 0, 2, 1, 3, 5, 3, 1, 3, 5, 3] },
+      hook: { patch: 'chime', tune: 'D#6:6 C#6:2 F#5:8 | B5:4 D#6:4 F#6:8 | C#6:6 A#5:2 F#5:8 | A#5:4 C#6:4 F#6:8 | B5:6 D#6:2 G#5:8 | F#5:4 G#5:4 D#5:8 | G#5:6 B5:2 E6:8 | D#6:4 B5:4 G#5:8' },
+      lead: { patch: 'tri', tune: 'B5:4 G#5:4 E6:8 | C#6:6 A#5:2 F#5:8 | A#5:4 C#6:4 F#6:8 | G#6:12 -:4 | E6:4 G#6:4 B6:6 G#6:2 | A#6:6 F#6:2 C#6:8 | D#6:4 F#6:4 B6:8 | F#6:12 -:4' },
+      bridge: { patch: 'bell', tune: 'B5:4 D#6:4 G#6:8 | A#5:4 C#6:4 F#6:8 | G#5:4 B5:4 E6:8 | A#5:4 F#5:4 C#6:8' }
+    },
+    { // TUNDRA: six hundred empty miles. A drum machine kept low, strings, a reese bass, a bell hook and a vocal lead, a long cold hall
+      name: 'TUNDRA', level: 47, bpm: 94, story: 'Nothing but low light, moss and the road for six hundred miles, and somehow it is beautiful.',
+      form: 'I2 V8 C8 B2 F8', intro: 'pad', kit: 'dmx', groove: 'two', pad: 'strings', room: { hall: 1.8, echo: 4, fb: 0.55, pump: 0.7, top: 9000 },
+      chords: { v: 'Am7 - Em7 - Fmaj7 - Cmaj7 G', c: 'Fmaj7 G Em7 Am7 Dm7 Em7 Fmaj7 Gsus4' },
+      bass: { patch: 'reese', fig: [0, null, null, null, null, null, null, null, 0, null, null, null, null, null, 7, null], drive: [0, null, null, 12, null, null, 7, null, 0, null, null, 12, null, null, 7, null] },
+      arp: { patch: 'pluck', fig: [0, null, null, 1, null, null, 2, null, 4, null, null, 2, null, null, 1, null] },
+      hook: { patch: 'bell', tune: 'E6:6 C6:2 G5:8 | A5:4 C6:4 E6:8 | D6:6 B5:2 G5:8 | B5:4 G5:4 E5:8 | C6:6 A5:2 E5:8 | F5:4 A5:4 C6:8 | B5:6 G5:2 E5:8 | D5:4 G5:4 B5:8' },
+      lead: { patch: 'vox', tune: 'A5:4 C6:4 E6:8 | D6:6 B5:2 G5:8 | G5:4 B5:4 D6:8 | C6:12 -:4 | F5:4 A5:4 D6:6 C6:2 | B5:4 G5:4 E5:8 | F5:4 A5:4 C6:8 | D6:12 -:4' }
+    },
+    { // OVERDRIVE: every warning light on. Four on the heavy kit, a squelching bass, a stabbed riff in E flat minor, a distorted lead
+      name: 'OVERDRIVE', level: 48, bpm: 148, story: 'The last stretch before dawn with every warning light on and the engine long past caring.',
+      form: 'I4 V8 P4 C8 B4 F8 O4', intro: 'cold', lift: 1, kit: 'heavy', groove: 'four', pad: 'dark', room: { hall: 0.8, echo: 3, fb: 0.4, pump: 0.4 },
+      chords: { v: 'Ebm - Db - B - Bbsus4 Bb', p: 'B Db Ebm Bb', c: 'B Db Ebm Bbm Abm B Bb7 -' },
+      bass: { patch: 'acid', fig: [0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 7, 12, 0], drive: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 7, 12, 0, 12] },
+      arp: { patch: 'blip', fig: [0, 1, 2, 4, 5, 4, 2, 1, 0, 1, 2, 4, 5, 4, 2, 1] },
+      hook: { patch: 'stab', tune: 'Eb5:2 -:1 Eb5:1 Gb5:2 -:2 Bb5:2 -:2 Gb5:2 Eb5:2 | Bb5:2 -:2 Gb5:2 -:2 Eb5:4 -:4 | Db5:2 -:1 Db5:1 F5:2 -:2 Ab5:2 -:2 F5:2 Db5:2 | Ab5:2 -:2 F5:2 -:2 Db5:4 -:4 | B4:2 -:1 B4:1 D#5:2 -:2 F#5:2 -:2 D#5:2 B4:2 | F#5:2 -:2 D#5:2 -:2 B4:4 -:4 | Bb4:2 -:1 Bb4:1 Eb5:2 -:2 F5:2 -:2 Eb5:2 Bb4:2 | D5:2 -:2 F5:2 -:2 Bb5:4 -:4' },
+      lead: { patch: 'dist', tune: 'D#5:4 F#5:4 B5:8 | F5:6 Ab5:2 Db6:8 | Eb6:4 Bb5:4 Gb5:8 | F5:12 -:4 | F#5:4 B5:4 D#6:6 F#6:2 | D#6:4 B5:4 F#5:8 | Ab5:4 D6:4 F6:8 | D6:12 -:4' }
+    },
+    { // NO BRAKES: downhill with nothing on the pedal. Electro drums, no pad, a reese bass, a clavinet riff, a synced lead, a wailing solo
+      name: 'NO BRAKES', level: 48, bpm: 140, story: 'Downhill in the dark with the pedal on the floor and nothing on the other end of it.',
+      form: 'I4 V8 C8 B4 S4 F8', intro: 'drums', kit: '808', groove: 'electro', pad: 'none', room: { hall: 0.7, room: 0.3, echo: 3, fb: 0.4, pump: 0.4 },
+      chords: { v: 'Fm - Ab - Eb - Db C', c: 'Bbm Db Eb Fm Bbm Db C7 -' },
+      bass: { patch: 'reese', fig: [0, null, 0, 12, 0, null, 0, 12, 0, null, 0, 12, 0, null, 7, 12], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 7, 12, 7] },
+      arp: null,
+      hook: { patch: 'clav', tune: 'F4:2 -:1 F4:1 Ab4:2 -:2 C5:2 -:2 Ab4:2 F4:2 | C5:2 -:2 Ab4:2 -:2 F4:4 -:4 | Ab4:2 -:1 Ab4:1 C5:2 -:2 Eb5:2 -:2 C5:2 Ab4:2 | Eb5:2 -:2 C5:2 -:2 Ab4:4 -:4 | G4:2 -:1 G4:1 Bb4:2 -:2 Eb5:2 -:2 Bb4:2 G4:2 | Eb5:2 -:2 Bb4:2 -:2 G4:4 -:4 | F4:2 -:1 F4:1 Ab4:2 -:2 Db5:2 -:2 Ab4:2 F4:2 | E4:2 -:1 E4:1 G4:2 -:2 C5:2 -:2 G4:2 E4:2' },
+      lead: { patch: 'sync', tune: 'F5:4 Bb5:4 Db6:8 | F6:6 Db6:2 Ab5:8 | G5:4 Bb5:4 Eb6:8 | C6:12 -:4 | Db6:4 F6:4 Bb6:6 Ab6:2 | Ab6:6 F6:2 Db6:8 | E6:4 G6:4 Bb6:8 | C6:12 -:4' },
+      solo: { patch: 'wail', tune: 'Bb5:2 Db6:1 F6:1 Bb6:2 F6:2 Db6:4 Bb5:4 | Ab5:2 Db6:1 F6:1 Ab6:2 F6:2 Db6:8 | G5:2 Bb5:1 Eb6:1 G6:2 Eb6:2 Bb5:8 | C6:2 Eb6:1 F6:1 Ab6:2 F6:2 C6:8' }
+    },
+    { // DAYBREAK: the end of the longest night. Tambourine over four on the floor, strings, a reese bass, a plucked hook, a saw lead, a bell, a lift of a tone
+      name: 'DAYBREAK', level: 49, bpm: 126, story: 'The sun finally coming up over the city at the end of the longest night, and the road still going.',
+      form: 'I4 V8 P4 C8 B4 F8 O4', lift: 2, kit: 'dmx', groove: 'tamb', pad: 'strings', room: { hall: 1.1, echo: 3, fb: 0.4, pump: 0.4, top: 12000 },
+      chords: { v: 'Bm7 - Gmaj7 - Dadd9 - A/C# -', p: 'Em7 G A -', c: 'D A Bm G D A G.A D' },
+      bass: { patch: 'reese', fig: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 12, 0, 12], drive: [0, 0, 12, 0, 0, 0, 12, 0, 0, 0, 12, 0, 0, 12, 0, 12] },
+      arp: { patch: 'blip', fig: [0, 2, 4, 2, 1, 3, 5, 3, 0, 2, 4, 2, 1, 3, 5, 3] },
+      hook: { patch: 'pluck', tune: 'F#5:2 D5:2 F#5:2 B5:2 -:2 A5:2 F#5:4 | D6:2 B5:2 A5:2 F#5:2 D5:8 | G5:2 D5:2 G5:2 B5:2 -:2 D6:2 B5:4 | F#6:2 D6:2 B5:2 G5:2 D5:8 | F#5:2 D5:2 F#5:2 A5:2 -:2 E6:2 D6:4 | E6:2 D6:2 A5:2 F#5:2 E5:8 | E5:2 C#5:2 E5:2 A5:2 -:2 C#6:2 A5:4 | E6:2 C#6:2 A5:2 E5:2 C#5:8' },
+      lead: { patch: 'saw', tune: 'F#5:4 A5:4 D6:8 | E6:6 C#6:2 A5:8 | B5:4 D6:4 F#6:8 | G6:12 -:4 | F#6:4 D6:4 A5:6 B5:2 | C#6:4 E6:4 A6:8 | B6:4 G6:4 A6:4 E6:4 | F#6:12 -:4' },
+      counter: { patch: 'bell', tune: '-:8 D6:4 F#6:4 | E6:8 -:8 | -:8 D6:4 B5:4 | D6:8 -:8 | -:8 A5:4 D6:4 | C#6:8 -:8 | -:8 C#6:4 E6:4 | D6:8 -:8' }
+    },
+    { // FIRST LIGHT: dawn on the open road. Two-step drums, a choir, an FM bass, a marimba hook, brass in the chorus, a vibraphone bridge
+      name: 'FIRST LIGHT', level: 49, bpm: 110, story: 'The headlights going pale against a sky turning blue, and the first bird out on the wire.',
+      form: 'I2 V8 C8 B4 H4 F8', intro: 'pad', kit: 'linn', groove: 'two', pad: 'choir', room: { hall: 1.3, echo: 3, fb: 0.45, pump: 0.55, top: 11500 },
+      chords: { v: 'Gmaj7 - D/F# - Em7 - Cadd9 D', c: 'Cmaj7 D Em7 Bm7 Cmaj7 D Am7.D G', h: 'Am7 Bm7 Cmaj7 D' },
+      bass: { patch: 'fm', fig: [0, null, null, 12, null, null, 0, null, 0, null, null, null, 12, null, 0, null], drive: [0, 12, null, 12, 0, null, 12, null, 0, 12, null, 12, 0, null, 12, 12] },
+      arp: { patch: 'pluck', fig: [0, null, 2, null, 4, null, 2, null, 0, null, 2, null, 4, null, 5, null] },
+      hook: { patch: 'mallet', tune: 'B5:2 D6:2 F#6:2 D6:2 B5:4 G5:4 | D6:2 B5:2 G5:2 B5:2 D6:8 | A5:2 D6:2 F#6:2 D6:2 A5:4 F#5:4 | D6:2 A5:2 F#5:2 A5:2 D6:8 | G5:2 B5:2 E6:2 B5:2 G5:4 E5:4 | B5:2 G5:2 E5:2 G5:2 B5:8 | E5:2 G5:2 D6:2 G5:2 E5:4 C5:4 | F#5:2 A5:2 D6:2 A5:2 F#5:8' },
+      lead: { patch: 'brass', tune: 'E6:4 G6:4 B5:8 | A5:6 D6:2 F#6:8 | G6:4 E6:4 B5:8 | D6:12 -:4 | C6:4 E6:4 G6:6 B6:2 | A6:6 F#6:2 D6:8 | C6:4 E6:4 F#6:4 A6:4 | G6:12 -:4' },
+      bridge: { patch: 'vibe', tune: 'C6:4 A5:4 E5:8 | D6:4 B5:4 F#5:8 | E6:4 C6:4 G5:8 | F#6:4 D6:4 A5:8' }
     }
   ].map(makeSong);
 
   // every level theme deals from its own pool and every secret song exists, or the page stops here
-  for (let t = 0; t < 25; t++) if (!SONGS.some(S => S.level === t)) throw new Error('level theme ' + t + ' has no songs');
+  for (let t = 0; t < LEVELS.length; t++) if (!SONGS.some(S => S.level === t)) throw new Error('level theme ' + t + ' has no songs');
   for (let k = 1; k <= 3; k++) if (!SONGS.some(S => S.secret === k)) throw new Error('no secret song ' + k);
 
   /* ---------- graph ---------- */
@@ -1972,7 +2620,7 @@ const Music = (() => {
       if (idle) { cue = false; return; }   // a song cued in the garage and not yet begun is called off
       if (!steps) { idle = true; ib = 0; cur = SONGS[song].home; prepare(song); } else fin = 'soft';
     },
-    // the next song for a level theme (0 to 24): each theme shuffles its own pool and deals it out
+    // the next song for a level theme (0 to 49): each theme shuffles its own pool and deals it out
     // like a bag, so a song only comes round again once the rest of its pool has played, and never
     // twice in a row across a reshuffle
     pick(theme) {
@@ -2424,10 +3072,19 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
       if (dot(n, sub(cen0, ctr)) < 0) n = n.map(v => -v); }
     const nr = rot([n[0], n[1], n[2] + piv]).map((v, i) => i === 2 ? v - piv : v);
     const P = fc.pts.map(rot), cen = P.reduce((s2, q) => [s2[0] + q[0], s2[1] + q[1], s2[2] + q[2]], [0, 0, 0]).map(v => v / P.length);
-    if (dot(nr, sub(cam, cen)) <= 0) return;
-    list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1] });
+    const vw = sub(cam, cen), facing = dot(nr, vw); if (facing <= 0) return;
+    list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1], ax: Math.abs(cen[0]), graze: !spec.truck && facing / Math.hypot(...vw) < 0.05 });
   });
-  list.sort((a, b) => b.depth - a.depth);
+  // Two rules for a car's neon edges, both from OBSIDIAN's roof seen from behind (Ryan, 2026-12-21).
+  // Faces at the same depth (a body section's roof, windows and flanks, seen straight on) draw from
+  // the middle out, so the edge between two of them lands on top on both sides; in model order the
+  // roof covered the left pillar lines and the right ones showed over it. And a side window seen
+  // within about three degrees of edge on (graze) draws no roof rail shorter than 8 px: the twisted
+  // quads' normals differ a little from side to side, so near edge on one side's window was culled
+  // and the other's drawn, and its rail stuck up past the roof as a spike on the right only. The
+  // shortest rail this drops is 6.7 px and the shortest it keeps 10.4. The trucks keep both rules out
+  const mid = spec.truck ? 0 : 1;
+  list.sort((a, b) => b.depth - a.depth || mid * (a.ax - b.ax));
   // a vertical gradient over a face: stops are [share of its height from the top, colour]
   const vgrad = (scr, stops) => { const ys = scr.map(q => q[1]), g = c.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys) + 0.01);
     stops.forEach(([t, col]) => g.addColorStop(t, col)); return g; };
@@ -2436,7 +3093,7 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
   const metal = (up, lit) => { const k = 0.85 + 0.3 * lit;
     const col = up > 0.75 ? SKYC : up > 0.35 ? [196, 186, 230] : up > 0.05 ? [128, 120, 168] : up > -0.15 ? [44, 38, 70] : up > -0.6 ? [112, 98, 146] : [62, 52, 84];
     return rgbStr(col, k); };
-  list.forEach(({ fc, scr, lit, up }) => {
+  list.forEach(({ fc, scr, lit, up, graze }) => {
     const k = 0.42 + 0.8 * lit;
     let fill;
     switch (fc.mat) {
@@ -2495,7 +3152,7 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
           poly(c, [[sx, y0], [sx + bw * wd, y0], [sx + bw * wd - bh * 0.7, y0 + bh], [sx - bh * 0.7, y0 + bh]], 'rgba(255,236,250,' + a + ')'); });
         c.restore(); }
     }
-    (fc.edges || []).forEach(([i, j, col]) => { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round';
+    (fc.edges || []).forEach(([i, j, col]) => { if (graze && fc.mat === 'glass' && Math.hypot(scr[j][0] - scr[i][0], scr[j][1] - scr[i][1]) < 8) return; c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round';
       c.beginPath(); c.moveTo(scr[i][0], scr[i][1]); c.lineTo(scr[j][0], scr[j][1]); c.stroke(); });
   });
   // bloom: the red lamps once more, added on top with a wide halo so they glow through the dither. One
@@ -2732,7 +3389,7 @@ const CARS = [
     side: 'quarter', rims: 'slot', gull: true, rub: true, brushed: true }) }
 ];
 window.__cars = CARS;   // test handles (tests/icon.cjs draws the app icon's car from __cars)
-window.__trucks = TRUCKS; window.__traffic = TRAFFIC;
+window.__trucks = TRUCKS; window.__traffic = TRAFFIC; window.__levels = LEVELS;
 // The fifteen frames of one car (five yaw steps from three lane views), made when it is first driven.
 function carFrames(scene, car) {
   if (scene.textures.exists('p' + car.id + '2C')) return;
@@ -3347,7 +4004,7 @@ function drawPlate(c, pw, ph, acc, shadow, k) {
 }
 
 // Everything drawn for one theme. Made the first time the theme is shown (a level or the garage
-// preview) and dropped again when another takes over, since 25 themes' worth would be over 100 MB
+// preview) and dropped again when another takes over, since 50 themes' worth would be over 250 MB
 // of textures on a phone. Each theme has its own random seed, so it looks the same every time.
 const THEME_KEYS = ['sky', 'orb', 'mtn', 'city', 'palmA', 'palmB', 'palmC', 'palmD', 'bush', 'refl', 'lamp', 'pool', 'glow'];
 function dropTheme(scene, i) { THEME_KEYS.forEach(k => scene.textures.exists(k + i) && scene.textures.remove(k + i)); }
@@ -3451,6 +4108,15 @@ function themeArt(scene, i) {
         c.restore();
         c.save(); c.strokeStyle = mix(L.orb[0], '#ffffff', 0.7); c.lineWidth = 3; c.globalAlpha = 0.85;
         c.beginPath(); c.arc(cx, cy, rad - 1.5, Math.PI * 0.9, Math.PI * 1.6); c.stroke(); c.restore();
+        // a crescent (phase, how far the night side's disc sits from the moon's, in radii): the dark
+        // of the moon drawn over the lit sphere toward the lower right, faintly lit by earthshine, so
+        // the light from the upper left leaves the lit limb as a crescent and the halo round it all
+        if (L.phase) {
+          c.save(); c.beginPath(); c.arc(cx, cy, rad + 1, 0, Math.PI * 2); c.clip();
+          const ex = cx + rad * L.phase, ey = cy + rad * L.phase * 0.35, eg = c.createRadialGradient(ex - rad * 0.3, ey - rad * 0.3, rad * 0.1, ex, ey, rad);
+          eg.addColorStop(0, mix(L.sky[1][1], L.orb[2], 0.3)); eg.addColorStop(1, mix(L.sky[0][1], L.orb[2], 0.12));
+          c.fillStyle = eg; c.beginPath(); c.arc(ex, ey, rad * 1.02, 0, Math.PI * 2); c.fill(); c.restore();
+        }
       }
     };
     const OW = Math.round(180 * (L.orbS ?? ORB[L.kind][1])) * 2;
@@ -3472,13 +4138,14 @@ function themeArt(scene, i) {
         let hs = [r(), r(), r(), r(), r()], jit = 0.7;
         while (hs.length <= SEG) {
           const nx = []; for (let k = 0; k < hs.length - 1; k++) nx.push(hs[k], (hs[k] + hs[k + 1]) / 2 + (r() - 0.5) * jit);
-          nx.push(hs[hs.length - 1]); hs = nx; jit *= rough;
+          nx.push(hs[hs.length - 1]); hs = nx; jit *= L.dunes ? rough * 0.55 : rough;
         }
         const lo = Math.min(...hs), hi = Math.max(...hs);
         // the power sharpens summits and flattens valleys; taller toward the screen edges, lower behind the city and sun
         // mesas: the height snaps to three terraces with only a slight slope on each, so the ranges
         // read as flat-topped buttes with cliffs between them
-        const lift = t => { if (!L.mesa) return Math.pow(t, 1.5); const m = Math.min(1, t * 1.4), st = Math.floor(m * 3) / 3; return st + (m - st) * 0.18; };
+        // dunes: the jitter dies away fast and the heights are eased, so the ridges roll
+        const lift = t => { if (L.dunes) return t * t * (3 - 2 * t); if (!L.mesa) return Math.pow(t, 1.5); const m = Math.min(1, t * 1.4), st = Math.floor(m * 3) / 3; return st + (m - st) * 0.18; };
         const pts = hs.map((v, k) => { const x = k * w / SEG, e = 0.4 + 0.6 * Math.pow(Math.abs(x / w * 2 - 1), edge);
           return [x, h - base - amp * e * lift((v - lo) / (hi - lo))]; });
         const outline = () => { c.beginPath(); c.moveTo(0, h); pts.forEach(([x, y]) => c.lineTo(x, y)); c.lineTo(w, h); c.closePath(); };
@@ -3486,7 +4153,15 @@ function themeArt(scene, i) {
         c.save(); outline(); c.clip(); c.fillStyle = lit;
         // layered rock on a mesa instead of a lit face per peak
         if (L.mesa) { c.strokeStyle = lit; c.globalAlpha = 0.55; c.lineWidth = 2.5; for (let y = h - 6; y > h - base - amp; y -= 13) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y + 3); c.stroke(); } c.globalAlpha = 1; }
-        for (let k = 3; k < SEG - 2 && !L.mesa; k++) {
+        // a wireframe range (wire), the vector arcade look: no lit faces or gullies, but a neon line
+        // from every other point of the ridge down and out toward the viewer, and contours across
+        if (L.wire) {
+          c.strokeStyle = L.mtnEdge; c.lineWidth = 2.5; c.globalAlpha = 0.2 + 0.5 * rimA;
+          for (let k = 0; k <= SEG; k += 2) { const [x, y] = pts[k]; c.beginPath(); c.moveTo(x, y); c.lineTo(w / 2 + (x - w / 2) * 1.25, h); c.stroke(); }
+          for (let y = h - 8; y > h - base - amp; y -= 14) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+          c.globalAlpha = 1;
+        }
+        for (let k = 3; k < SEG - 2 && !L.mesa && !L.wire; k++) {
           const [px, py] = pts[k];
           if ([-3, -2, -1, 1, 2, 3].some(d => pts[k + d][1] < py)) continue;      // only the main peaks
           const dir = px < w / 2 ? 1 : -1;
@@ -3503,7 +4178,7 @@ function themeArt(scene, i) {
         }
         // gullies down the fall line (pass 12): darker on faces turned from the sun, lighter on faces
         // toward it, so the rock reads as carved rather than a flat cut-out
-        if (!L.mesa) for (let k = 2; k < SEG - 1; k += 2) {
+        if (!L.mesa && !L.wire && !L.dunes) for (let k = 2; k < SEG - 1; k += 2) {
           const [x, y] = pts[k], s = pts[k + 1][1] - pts[k - 1][1], tall = h - y; if (tall < 26) continue;
           const toSun = (s > 0) === (x < w / 2), dn = s > 0 ? 1 : -1, len = tall * (0.25 + r() * 0.35);
           c.globalAlpha = toSun ? 0.35 : 0.5; c.strokeStyle = toSun ? mix(lit, L.mtnEdge, 0.3) : hue(col, -0.55, cool); c.lineWidth = 2.5;
@@ -3766,7 +4441,7 @@ function makeArt(scene) {
   // arrow board frames: lit and dark for each direction, flashed by the scene
   [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
     tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
-  // The tape is the one thing on the road worth driving into, so it has to read on all 25 themes.
+  // The tape is the one thing on the road worth driving into, so it has to read on every theme.
   // It used to be a see-through cyan outline, which far off shrank to a thin cyan frame that matched
   // the grid and lane dashes of half the themes. Now it is solid: a white shell (every road is dark),
   // an 80s sunset-stripe label, a dark window with the reels, and a warm halo. Light, saturated and
@@ -3833,7 +4508,7 @@ const mission = k => MIS[k] || (MIS[k] = (() => {
   const [kind, g0] = MISSIONS[k % MISSIONS.length], goal = g0 * (Math.floor(k / MISSIONS.length) + 1);
   return { kind, goal, max: !!MIS_MAX[kind], text: MIS_TEXT[kind](goal) };
 })());
-// Laps: the 25 levels are a lap, and after the last one the run goes round again, faster (ramp), with
+// Laps: the 50 levels are a lap, and after the last one the run goes round again, faster (ramp), with
 // stars of its own. Level n is level n % LAP + 1 of lap floor(n / LAP) + 1, and keeps its goals and best
 // under n, so a lap's levels open one at a time as the first lap's do.
 const LAP = LEVELS.length;
@@ -3864,6 +4539,16 @@ class Drive extends Phaser.Scene {
     // each level's goals (GOAL_FINISH and so on), and its stars, the goals counted. Saves from before
     // the goals held only a count: 3 is every goal and 1 the finish, and 2 is taken as the finish and
     // the tapes, which keeps every count and so every unlock
+    // A lap was 25 levels until decision 32 made it 50. A save keeps goals and bests under the level's
+    // number, lap * 25 + i before, so lap 2 and later move to lap * 50 + i (a lap 2 clear stays one, and
+    // now waits behind levels 26 to 50), and the endings seen are dropped, since lap 1 now ends at 50.
+    // nh_lap is the lap the save was made with. Written here, at boot, never during play.
+    const was = store.get('nh_lap', 25);
+    if (was !== LAP) {
+      const move = n => Math.floor(n / was) * LAP + n % was;
+      for (const key of ['nh_goals', 'nh_stars', 'nh_lvtop']) { const o = store.get(key, null); if (!o) continue; const x = {}; for (const k in o) x[move(+k)] = o[k]; store.set(key, x); }
+      store.set('nh_pick', move(store.get('nh_pick', 0))); store.set('nh_end', []); store.set('nh_lap', LAP);
+    }
     this.goals = store.get('nh_goals', null);
     if (!this.goals) {
       const old = store.get('nh_stars', {}); this.goals = {};
@@ -4402,7 +5087,7 @@ class Drive extends Phaser.Scene {
     if (this.ttl) this.showTitle(false);
     [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, ...this.starI, ...this.starL, ...this.endRoll, ...this.pz.all].forEach(o => o.setVisible(false));
     this.tweens.killTweensOf(this.endRoll); this.rolling = false;
-    if (this.endList.text) this.endList.setText('');   // its canvas is the height of 25 lines
+    if (this.endList.text) this.endList.setText('');   // its canvas is the height of 50 lines
   }
   // the play HUD, hidden for the ending, whose roll runs the screen's height
   hudOn(on) { this.hudBits.forEach(o => o.setVisible(on)); }
@@ -4553,7 +5238,7 @@ class Drive extends Phaser.Scene {
     if (this.state === 'clear' && this.endingDue) return this.showEnding();
     this.state === 'clear' ? this.nextLevel() : this.retry();
   }
-  // The end of a lap (pass 16): the road runs on, empty, while the lap's 25 levels roll up the screen
+  // The end of a lap (pass 16): the road runs on, empty, while the lap's 50 levels roll up the screen
   // like credits, each with a pip for each goal met, then a last card with the lap's stars, the run's
   // score and the rank, and the next lap to drive on into. Shown once a lap; a tap skips the roll.
   showEnding() {
@@ -4574,8 +5259,10 @@ class Drive extends Phaser.Scene {
     this.endList.setText(names.join('\n')).setY(y0 + 140); g.setY(y0 + 140);
     this.endFoot.setText('THE ROAD KEEPS GOING').setY(y0 + 140 + LAP * LH + 40);
     this.endRoll.forEach(o => o.setVisible(true).setAlpha(1));
-    // until the last line sits a little above the middle of the screen
-    this.tweens.add({ targets: this.endRoll, y: '-=' + (this.endFoot.y - 440), duration: 13000, onComplete: () => this.endCard() });
+    // until the last line sits a little above the middle of the screen, at 150 world px a second (about
+    // 16 s for 50 levels; the 25 of the first build rolled in 13 s at 122)
+    const run = this.endFoot.y - 440;
+    this.tweens.add({ targets: this.endRoll, y: '-=' + run, duration: Math.round(run / 0.15), onComplete: () => this.endCard() });
     this.waitUntil = this.time.now + 400;
   }
   endCard() {

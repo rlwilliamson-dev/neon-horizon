@@ -53,7 +53,7 @@ const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, 
     const s = window.__game.scene.keys.drive, P = window.__perf;
     P.links0 = P.links; P.images = 0;
     const ai = s.add.image; s.add.image = function (...a) { P.images++; return ai.apply(this, a); };
-    s.starsWon = Object.fromEntries([...Array(25)].map((_, i) => [i, 3])); s.refreshGarage(); s.lvlSel = 0; s.drive(); s.shield = 1e9;
+    s.starsWon = Object.fromEntries([...Array(window.__levels.length)].map((_, i) => [i, 3])); s.refreshGarage(); s.lvlSel = 0; s.drive(); s.shield = 1e9;
     // a driver who changes lane now and then, so tapes are taken and things get hit
     setInterval(() => { if (s.state === 'play') s.steer(Math.random() < 0.5 ? -1 : 1); }, 900);
   });

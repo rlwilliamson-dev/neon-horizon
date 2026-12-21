@@ -44,11 +44,12 @@ const FORM = [['intro', 4], ['verse', 8], ['chorus', 8], ['breakdown', 4], ['fin
 
   const SONGS = await page.evaluate(() => window.__music.songs);
   const pick = (process.argv[3] || `1-${SONGS.length}`).split(',').flatMap(r => { const [a, b = a] = r.split('-').map(Number); return [...Array(b - a + 1)].map((_, i) => a + i - 1); });
+  const THEMES = Math.max(...SONGS.map(S => S.level)) + 1;   // the secret songs are level -1
   let bad = 0;
   for (const [row, n] of pick.entries()) {
     const t0 = Date.now();
     // in end mode, the next song comes from the next level theme's pool, a different one per row
-    const pool = SONGS.map((S, i) => [S, i]).filter(([S]) => S.level === (SONGS[n].level + 1) % 25), m = END ? pool[n % pool.length][1] : null;
+    const pool = SONGS.map((S, i) => [S, i]).filter(([S]) => S.level === (SONGS[n].level + 1) % THEMES), m = END ? pool[n % pool.length][1] : null;
     const name = END ? `${SONGS[n].name} to ${SONGS[m].name}` : SONGS[n].name;
     const r = await page.evaluate(async ([n, level, row, rows, name, m, form, rate, late]) => {
       const out = m === null ? await window.__music.render(n, level, rate) : await window.__music.renderEnd(n, m, rate, late);
