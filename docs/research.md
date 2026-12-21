@@ -1070,3 +1070,230 @@ Ryan chose to rewrite every song ("re-write them all"), heard three demos on the
 - **Rooms.** Every song sets its hall and small-room mix, echo time and feedback, sidechain depth, tape drive and top end.
 
 What the renders measured: choruses at -18.1 to -15.0 dB with no combo and -18.0 to -14.9 with every layer on (the first fourteen of pass 7 sat at -17.2 to -18.9 before the retro layer, and -17.6 to -15.3 after it), peaks at most 0.57, every level change and late finish clean in `tests/music.cjs end` and `hold`, and every song rendered in headless Firefox. The game's own checks pass: the fairness check over 30 minutes (no hazard in an arrow's lane, nothing unavoidable at 1.5 units, 7 tight spots at 3 units, inside the usual 5 to 13), the playtest at 59.9 fps, and the resource check as an Android phone over levels 1 to 5 (60 fps, 68 to 84 draw calls, 25.3 to 32.1 MB of heap, no late steps, one AudioContext, five LFOs). The latin groove's congas made its three songs the loudest, so they were turned down about 3 dB. Not yet known: how it sounds to Ryan, and whether the phone still glitches.
+
+# Pass 15: scoring, the combo, stars, and what makes a level worth replaying
+
+2026-12-20. After 16 levels of v1.2.0, Ryan said the scoring seems arbitrary: 10,000s by the end of level 1, most of it apparently for just driving. He doesn't understand the combo. And two hits give one star even if everything else was perfect. He asked for research on similar games, on what makes them fun to replay, and on other ways to earn stars. I measured what the game pays out first, then read about how other games score, show a combo and hand out stars. Nothing in this pass has been built.
+
+## What a level pays now
+
+The rules, from `update()`, `collect()` and `levelClear()`:
+
+- Driving earns 3 points a unit times the multiplier, every frame. At x1 that is 21 to 34 points a second, by speed; at x5, 105 to 170.
+- A tape is 100 times the multiplier (a gold one 1,000).
+- The multiplier is 1 + floor(combo / 4), capped at 5. The combo counts tapes since the last hit and resets at every level.
+- Stars are 3 for no hits, 2 for one, 1 for more. The clear bonus is 5,000, 2,500 or 1,000.
+
+To see where the points come from, I fast-forwarded levels 1 to 25 with nobody in the way, as `tests/traps.cjs` does. I recorded every tape and hazard as it reached the car, then scored four players against the same roads with the game's own rules:
+
+- **PERFECT** takes the fewest hits a player moving one lane per 3 units of distance can manage, then as many tapes as possible.
+- **STRONG** takes 80% of those tapes and is hit once.
+- **AVERAGE** takes 60% and is hit twice.
+- **CASUAL** takes 40% and is hit twice.
+
+STRONG, AVERAGE and CASUAL are averaged over 300 random runs each. Hits slow the car a little in the game; the model ignores that.
+
+| Level | Song | Tapes | PERFECT (distance / tapes / bonus) | STRONG | AVERAGE | CASUAL |
+|---|---|---|---|---|---|---|
+| 1 | SUNSET STRIP | 25 | 16,505 (3,605 / 7,900 / 5,000) | 9,853 | 5,800 | 4,329 |
+| 5 | HEATWAVE | 40 | 33,006 (8,606 / 19,400 / 5,000) | 20,414 | 11,984 | 7,858 |
+| 10 | CORONA | 41 | 27,700 (8,300 / 14,400 / 5,000) | 17,484 | 10,095 | 7,217 |
+| 15 | SLOT CANYON | 47 | 34,011 (7,611 / 21,400 / 5,000) | 21,950 | 13,085 | 8,610 |
+| 20 | LIGHTSPEED | 56 | 29,605 (8,205 / 16,400 / 5,000) | 18,845 | 11,386 | 7,648 |
+| 25 | HORIZON LINE | 50 | 36,367 (8,467 / 22,900 / 5,000) | 24,029 | 14,418 | 9,464 |
+
+Over all 25 levels:
+
+| Player | Distance | Tapes | Bonus |
+|---|---|---|---|
+| PERFECT | 26% | 59% | 15% |
+| STRONG | 30% | 56% | 13% |
+| AVERAGE | 38% | 54% | 9% |
+| CASUAL | 44% | 43% | 13% |
+
+So the tapes earn the most, and distance is a quarter to under half. It doesn't feel that way because distance is what you watch. The counter climbs every frame whatever you do, and at x5 it climbs five times as fast. A strong player ends level 1 near 10,000 and level 3 near 39,000, so by the time anything has happened the numbers are already big. The multiplier also multiplies the driving, so the combo's reward is mostly more points for time. Levels offer 25 to 65 tapes (median 45), and the breakdown's tape trails add to that.
+
+The combo is invisible until it has already happened. Nothing says that tapes build it, that a step comes every 4 tapes, or that x5 is the top. A missed tape does not break it; only a hit does, so it is really "tapes since your last hit", which the word combo does not suggest. The HUD shows X2 COMBO once it is x2 and drops the text when a hit resets it, with no sign of how close the next step is. The band adds a layer at each step, but nothing ties that to the number on screen. The perfect player spends 17 s of level 1's 65 at x5, and 28 to 48 s of the later levels.
+
+Stars only count hits. STRONG gets 2 stars, AVERAGE and CASUAL 1. A player with two hits who took every tape gets the same single star as one who took none, which is what Ryan noticed.
+
+## Scoring in other games
+
+- **OutRun** scores driving too: points keep coming while the car moves. But the big number is the time bonus at the goal, a million points for every second left on the clock, which is why the best runs take the shortest route (fan wikis and a high-score site, consistent with each other).
+- **Crossy Road** scores one point a hop forward and nothing else. Friends' best scores stand along the road at the distance they reached, a target you can see coming (PocketGamer review; a Game Developer analysis calls them a call to action).
+- **Subway Surfers** scores distance times a multiplier earned from mission sets, up to 30 (fan guides; the exact formula is not official).
+- **Race the Sun:** a player's account says blue tris raise the multiplier and pay 100 times it, and a hit cuts the multiplier by 5 rather than resetting it (TrueAchievements comment, unconfirmed).
+- **Writing on scoring.** An itch.io piece on arcade scoring argues for scores tied to skill (combos, accuracy, risk taken), immediate feedback for every gain, and more than one path to a high score. Ben Serviss on Game Developer points to Devil May Cry, which ranks on style, time and orbs found as well as damage, so the best rank asks for a balance rather than one number pushed as high as it goes.
+
+## Combos that can be read
+
+- **Guitar Hero:** a row of 10 lights over the multiplier counts the notes to the next step. Every 10 notes in a row raise it, from x1 to x4. Each step has its own colour, and a miss resets it (Guitar Hero wiki, ScoreHero).
+- **Beat Saber:** x1, x2, x4, x8 as the combo grows. A miss halves the multiplier rather than resetting it (BSMG wiki and Road to VR).
+- **Downwell:** the combo counts kills before you land, it is on screen as you build it, and landing ends it. Ending a combo of 8, 15 or 25 pays gems, a charge or a hit point (fan wiki and guides).
+- **Alto's Adventure:** the scarf grows as tricks are chained and shrinks when you stop. The combo is drawn on the character rather than written in the corner (iMore walkthrough).
+
+The common thread is that progress toward the next step is always visible, the break is an event you see and hear, and the rule fits in one line.
+
+## Stars and grades in other games
+
+- **Angry Birds:** stars by score, with a threshold for each level (fan wiki and guides).
+- **Cut the Rope:** each level has three stars to collect, and finishing doesn't need them. Cut the Rope 2 has three separate objectives a level (Wikipedia).
+- **Bad Piggies:** one star for reaching the finish. The other two come from goals that vary by level (a time limit, a star crate, no damage, finishing without a given part), and they are cumulative: you don't need all three in one go (PocketGamer guides).
+- **Rayman Jungle Run:** 100 lums a level, and a skull tooth at 8, at about half (sources say 45 or 50) and at all 100 (RayWiki, MobyGames).
+- **Thumper:** C, B, A or S for each part, from hitting every thump, avoiding damage, perfect turns and bonus thumps (official manual).
+- **Beat Saber:** ranks from SS to E by the share of the maximum score (BSMG wiki, Japanese page).
+- **Audiosurf:** named bonuses at the end of a song, each a share of the score: Clean Finish (an empty grid, 25%), Seeing Red and Butter Ninja (95% of the red or yellow blocks, 5% each), Ninja Mono (dodge every grey, 30%) (several cheat and wiki sites that agree).
+- **Giana Sisters:** a low death count earns up to two of the stars, and other criteria the rest (GOG forum, developer's answer).
+
+A blog on three-star design argues that three stars count up from a baseline, so each reads as an achievement where a five-point scale reads as deductions, and that a lower first result is a visible reason to come back (practitioner opinion, not research).
+
+## Why people play again
+
+- A thesis on roguelikes cites Krall and Menzies (2012): people replay for social reasons, challenge, experience, mastery, impact and completion. I read the summary, not the paper.
+- A DiGRA abstract found that flow during play predicted how much people meant to play again.
+- Near misses: Clark and others (2009, *Neuron*) found that gambling near misses raised the wish to keep playing. A 2022 replication held up that part, and a Candy Crush study (2016) found near misses gave the strongest urge to continue of any outcome, while also being the most frustrating.
+- For Neon Horizon the takeaway is to show how close you came (to a best, to a star) at the moment it is closest.
+
+What the game has for replay now: a best score and stars per level, cars unlocked by stars, the songs dealt differently each time (and so a different level length and pacing), and the secret songs. What it lacks:
+- a second reason to replay a level, besides having been hit;
+- a target you can see while you drive;
+- a way to score besides tapes and time.
+
+## Proposals, ranked
+
+1. **Stars from three goals, each kept once earned.** This is Bad Piggies and Cut the Rope 2's idea: one star for FINISH, one for TAPES (taking at least half of the tapes that reached the car), and one for NO HITS. You can earn them on different attempts. The results screen names each goal as its star pops in (FINISHED, TAPES 31 OF 45, NO HITS), and the garage shows which of the three a level has.
+   - Against the measured players, STRONG would earn FINISH and TAPES on any run and NO HITS on a clean one. AVERAGE (53% of the tapes) would earn two, just, and CASUAL (35%) one.
+   - The car thresholds (5 to 60 of 75) still count stars, so they stand, but the cars would come a little sooner.
+   - Saved stars are a count per level today and would become three marks. An old 3 maps to all three goals. An old 1 or 2 can't say which goals it stood for, so the old count should stay as a floor and no car is locked again.
+2. **Points for playing, not for time.** Drop the distance points, so the score only moves when you do something, and every change comes with a popup: tapes times the multiplier, the clear bonus, and close passes if proposal 6 is built. On the measured runs a perfect level 1 falls from 16,505 to 12,900 and an average one from 5,800 to about 3,700. Every point then traces back to something the player did. The multiplier then only multiplies tapes, which makes the combo's reward plain. The softer version keeps 1 point a unit, never multiplied (1,400 to 2,600 a level). Either way the saved bests no longer compare, so they would start fresh.
+3. **A combo you can read.**
+   - Four pips under the multiplier fill with each tape toward the next step, after Guitar Hero's ten lights, with a colour for each step.
+   - A big X3 pops over the car at each step, as the band's new layer comes in.
+   - A hit that breaks x2 or more shows COMBO LOST.
+   - One line of help on the title screen: TAPES BUILD THE COMBO, HITS BREAK IT.
+   - The pips are drawn into the HUD Graphics already redrawn every frame, and the popups come from the existing pool, so there is nothing new per frame.
+   - Open: whether a missed tape should cost a step (Beat Saber halves on a miss). It would make the combo measure what its name says, at the cost of being harsher.
+4. **Your best, while you drive.** The level's best score in small type under the score, turning to NEW BEST as you pass it. On the results, how close you came: 1,200 SHORT OF BEST, or TAPES 21 OF 45 (2 SHORT). This uses Crossy Road's markers and the near-miss research. It is one Text that changes rarely.
+5. **Named bonuses at LEVEL CLEAR**, after Audiosurf: NO HITS, EVERY TAPE, TOP COMBO X5, each worth a share of the level's score in place of today's flat 1,000 to 5,000. It mostly overlaps with 1, so it is lower.
+6. **Close passes** (pass 4 proposal 4, pass 13 proposal 8): points and a combo step for passing a car in the next lane while staying in yours. A second way to score, and the one skill the game asks for but doesn't reward.
+7. **Missions across runs** (pass 13 proposal 11), shown in the garage. Still last; the three goals of proposal 1 do most of the job inside each level.
+
+What should stay: the shield, the wreck and the retry of only that level. Juul's finding (pass 8) is that cheap failure the player owns is what casual players like. The combo resetting each level, so level scores compare, should stay too.
+
+## Open choices for Ryan
+
+- Stars: three goals (proposal 1), a score threshold per level (Angry Birds, simpler but harder to read, and every level would need tuning), or a softer count of hits (3 for none, 2 for up to two).
+- The tape goal: half, 60% or three in four. Measured: STRONG takes 70% of the tapes that reach the car, AVERAGE 53%, CASUAL 35%. A perfect player can reach 71 to 97% at a comfortable lane change (88% on average), and 95 to 100% at the fastest.
+- Distance points: none, or a flat 1 a unit.
+- Whether a missed tape costs a combo step.
+- Old best scores: start fresh, or keep them (they could not be beaten under proposal 2).
+
+Sources:
+- https://itch.io/blog/810141/what-makes-a-great-scoring-system-lessons-from-the-arcade (read)
+- https://www.gamedeveloper.com/design/just-make-my-numbers-go-up-breaking-our-addiction-to-points (Ben Serviss, read)
+- https://giantbomb.com/wiki/Games/OutRun, https://retroxp.substack.com/p/xp-arcade-outrun, https://lvlupscore.com/score/100380 (OutRun's scoring, search summaries)
+- https://www.pocketgamer.com/crossy-road/review/, https://www.gamedeveloper.com/design/what-design-lessons-can-we-learn-from-crossy-road- (search summaries)
+- https://www.appgamer.com/subway-surfers/strategy-guide/score-multiplier-explained, https://sybo.helpshift.com/hc/ar/5-subway-surfers/faq/211-score-multiplier (search summaries)
+- https://www.trueachievements.com/viewcomment.aspx?commentid=1230500 (Race the Sun, a player's comment)
+- https://guitarhero.fandom.com/wiki/Multiplier, https://wiki.scorehero.com/GuideScoringSystemFAQ (search summaries)
+- https://bsmg.wiki/ranking-guide.html, https://roadtovr.com/beat-saber-studio-shows-get-highest-score-new-video/ (search summaries)
+- https://downwell.fandom.com/wiki/Combos, https://www.pcgamer.com/the-compulsive-chain-combos-of-downwell (search summaries)
+- https://www.imore.com/altos-adventure-tips-tricks-and-pointers-get-you-past-triple-backflip-and-more (search summary)
+- https://angrybirds.fandom.com/wiki/Stars?oldid=5182 (search summary)
+- https://en.wikipedia.org/wiki/Cut_the_Rope, https://cuttherope.fandom.com/wiki/Gameplay_elements (search summaries)
+- https://www.pocketgamer.com/bad-piggies/bad-piggies-3-star-level-guide-ground-hog-day-levels-1-1-to-1-12/ (search summary)
+- https://raymanpc.com/wiki/en/Skull_Teeth, https://www.mobygames.com/game/60410 (search summaries)
+- https://thumpergame.com/manual/ (search summary; read in pass 8)
+- https://audiosurf.fandom.com/wiki/File:Clean_finish_logo.JPG, https://cheatcc.com/articles/audiosurf-cheats-codes-cheat-codes-walkthrough-guide-faq-unlockables-for-pc-pc/ (search summaries)
+- https://gog.com/forum/giana_sisters_series/how_the_starrating_is_calculated, https://yukaichou.com/gamification-analysis/graduated-achievement-design-stars-badges-collections/, https://itch.io/post/13681977 (three-star design, search summaries)
+- https://projekter.aau.dk/projekter/files/201284778/Speciale.pdf (Krall and Menzies, cited secondhand), https://dl.digra.org/index.php/dl/article/download/2975/2959/3018 (flow and replay, abstract)
+- https://open.library.ubc.ca/cIRcle/collections/24/items/1.0417326 (replication of Clark et al. 2009), https://link.springer.com/article/10.1007/s10899-016-9611-0 (near misses in Candy Crush) (abstracts)
+
+## What was built (decision 29)
+
+Ryan said to build all seven, the same day. They went in with the defaults the open choices named: the tape star at half, no distance points, a missed tape costs nothing, and best scores start again under new keys. One change from the proposals: close calls do not raise the combo, so its rule stays "tapes since your last hit" and fits on the title screen in one line. A close call is a hazard that was in the car's lane nearer than 4 units and missed it, worth a tape's points times the combo. The bonuses at the clear are LEVEL CLEAR +1,000, NO HITS +50%, 90% OF TAPES +25% and COMBO X5 +25%, as shares of the level's points before them. A scripted clean level with 18 tapes taken scored 5,400 for the tapes and 11,800 with the bonuses; a level with one hit and six tapes scored 2,100. Old saves kept every star count: a 3 became all three goals, a 1 the finish, and a 2 the finish and the tapes. None of it has been played by a person yet.
+
+# Pass 16: the title and garage screens
+
+Ryan, 2026-12-20: the loading screens and the loadout screen look a bit generic; look at 16-bit games, see how they handled screens like these, and plan a better one. I looked at the screens themselves (Sega Retro's galleries, the F-Zero wiki, Slipstream's Steam page), read what I could find on title screens, attract modes and reaching a phone screen with one thumb, and mocked up a new title and garage over the running game with its own textures. Nothing in `index.html` has changed.
+
+## What ours do now
+
+The title is the logo bobbing over the scene, TAP TO START blinking, a best score, and six lines of help set in the middle of the road. MUSIC ON sits in the top right corner and CRT ON in the bottom left, as plain words. Getting from the title to the road takes two taps (the title, then DRIVE in the garage).
+
+The garage is two rounded boxes with the same thin pink line, over the dimmed scene. Each holds one thing at a time, a car or a level, with < and > either side, so you can't see how many cars or levels there are, which levels you have cleared or what unlocks next without paging through them. The cars have no words beyond their names. DRIVE is large blinking text with no button under it, MISSIONS is small text in a corner and BACK is small text in the other. Everything is centred text in boxes, which reads more like a web form than a game screen. The car's arrows sit about 270 px down a 960 px screen, in the top third, the hardest place to reach with the thumb of the hand holding the phone.
+
+## What 16-bit racers did
+
+- **OutRun** (arcade, 1986). The title is the logo inside an oval emblem with a little beach scene in it, over the attract mode: the game drives itself on the road behind. The music is picked on the car's radio. The screen shows the driver's hand on the dial and says SELECT MUSIC BY STEERING, so the choice happens inside the car rather than in a menu. Wikipedia credits the radio as a deliberate part of the design (search summary).
+- **Turbo OutRun** (arcade, 1989). The logo over a skyline with the dashboard and a hand on the gear lever along the bottom.
+- **OutRun 2019** (Mega Drive, 1993). MUSIC SELECT is a list of song names over a wireframe car on a vector grid: the nearest thing in the period to the synthwave look.
+- **F-Zero** (SNES, 1990) and **Super Hang-On** (Mega Drive, 1989). The menu sits on the title under the logo (GRAND PRIX, PRACTICE, RECORDS on the road; NEW GAME and PASSWORD), with no separate press start.
+- **Road Rash II** (Mega Drive, 1992). BIKE SHOP in its own chrome italic lettering, over a framed card: a portrait of the rider, the bike's name, three short lines of personality ("Very fast. Very expensive. And very, very RED!"), its numbers, and below that every bike as a list with a box cursor.
+- **Virtua Racing Deluxe** (32X). Every choice is on screen at once as tiles, the picked one lit and the rest greyed, and each frame's label sits on its top border, breaking it (CAR SELECT, TRANSMISSION). Super Hang-On's Mega Drive mode does the same with COMMAND, RIVAL, MECHANIC and SPONSOR, each with a portrait.
+- **Super Hang-On** (arcade, 1987) puts its four classes on a world map. **Power Drift** (arcade, 1988) shows its five courses as postcards along a grandstand, with the drivers in the stands and the cars lined up below. Picking a course is picking a place, and you see all of them.
+- **OutRunners** (Mega Drive) shows each car with its driver beside the road and a line about it (EASY HANDLING).
+- **Slipstream** (2018), a modern game in this style, sets its HUD on slanted plates. Its Steam page only shows play, not menus.
+
+What they share:
+
+- The screen is a place (a radio, a grandstand, a shop), or the logo is a badge over the game running behind it. Text floating over a dimmed scene, as ours does, is the one thing none of them do.
+- Every choice is on screen at once, as a list, a map or a row of postcards, with a box cursor. The picked one is lit and the rest are dim, so you can see what there is and where you stand. Ours pages through one at a time.
+- Frames are chunky and bevelled, with their labels on the border, and each screen's name gets its own lettering.
+- What you pick has some personality: a line, a portrait, a number.
+- The title has few words. Arcade attract modes cycled the title, the score table and a demo (TV Tropes, Giant Bomb, search summaries), and Kotaku's piece on the old title screens calls them the lure, made to sell everything the game stood for. Instructions lived on the cabinet or in the manual.
+
+## Phones
+
+Steven Hoober watched 1,333 people use their phones: 49% held them in one hand, 36% cradled them and 15% used both hands, and 67% touched the screen with the right thumb (cited by Scott Hurff on Game Developer, 2014). With the thumb resting on the lower right, the bottom of the screen is the easy reach and the top corners the hardest. Smashing Magazine's thumb-zone piece says the same: frequent controls at the bottom, rare ones up top. So DRIVE belongs along the bottom, the car and level pickers in the middle, and BACK and the settings toggles in the corners. These figures are from the early smartphone years and the phones are taller now, which only makes the top harder to reach.
+
+Item 5 (filling the screen) will make the world taller on tall phones. If both screens are laid out in three bands (a top bar, the car and level in the middle, the controls along the bottom), anchored to the top and bottom edges, the extra height can go to the middle later without a new layout.
+
+## Proposals, ranked
+
+1. **A garage that shows everything.** Mocked up.
+   - Frames are bevelled plates with cut corners and their label on the top border (CAR 2 OF 7, LEVEL 5 OF 25).
+   - The car keeps its side view, with a line about it under its name, and under that all seven cars as chips. The locked ones are dark shapes with the stars they need. A tap on a chip picks it, and the swipes and arrow keys still work.
+   - The levels are all 25 as postcards in a 5 by 5 grid, each a tiny picture of its own sky, sun, grid and road, with its stars as three pips. The locked ones are dark with their number. Under the grid: the name, the three goals and the best score.
+   - The top bar has BACK as an icon plate, GARAGE, and a plate with the stars and the rank that opens the missions.
+   - The track row becomes a car stereo with a green LCD, after OutRun's radio (the tapes are the game's collectible, so a tape deck fits).
+   - DRIVE is a big plate across the bottom.
+   - Cost: the plates and postcards are drawn when the garage opens and never per frame, the chips are the side views at a tenth of their size (no new textures), and the postcards come from each theme's colours in `LEVELS` without drawing its art.
+2. **A title that gets you driving in one tap.** Mocked up.
+   - The logo stays. Under it a framed panel turns every few seconds between HOW TO PLAY (with a cone, a car and a tape drawn in), YOUR RECORDS (best run, stars, rank, secret tracks) and NOW PLAYING, with dots for the page. It replaces the six lines of help.
+   - DRIVE is a big plate naming the level it starts: the first level without all its stars, or the last one picked, with the car last driven. One tap goes from the title to the road. GARAGE and MISSIONS sit either side of the car.
+   - Music and CRT become icon plates in the bottom corners, the set the pause button would join (item 4).
+3. **An attract mode.** After a few seconds on the title, the car drives itself through real traffic, as OutRun's did, showing what the game is before the first tap. It needs an autopilot (the fairness check already finds safe paths) and spawning on the title, so it is more work and more risk. After 1 and 2.
+4. **The logo as a badge**: a frame or emblem behind it, and a glint across the chrome now and then. Small.
+5. **A drive-off**: DRIVE makes the car pull out of the garage before the fade. Small.
+
+## Open choices for Ryan
+
+- Levels as a grid of postcards (mocked up), or a road map winding up the screen through 25 stops, which has more character but is harder to fit at this size.
+- Whether DRIVE on the title goes straight into a level, or the title keeps leading to the garage.
+- A line for each car (I would write them), or names only.
+- Whether to build these now or together with item 5, since a taller screen moves things.
+
+The mockups were drawn by a scratch script over the live game with its own textures; they are not in `index.html`, and their spacing is rough.
+
+Sources:
+- https://segaretro.org/OutRun, https://segaretro.org/Super_Hang-On, https://segaretro.org/Road_Rash_II, https://segaretro.org/OutRun_2019, https://segaretro.org/OutRunners, https://segaretro.org/Power_Drift, https://segaretro.org/Virtua_Racing_Deluxe, https://segaretro.org/Turbo_OutRun (screenshots viewed)
+- https://fzero.fandom.com/wiki/File:F-Zero-main-menu.jpg (screenshot viewed)
+- https://store.steampowered.com/app/732810/Slipstream/ (screenshots viewed)
+- https://en.wikipedia.org/wiki/Out_Run, https://giantbomb.com/wiki/Games/OutRun (search summaries)
+- https://kotaku.com/the-forgotten-art-of-the-video-game-title-screen-5806836 (Luke Plunkett, read)
+- https://tvtropes.org/pmwiki/pmwiki.php/Main/AttractMode, https://giantbomb.com/wiki/Concepts/Attract_Mode (search summaries)
+- https://www.gamedeveloper.com/design/how-to-design-for-thumbs-in-the-era-of-huge-screens (Scott Hurff, read)
+- https://www.smashingmagazine.com/2016/09/the-thumb-zone-designing-for-mobile-users (search summary)
+
+## What was built (decision 30)
+
+Ryan dropped the postcards: more levels would not fit a 5 by 5 grid, and the grid raised the question of what happens after level 25. At that point the run carried on as LEVEL 26 with theme 1, at full difficulty plus 0.5 speed. Its stars were saved but counted toward nothing, and the garage could not show or start it. He chose to keep the level panel as it was and to make the end of the 25 an event with a second lap. Built:
+
+- Both screens in the bevelled frames of the mockups, each border a texture made once at boot, with see-through glass under it.
+- The title: the logo, a panel turning between HOW TO PLAY, YOUR RECORDS and MISSIONS, a DRIVE plate naming the level it starts, GARAGE and MISSIONS, and icon plates for the music and the CRT.
+- The garage: a top bar whose stars plate opens the missions, the car frame with a line about each car (my wording, from the specs) and the seven cars as chips, the old level panel in a frame (plus the lap once there is a second), the track as a car stereo, and the music, CRT and DRIVE along the bottom, in the thumb's reach.
+- Laps: the levels after 25 are lap 2's, with their own stars and bests, opened one at a time, counted toward the cars and picked in the garage.
+- The ending, the first time a lap's last level is cleared: the lap's 25 levels with their goals roll up over the empty road like credits, then a card with the lap's stars, the run's score and the rank, and a tap drives on into the next lap.
+
+Not built: the attract mode, the logo badge and the drive-off (proposals 3 to 5), and the strip of level squares offered instead of the postcards.

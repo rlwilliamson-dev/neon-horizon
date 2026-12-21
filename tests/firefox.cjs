@@ -108,7 +108,9 @@ function bidi(url) {
     const g = await info();
     check('garage vamp', g);
     if (!/audio running/.test(g) || !/\(ended\)/.test(g)) { console.log('FAIL  the garage is not playing the vamp'); failed.push('garage'); }
-    await js('__game.scene.keys.drive.drive(), 1');
+    // nobody steers, so the car is made unbreakable: a wreck ends the song, and the checks below
+    // would see that instead of what they test
+    await js('__game.scene.keys.drive.drive(), __game.scene.keys.drive.shield = 1e9, 1');
     await sleep(3000);
     const a = await info();
     await sleep(2000);
@@ -117,7 +119,7 @@ function bidi(url) {
     if (!/audio running/.test(b) || step(b) <= step(a)) { console.log('FAIL  sequencer is not advancing: step ' + step(a) + ' then ' + step(b)); failed.push('stepping'); }
 
     // 2. sound effects, every combo layer, a song change at the next bar line
-    await js("['hit', 'tape', 'skid', 'wreck'].forEach(k => __music.sfx(k)); __music.release(); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
+    await js("['hit', 'tape', 'up', 'close', 'skid', 'wreck'].forEach(k => __music.sfx(k)); __music.release(); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
     await sleep(4000);
     check('sfx, layers and song change', await info());
     // a level's ending: the last chord and the vamp, then the next song from its intro

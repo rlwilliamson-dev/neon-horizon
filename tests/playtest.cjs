@@ -5,14 +5,15 @@
 //
 // Serves the project root on a local port, routes the Phaser CDN request to the
 // copy in tests/node_modules (so it runs offline), then:
-//   1. checks the title screen and the garage render, and drives from the garage,
+//   1. checks the title screen and the garage render, and drives from the garage (its GARAGE and DRIVE plates),
 //   2. drifts both ways,
 //   3. shows all 25 themes on one sheet (themes.png),
 //   4. drops a cone and a tape in front of the car to catch the hit and pickup animations,
 //   5. freezes a lineup of every hazard type at several depths (trucks and a signalling cutter
 //      included), then a roadworks closure,
 //   6. drives up to the finish gate, shows the results, then wrecks the car and retries,
-//   7. dumps the driven car's frames, traffic and every truck kind (car-sprites.png), every
+//   7. clears level 25 into the lap's ending (13-ending, 14-ending-card) and drives on into lap 2,
+//   8. dumps the driven car's frames, traffic and every truck kind (car-sprites.png), every
 //      playable car from behind (car-rears.png), the garage's side views and every theme's
 //      scenery to sheets,
 // and fails (exit 1) on any page error.
@@ -63,12 +64,12 @@ function serve() {
   await page.waitForTimeout(800);
   await page.screenshot({ path: path.join(SHOTS, '0-title.png') });
 
-  // the title tap opens the garage (a fresh profile: level 1 and the first car), then DRIVE
-  await page.mouse.click(270, 500);
+  // the title's GARAGE plate opens the garage (a fresh profile: level 1 and the first car), then DRIVE
+  await page.mouse.click(102, 804);
   await page.waitForTimeout(700);
-  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'garage') throw new Error('the title tap did not open the garage');
+  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'garage') throw new Error('the GARAGE plate did not open the garage');
   await page.screenshot({ path: path.join(SHOTS, '1-garage.png') });
-  await page.mouse.click(270, 800);
+  await page.mouse.click(342, 892);
   await page.waitForTimeout(300);
   // nobody steers here, so the shield is made unbreakable until the wreck test below
   await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
@@ -158,6 +159,25 @@ function serve() {
   await page.screenshot({ path: path.join(SHOTS, '12-wrecked.png') });
   await page.mouse.click(270, 500);
   await page.waitForTimeout(500);
+  await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
+
+  // the end of a lap: level 25 cleared leads to the roll of the lap's levels, then the last card, and a
+  // tap from there drives on into lap 2
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.endSeen = []; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.setLevel(24, true); });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.levelDist = s.len - 3; });
+  await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 8000 });
+  await page.waitForTimeout(2000);
+  await page.mouse.click(270, 600);
+  await page.waitForTimeout(4000);
+  if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'ending') throw new Error('level 25 did not lead to the ending');
+  await page.screenshot({ path: path.join(SHOTS, '13-ending.png') });
+  await page.mouse.click(270, 600);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(SHOTS, '14-ending-card.png') });
+  await page.mouse.click(270, 600);
+  await page.waitForTimeout(1500);
+  if (await page.evaluate(() => window.__game.scene.keys.drive.level) !== 25) throw new Error('the ending did not drive on into lap 2');
   await page.evaluate(() => { window.__game.scene.keys.drive.shield = 1e9; });
 
   // every car frame on one sheet: the player's yaw x view, then traffic views, then trucks

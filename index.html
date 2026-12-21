@@ -55,6 +55,17 @@ const pace = (map, b) => { let x = map[map.length - 1]; for (let i = 0; i < map.
 const LAST_ROW = 40, LAST_CAR = 60;
 // SHIELD hits in one level wreck the car; once it is damaged, every REFILL tapes repairs one hit.
 const SHIELD = 3, REFILL = 3;
+// Scoring (decision 29, docs/research.md pass 15). Points only come from doing something, times the
+// combo: a tape is TAPE_PTS (a gold one ten times that) and a close call CLOSE_PTS. The combo steps up
+// every STEP tapes since the last hit, up to x5. A close call is a hazard that was in the car's lane
+// nearer than NEAR units and missed it. STEP_COL and STEP_HEX colour the steps, x1 to x5.
+const TAPE_PTS = 100, CLOSE_PTS = 100, STEP = 4, NEAR = 4;
+const STEP_COL = ['', '#e6dcff', '#00f0ff', '#7dff6a', '#fff27a', '#ff71ce'];
+const STEP_HEX = [0, 0xe6dcff, 0x00f0ff, 0x7dff6a, 0xfff27a, 0xff71ce];
+// A level's three stars are three goals, each kept once earned on any attempt: FINISH, TAPES (at least
+// half the tapes that reached the car) and NO HITS. They are saved as a bitmask per level.
+const GOAL_FINISH = 1, GOAL_TAPES = 2, GOAL_CLEAN = 4, GOAL_NAMES = ['FINISH', 'TAPES', 'NO HITS'];
+const bits = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1);
 const TAPE = 1.3;   // the tape's scale at depth 1; it also swells a little on every beat (place)
 // Trucks join the traffic on level 3 and cutters (cars that signal and pull into your lane up ahead)
 // on level 6. A truck cruises faster than the cars, so it closes slowly (TRUCK_C) and holds its lane
@@ -1701,7 +1712,8 @@ const Music = (() => {
     if (fresh && padOn && !leaving) {
       let len = pbar.length > 1 && s === 0 && !pbar[1].held ? 8 : s === 8 ? 8 : 16;
       if (len === 16 || s === 8) for (let k = bar + 1; k < X.bars; k++) { const nb = pb[k % pb.length]; if (!nb[0].held) break; len += 16; if (nb.length > 1 && !nb[1].held) { len -= 8; break; } }
-      pad(t, voicing(c), S * len, Q.pad, SG.pad);
+      // a song with no pad still gets a dark one under its breakdown, or the rest drops out to near silence
+      pad(t, voicing(c), S * len, Q.pad, SG.pad === 'none' && X.id === 'B' ? 'dark' : SG.pad);
     }
 
     // arpeggio, doubled an octave up once the combo is going
@@ -1825,6 +1837,18 @@ const Music = (() => {
       const n = noiseSrc(t, t + 0.4), bp = filter('bandpass', 3200, 4), g = gain(0);
       bp.frequency.setValueAtTime(3200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.3);
       env(g, t, 0.07, 0.02, 0.3); n.connect(bp); bp.connect(g); out(g, master, 1, 0.15);
+    } else if (kind === 'close') {
+      // a close call: a short rush of air falling in pitch, like something passing the window
+      const n = noiseSrc(t, t + 0.3), bp = filter('bandpass', 2600, 1.2), g = gain(0);
+      bp.frequency.setValueAtTime(2600, t); bp.frequency.exponentialRampToValueAtTime(700, t + 0.26);
+      env(g, t, 0.14, 0.03, 0.24); n.connect(bp); bp.connect(g); out(g, master, 1, 0.12);
+    } else if (kind === 'up') {
+      // the combo steps up: the tape blip's run through the band's chord, an octave higher and a note longer
+      const c = cur || chord('Am'), b = low(c.pc, 84);
+      c.iv.slice(0, 3).map(i => b + i).concat(b + 12, b + 12 + c.iv[1]).forEach((m, i) => {
+        const o = osc('square', f(m), t + i * 0.04, t + i * 0.04 + 0.15), g = gain(0);
+        env(g, t + i * 0.04, 0.045, 0.003, 0.1); o.connect(g); out(g, master, 1, 0.2, 0, 0.4);
+      });
     } else if (kind === 'horn') {
       // the garage horn: two buzzy tones a major third apart through a boxy bandpass, like a car horn
       [370, 466].forEach(fr => {
@@ -1895,7 +1919,8 @@ const Music = (() => {
     // playing (ended softly) or, before any song has played, of the first.
     lounge() {
       this.start();
-      if (!ctx || idle) return;
+      if (!ctx) return;
+      if (idle) { cue = false; return; }   // a song cued in the garage and not yet begun is called off
       if (!steps) { idle = true; ib = 0; cur = SONGS[song].home; prepare(song); } else fin = 'soft';
     },
     // the next song for a level theme (0 to 24): each theme shuffles its own pool and deals it out
@@ -3250,6 +3275,28 @@ function drawStar(c, w, h, on) {
   else { c.fillStyle = '#1c1030'; c.fill(); c.strokeStyle = '#5a4a7a'; c.stroke(); }
 }
 
+// A 16-bit frame for the title and garage (docs/research.md pass 16): a dark outline, a bevel lit along
+// its top and left edges, a band in the accent colour and a dark line inside it, with corners cut at 45
+// degrees. The middle is left empty for the scene's glass (Drive.plate), so the level shows through.
+// A button also has a hard drop shadow. The face is pw by ph, 4 px in from the texture's top left.
+function cham(c, x, y, w, h, k) {
+  c.beginPath(); c.moveTo(x + k, y); c.lineTo(x + w - k, y); c.lineTo(x + w, y + k); c.lineTo(x + w, y + h - k);
+  c.lineTo(x + w - k, y + h); c.lineTo(x + k, y + h); c.lineTo(x, y + h - k); c.lineTo(x, y + k); c.closePath();
+}
+function drawPlate(c, pw, ph, acc, shadow, k) {
+  const x = 4, y = 4, a = hex6(acc), poly = pts => { c.beginPath(); pts.forEach(([u, v], i) => i ? c.lineTo(x + u, y + v) : c.moveTo(x + u, y + v)); c.fill(); };
+  c.fillStyle = '#05010d';
+  if (shadow) { cham(c, x + 6, y + 8, pw, ph, k); c.fill(); }
+  cham(c, x - 4, y - 4, pw + 8, ph + 8, k + 2); c.fill();
+  c.fillStyle = shade(a, 0.45); cham(c, x, y, pw, ph, k); c.fill();
+  c.fillStyle = shade(a, 1.35);
+  poly([[k, 0], [pw - k, 0], [pw - k + 2, 4], [k + 2, 4]]);
+  poly([[0, k], [4, k + 2], [4, ph - k], [0, ph - k]]);
+  c.fillStyle = a; poly([[k, 4], [pw - k, 4], [pw - 4, k + 2], [pw - 4, ph - k - 2], [pw - k, ph - 4], [k, ph - 4], [4, ph - k - 2], [4, k + 2]]);
+  c.fillStyle = '#05010d'; cham(c, x + 6, y + 6, pw - 12, ph - 12, k - 4); c.fill();
+  c.save(); c.globalCompositeOperation = 'destination-out'; cham(c, x + 8, y + 8, pw - 16, ph - 16, k - 5); c.fill(); c.restore();
+}
+
 // Everything drawn for one theme. Made the first time the theme is shown (a level or the garage
 // preview) and dropped again when another takes over, since 25 themes' worth would be over 100 MB
 // of textures on a phone. Each theme has its own random seed, so it looks the same every time.
@@ -3688,7 +3735,41 @@ function makeArt(scene) {
 // gold tape's song plays at the next level. After that, any level has a 1 in 10 chance of dealing a
 // secret song that has been found instead of its own.
 const SECRETS = { code: 'UUDDLRLR', gold: 1 / 80, goldFrom: 2, honks: 5, chance: 0.1 };
-const HELP = 'TAP OR SWIPE TO STEER\nARROWS OR A D ON KEYBOARD\nDODGE CARS AND CONES\nTHREE HITS AND YOU ARE OUT\nTAPES BUILD COMBOS AND REPAIRS';
+// a line about each car for the garage: what it looks like, since the cars differ in looks only
+const CAR_LINE = { nightshade: 'VIOLET WITH SIDE STRAKES', afterburn: 'PINK PAINT, BIG WING', voltage: 'SHORT, TALL AND GREEN',
+  sunburst: 'ORANGE, THE LONGEST HOOD', glacier: 'ICE BLUE, WHITE NEON', obsidian: 'BLACK, MAGENTA AND GOLD', stainless: 'BRUSHED STEEL, GULL DOORS' };
+// Missions (pass 15, proposal 7): three at a time, taken in this order, each counted across runs from
+// when it came up. Every three done is a new rank. After the list they come round again with every goal
+// multiplied by the times round (the secret track only once). A 'max' kind keeps its best single value
+// (a level's score, the levels cleared in one run) rather than a running total.
+const MISSIONS = [['tapes', 25], ['clear', 2], ['close', 3], ['x5', 1], ['clean', 1], ['tapes', 100], ['run', 3], ['close', 15],
+  ['score', 10000], ['gold', 1], ['every', 1], ['x5', 3], ['clear', 10], ['clean', 3], ['close', 40], ['tapes', 300], ['run', 5],
+  ['secret', 1], ['score', 25000], ['every', 3], ['clear', 25], ['close', 100], ['tapes', 1000], ['run', 10]];
+const MIS_MAX = { run: true, score: true };
+const MIS_TEXT = {
+  tapes: g => 'TAKE ' + g.toLocaleString() + ' TAPES',
+  clear: g => g > 1 ? 'CLEAR ' + g + ' LEVELS' : 'CLEAR A LEVEL',
+  close: g => g > 1 ? 'MAKE ' + g + ' CLOSE CALLS' : 'MAKE A CLOSE CALL',
+  x5: g => g > 1 ? 'REACH COMBO X5 ' + g + ' TIMES' : 'REACH COMBO X5',
+  clean: g => g > 1 ? 'CLEAR ' + g + ' LEVELS WITH NO HITS' : 'CLEAR A LEVEL WITH NO HITS',
+  run: g => 'CLEAR ' + g + ' LEVELS IN ONE RUN',
+  score: g => 'SCORE ' + g.toLocaleString() + ' IN ONE LEVEL',
+  every: g => g > 1 ? 'TAKE EVERY TAPE IN ' + g + ' LEVELS' : 'TAKE EVERY TAPE IN A LEVEL',
+  gold: g => g > 1 ? 'TAKE ' + g + ' GOLD TAPES' : 'TAKE A GOLD TAPE',
+  secret: () => 'FIND A SECRET TRACK',
+};
+const RANKS = ['ROOKIE', 'CRUISER', 'STREET RACER', 'HOTSHOT', 'ACE', 'NEON ACE', 'LEGEND', 'HORIZON LEGEND'];
+const rankName = done => { const r = Math.floor(done / 3); return r < RANKS.length ? RANKS[r] : RANKS[RANKS.length - 1] + ' ' + (r - RANKS.length + 2); };
+const MIS = {};
+const mission = k => MIS[k] || (MIS[k] = (() => {
+  const [kind, g0] = MISSIONS[k % MISSIONS.length], goal = g0 * (Math.floor(k / MISSIONS.length) + 1);
+  return { kind, goal, max: !!MIS_MAX[kind], text: MIS_TEXT[kind](goal) };
+})());
+// Laps: the 25 levels are a lap, and after the last one the run goes round again, faster (ramp), with
+// stars of its own. Level n is level n % LAP + 1 of lap floor(n / LAP) + 1, and keeps its goals and best
+// under n, so a lap's levels open one at a time as the first lap's do.
+const LAP = LEVELS.length;
+const lvName = n => (n >= LAP ? 'LAP ' + (Math.floor(n / LAP) + 1) + '  ' : '') + 'LEVEL ' + (n % LAP + 1);
 class Drive extends Phaser.Scene {
   constructor() { super('drive'); }
 
@@ -3696,7 +3777,9 @@ class Drive extends Phaser.Scene {
     makeArt(this);
     this.warmShaders();
     this.cameras.main.setZoom(0.5).centerOn(W / 2, H / 2);
-    this.best = Math.max(store.get('nh_best', 0), boot.data.best || 0);
+    // the best run's score. Scores before decision 29 counted distance, so they went to new keys
+    // (nh_top, nh_lvtop) and start again
+    this.best = Math.max(store.get('nh_top', 0), boot.data.best || 0);
     // title | garage (pick a level and a car) | play | paused | clear (results after the finish) | wrecked
     this.state = 'title';
     this.level = 0; this.theme = LEVELS[0]; this.themeI = 0; this.ramp = ramp(0);
@@ -3710,12 +3793,28 @@ class Drive extends Phaser.Scene {
     this.len = LEVEL_LEN; this.song = 0; this.songBpm = 120; this.songT = null; this.songWait = 0; this.upcoming = null;
     this.songBars = 32; this.songMap = [{ id: 'V', start: 0, bars: 32 }]; this.rest = { start: 20, bars: 4 };
     this.trail = { left: 0, runs: 0, li: 1 }; this.calm = false; this.ante = null; this.freeze = 0;
-    this.starsWon = store.get('nh_stars', {});   // best stars per level number, 1 to 3
-    this.lvBest = store.get('nh_lvbest', {});    // best score within each level, by level number
+    // each level's goals (GOAL_FINISH and so on), and its stars, the goals counted. Saves from before
+    // the goals held only a count: 3 is every goal and 1 the finish, and 2 is taken as the finish and
+    // the tapes, which keeps every count and so every unlock
+    this.goals = store.get('nh_goals', null);
+    if (!this.goals) {
+      const old = store.get('nh_stars', {}); this.goals = {};
+      for (const k in old) this.goals[k] = [0, 1, 3, 7][old[k]] || 0;
+      store.set('nh_goals', this.goals);
+    }
+    this.starsWon = {}; for (const k in this.goals) this.starsWon[k] = bits(this.goals[k]);
+    this.lvBest = store.get('nh_lvtop', {});     // best score within each level, by level number
+    // the missions (see MISSIONS): the next to come up, how many are done, and the three on the go
+    this.mis = store.get('nh_mis', null) || { next: 3, done: 0, slots: [{ k: 0, n: 0 }, { k: 1, n: 0 }, { k: 2, n: 0 }] };
+    this.misDirty = false; this.runClears = 0; this.pipFlash = 0;
     this.secrets = store.get('nh_secret', []);   // the secret songs found (see SECRETS)
+    this.endSeen = store.get('nh_end', []);       // the laps whose ending has been shown (showEnding)
     this.code = ''; this.honks = []; this.secretNext = 0;
+    // the garage's track: 0 for each level's own songs, or a found secret song (1 to 3) for every level
+    // of the run; runTrack is the one a run started with
+    this.trackSel = store.get('nh_track', 0); if (!this.secrets.includes(this.trackSel)) this.trackSel = 0; this.runTrack = 0;
     // the garage's picks: the last level chosen and the car, if it is still unlocked
-    this.lvlSel = Math.min(store.get('nh_pick', 0), LEVELS.length - 1);
+    this.lvlSel = store.get('nh_pick', 0);
     if (!this.levelOpen(this.lvlSel)) this.lvlSel = 0;
     this.carSel = Math.max(0, CARS.findIndex(c => c.id === store.get('nh_car', 'nightshade')));
     if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
@@ -3739,12 +3838,16 @@ class Drive extends Phaser.Scene {
 
     this.buildHud();
     this.buildGarage();
+    this.buildTitle();
     this.bindInput();
+    this.showTitle(true); this.refreshTitle(); this.refreshIcons();
   }
-  // a level is open once the one before it has been cleared; cars unlock with the stars won over the
-  // first time round the 25 levels
+  // A level is open once the one before it has been cleared, so the next lap opens with the last level
+  // of the one before. Cars unlock with the stars won on every lap.
   levelOpen(i) { return i === 0 || (this.starsWon[i - 1] || 0) > 0; }
-  totalStars() { let n = 0; for (let i = 0; i < LEVELS.length; i++) n += this.starsWon[i] || 0; return n; }
+  lapsOpen() { let L = 1; while (this.levelOpen(L * LAP)) L++; return L; }
+  totalStars() { let n = 0; for (const k in this.starsWon) n += this.starsWon[k] || 0; return n; }
+  starText() { return this.totalStars() + ' OF ' + this.lapsOpen() * LAP * 3; }
 
   /* ---------- HUD and overlays ---------- */
   txt(x, y, s, size, color, shadow) {
@@ -3765,6 +3868,7 @@ class Drive extends Phaser.Scene {
     this.lvlT = this.txt(CX, 116, '', 16, '#ffd1ff', '#6a0080').setOrigin(0.5, 0);
     this.hud = this.add.graphics().setDepth(2000).setVisible(false);   // shield, repair count, progress (drawHud)
     this.mphT = this.txt(W - 16, 64, '', 16, '#fff27a', '#6a3a00').setOrigin(1, 0);
+    this.bestH = this.txt(W - 16, 92, '', 16, '#e6dcff', '#3a0070').setOrigin(1, 0);   // the level's best (refreshLevelBest)
     this.pauseB = this.txt(W - 16, 16, 'II', 32, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
     // the pause glyph spans W-80..W-16, so this ends 32 px short of it (still inside the tap dead zone)
     this.muteB = this.txt(W - 112, 24, '', 16, '#ffffff', '#00607a').setOrigin(1, 0).setInteractive({ useHandCursor: true });
@@ -3774,16 +3878,15 @@ class Drive extends Phaser.Scene {
     this.crtB = this.txt(16, H - 44, '', 16, '#ffffff', '#00607a').setInteractive({ useHandCursor: true });
     this.crtB.on('pointerdown', (p, x, y, e) => { e.stopPropagation(); this.toggleCrt(); });
     this.toggleCrt(true);
-    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT].forEach(o => o.setVisible(false));
+    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.muteB, this.crtB].forEach(o => o.setVisible(false));
 
     this.dim = this.add.rectangle(CX, H / 2, W, H, 0x05010d, 0.45).setDepth(1900);
     this.titleT = this.txt(CX, 180, 'PAUSED', 48, '#ff71ce', '#5b0aa0').setOrigin(0.5).setVisible(false);
-    this.logo = this.add.image(CX, 190, 'logo').setDepth(2000);
-    this.tweens.add({ targets: this.logo, y: 182, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    this.subT = this.txt(CX, 520, 'TAP TO START', 32, '#ffffff', '#00607a').setOrigin(0.5);
-    this.helpT = this.txt(CX, 626, HELP, 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(12);
-    this.bestT = this.txt(CX, 730, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
-    this.refreshBest();
+    this.logo = this.add.image(CX, 176, 'logo').setDepth(2000);
+    this.tweens.add({ targets: this.logo, y: 168, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    // the overlays' prompt and lines (pause, results, wreck, the ending)
+    this.subT = this.txt(CX, 520, '', 32, '#ffffff', '#00607a').setOrigin(0.5).setVisible(false);
+    this.helpT = this.txt(CX, 610, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setLineSpacing(12).setVisible(false);
     this.tweens.add({ targets: this.subT, alpha: 0.35, duration: 800, yoyo: true, repeat: -1 });
 
     // The level banner and the lines under it (NOW PLAYING, a gold tape's secret track) sit in the
@@ -3792,81 +3895,269 @@ class Drive extends Phaser.Scene {
     this.banner = this.txt(CX, 212, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
     // with 64 songs, the name of the one starting (so it can be asked about)
     this.trackT = this.txt(CX, 262, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0).setAlpha(0).setLineSpacing(10);
-    // results: stars for a finish, a way out after a wreck
-    this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 112, 296, 'starO').setDepth(2001).setVisible(false));
+    // results: the three stars with their goals under them, and a way out after a wreck
+    this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 160, 238, 'starO').setDepth(2001).setVisible(false));
+    this.starL = [0, 1, 2].map(k => this.txt(CX + (k - 1) * 160, 290, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5, 0).setLineSpacing(8).setVisible(false));
+    // the ending (showEnding): a header, the lap's levels with a pip for each goal met, and a last
+    // line, rolled up the screen together
+    this.endHead = this.txt(CX, 0, '', 32, '#ff71ce', '#5b0aa0').setOrigin(0.5, 0).setLineSpacing(16).setVisible(false);
+    this.endList = this.txt(98, 0, '', 16, '#ffffff', '#3a0070').setOrigin(0, 0).setAlign('left').setLineSpacing(18).setVisible(false);
+    this.endFoot = this.txt(CX, 0, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0).setVisible(false);
+    this.endPips = this.add.graphics().setDepth(2000).setVisible(false);
+    this.endRoll = [this.endHead, this.endList, this.endFoot, this.endPips];
     // padded so the tap target is bigger than the 16 px text
     this.quitB = this.txt(CX, 640, 'QUIT TO GARAGE', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setPadding(32, 20).setVisible(false).setInteractive({ useHandCursor: true });
     this.quitB.on('pointerdown', (p, x, y, e) => { e.stopPropagation();
-      if (this.state === 'paused' || ((this.state === 'wrecked' || this.state === 'clear') && this.time.now >= this.waitUntil)) this.toGarage(); });
+      if (this.state === 'paused' || ((this.state === 'wrecked' || this.state === 'clear' || this.state === 'ending') && this.time.now >= this.waitUntil)) this.toGarage(); });
   }
-  // The garage, between the title and a run: a car shown side on above, a level below, each with
-  // arrows either side (or a swipe across it), and DRIVE. The road behind runs in the chosen level's
-  // theme. Locked cars show as a silhouette with the stars they need; a locked level still shows its
-  // theme, with the level to clear first.
-  buildGarage() {
-    const G = this.gar = {};
-    const btn = (x, y, label, size, col, sh, fn) => {
-      const t = this.txt(x, y, label, size, col, sh).setOrigin(0.5).setPadding(24, 16).setInteractive({ useHandCursor: true });
-      t.on('pointerdown', (p, lx, ly, e) => { e.stopPropagation(); if (this.state === 'garage') fn(); });
-      return t;
-    };
-    const g = G.panel = this.add.graphics().setDepth(1950);
-    [[160, 304], [492, 210]].forEach(([y, h]) => {
-      g.fillStyle(0x05010d, 0.6).fillRoundedRect(16, y, W - 32, h, 12);
-      g.lineStyle(3, 0xff71ce, 0.55).strokeRoundedRect(16, y, W - 32, h, 12);
+  // A frame or button made by drawPlate, once per size, colour and kind, and its glass: a rectangle
+  // under the border at alpha a, so the level shows through. (x, y, w, h) is the plate's face; k is
+  // how far the corners are cut. Returns [glass, border].
+  plate(x, y, w, h, acc, a, shadow, k = 10, depth = 1990) {
+    const key = 'pl' + w + 'x' + h + '_' + acc.toString(16) + (shadow ? 's' : '') + k;
+    if (!this.textures.exists(key)) tex(this, key, w + 8 + (shadow ? 6 : 0), h + 8 + (shadow ? 8 : 0), c => drawPlate(c, w, h, acc, shadow, k));
+    return [this.add.rectangle(x + w / 2, y + h / 2, w - 16, h - 16, 0x0d0420, a).setDepth(depth - 0.5),
+      this.add.image(x - 4, y - 4, key).setOrigin(0).setDepth(depth)];
+  }
+  // a plate or zone that does fn when pressed on screen S ('garage' or 'title'); in the garage, a press
+  // while the missions panel is open only closes it
+  press(o, S, fn) {
+    return o.setInteractive({ useHandCursor: true }).on('pointerdown', (p, lx, ly, e) => {
+      if (this.state !== S) return; e.stopPropagation();
+      if (this.misOpen) return this.showMissions(false); fn();
     });
-    [[10, 0.12], [5, 0.3], [2.5, 1]].forEach(([w, a]) => g.lineStyle(w, 0x00f0ff, a).lineBetween(70, 336, W - 70, 336));
-    G.title = this.txt(CX, 72, 'GARAGE', 32, '#ff71ce', '#5b0aa0').setOrigin(0.5);
-    G.starI = this.add.image(0, 124, 'star').setScale(0.4).setDepth(2001);
-    G.total = this.txt(CX, 124, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
-    G.back = btn(64, 34, 'BACK', 16, '#e6dcff', '#3a0070', () => this.toTitle());
-    // the side view stands its tyres on the floor line; the reflection is the same image squashed
-    // upside down about that line
-    G.car = this.add.image(CX, 336, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setDepth(2001);
-    G.refl = this.add.image(CX, 337, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setScale(1, -0.4).setAlpha(0.18).setDepth(2000.5);
-    G.carL = btn(40, 270, '<', 32, '#ffffff', '#00607a', () => this.pickCar(-1));
-    G.carR = btn(W - 40, 270, '>', 32, '#ffffff', '#00607a', () => this.pickCar(1));
-    G.carN = this.txt(CX, 394, '', 32, '#ffffff', '#00607a').setOrigin(0.5);
-    G.carS = this.txt(CX, 436, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5);
-    G.lvlNum = this.txt(CX, 526, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5);
-    G.lvlN = this.txt(CX, 570, '', 32, '#ffffff', '#a0007a').setOrigin(0.5);
-    G.lvlL = btn(32, 570, '<', 32, '#ffffff', '#00607a', () => this.pickLevel(-1));
-    G.lvlR = btn(W - 32, 570, '>', 32, '#ffffff', '#00607a', () => this.pickLevel(1));
-    G.stars = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 56, 624, 'starO').setScale(0.55).setDepth(2001));
-    G.lvlS = this.txt(CX, 670, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
-    G.drive = btn(CX, 800, 'DRIVE', 48, '#ffffff', '#00607a', () => this.drive());
-    G.secret = this.txt(CX, 876, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5).setAlign('center').setLineSpacing(10);
+  }
+  // The garage (docs/research.md pass 16), between the title and a run, laid out in bevelled frames
+  // with their labels on the border, as the 16-bit racers' menus were: a top bar (back, the stars,
+  // which open the missions), the car side on with all seven as chips under it, the level with its
+  // stars and best (and the lap, once there is a second), the track as a car stereo once a secret song
+  // is found, and the music, CRT and DRIVE along the bottom, where a thumb rests. The road behind runs
+  // in the picked level's theme. A locked car shows as a silhouette with the stars it needs.
+  buildGarage() {
+    const G = this.gar = {}, P = (o, fn) => this.press(o, 'garage', fn);
+    const btn = (x, y, label, size, col, sh, fn) => P(this.txt(x, y, label, size, col, sh).setOrigin(0.5).setPadding(24, 16), fn);
+    // the top bar
+    G.backP = this.plate(16, 18, 64, 56, 0x4a3a8a, 0.9, true, 12); P(G.backP[1], () => this.toTitle());
+    G.backT = this.txt(48, 46, '<', 32, '#ffffff', '#3a0070').setOrigin(0.5);
+    G.title = this.txt(100, 46, 'GARAGE', 32, '#ff71ce', '#5b0aa0').setOrigin(0, 0.5);
+    G.misP = this.plate(300, 18, 224, 56, 0xb08a00, 0.9, true, 12); P(G.misP[1], () => this.showMissions(true));
+    G.starI = this.add.image(328, 46, 'star').setScale(0.36).setDepth(2001);
+    G.total = this.txt(352, 36, '', 16, '#fff27a', '#6a3a00').setOrigin(0, 0.5);
+    G.misT = this.txt(352, 58, 'MISSIONS', 16, '#ffffff', '#6a3a00').setOrigin(0, 0.5);
+    // the car: side on over a floor line with a faint reflection (the same image squashed upside down
+    // about that line), its name and a line about it, then the seven cars as chips
+    G.carP = this.plate(16, 106, W - 32, 326, 0xd0308a, 0.55);
+    G.carTab = this.plate(CX - 98, 88, 196, 36, 0xff71ce, 1, false, 8);
+    G.carNum = this.txt(CX, 106, '', 16, '#ffffff', '#05010d').setOrigin(0.5);
+    G.floor = this.add.graphics().setDepth(2000);
+    G.floor.fillStyle(0x00f0ff, 0.12).fillRect(70, 266, W - 140, 10).fillStyle(0x00f0ff, 0.3).fillRect(70, 268, W - 140, 6).fillStyle(0x00f0ff, 1).fillRect(70, 270, W - 140, 2);
+    G.car = this.add.image(CX, 270, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setDepth(2001);
+    G.refl = this.add.image(CX, 271, 'side_nightshade').setOrigin(0.5, SIDE.g / SIDE.h).setScale(1, -0.4).setAlpha(0.18).setDepth(2000.5);
+    G.carN = this.txt(CX, 306, '', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    G.carS = this.txt(CX, 342, '', 16, '#e6dcff', '#3a0070').setOrigin(0.5);
+    // each chip is the side view shrunk smoothly once, then dithered like everything else
+    CARS.forEach(c => tex(this, 'chip_' + c.id, 60, 22, x => { x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      x.drawImage(this.textures.get('side_' + c.id).getSourceImage(), 0, 0, 60, 22); }));
+    G.chipG = this.add.graphics().setDepth(2000);
+    G.chips = CARS.map((c, i) => this.add.image(CX + (i - 3) * 70, 390, 'chip_' + c.id).setDepth(2001));
+    G.chipS = CARS.map((c, i) => this.add.image(CX + (i - 3) * 70 - 14, 381, 'star').setScale(0.16).setDepth(2002));
+    G.chipN = CARS.map((c, i) => this.txt(CX + (i - 3) * 70 + 4, 382, '' + c.stars, 16, '#fff27a', '#05010d').setOrigin(0, 0.5));
+    G.chipZ = CARS.map((c, i) => P(this.add.zone(CX + (i - 3) * 70, 390, 64, 44), () => { this.carSel = i; this.refreshGarage(); }));
+    // the level, as the garage has always shown it: its name between arrows, its three stars over the
+    // goals that earn them and its best, with the lap under them once a second lap is open
+    G.lvP = this.plate(16, 462, W - 32, 228, 0x2a8ad0, 0.75);
+    G.lvTab = this.plate(CX - 138, 444, 276, 36, 0x00a8d8, 1, false, 8);
+    G.lvlNum = this.txt(CX, 462, '', 16, '#ffffff', '#05010d').setOrigin(0.5);
+    G.lvlN = this.txt(CX, 510, '', 32, '#ffffff', '#a0007a').setOrigin(0.5);
+    G.lvlL = btn(40, 510, '<', 32, '#ffffff', '#00607a', () => this.pickLevel(-1));
+    G.lvlR = btn(W - 40, 510, '>', 32, '#ffffff', '#00607a', () => this.pickLevel(1));
+    G.stars = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 150, 556, 'starO').setScale(0.55).setDepth(2001));
+    G.goalL = [0, 1, 2].map(k => this.txt(CX + (k - 1) * 150, 594, GOAL_NAMES[k], 16, '#e6dcff', '#3a0070').setOrigin(0.5));
+    G.lvlS = this.txt(CX, 628, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
+    G.lapT = btn(CX, 664, '', 16, '#9ff6ff', '#003a6a', () => this.pickLap(1));
+    G.lapL = btn(CX - 150, 664, '<', 16, '#ffffff', '#00607a', () => this.pickLap(-1));
+    G.lapR = btn(CX + 150, 664, '>', 16, '#ffffff', '#00607a', () => this.pickLap(1));
+    // the track, once a secret song has been found: a car stereo with a green display
+    G.radP = this.plate(16, 712, W - 32, 50, 0x4a3a8a, 1, false, 8);
+    G.lcd = this.add.graphics().setDepth(2000);
+    G.lcd.fillStyle(0x05010d, 1).fillRect(96, 721, 348, 32).fillStyle(0x0a2a10, 1).fillRect(98, 723, 344, 28);
+    G.trk = btn(CX, 738, '', 16, '#7dff6a', '#05010d', () => this.pickTrack(1));
+    G.trkL = btn(56, 738, '<', 16, '#ffffff', '#3a0070', () => this.pickTrack(-1));
+    G.trkR = btn(W - 56, 738, '>', 16, '#ffffff', '#3a0070', () => this.pickTrack(1));
+    G.secret = this.txt(CX, 780, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5, 0).setAlign('center').setLineSpacing(10);
+    // the music and CRT, and DRIVE
+    G.musP = this.plate(24, 862, 60, 60, 0x4a3a8a, 0.9, true, 12); P(G.musP[1], () => { Music.toggle(); this.refreshMute(); });
+    G.crtP = this.plate(100, 862, 60, 60, 0x4a3a8a, 0.9, true, 12); P(G.crtP[1], () => this.toggleCrt());
+    G.ig = this.add.graphics().setDepth(2001);
+    G.driveP = this.plate(176, 862, 334, 60, 0x00a8d8, 0.9, true, 12); P(G.driveP[1], () => this.drive());
+    G.drive = this.txt(342, 892, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
     this.tweens.add({ targets: G.drive, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 });
+    // the missions panel, over the car and level: the rank and the three missions with their progress
+    const U = this.misUI = { g: this.add.graphics().setDepth(2040.5) }, top = o => o.setOrigin(0.5).setDepth(2041);
+    U.plate = this.plate(16, 150, W - 32, 570, 0xb08a00, 0.96, false, 10, 2040);
+    U.tab = this.plate(CX - 82, 132, 164, 36, 0xffd166, 1, false, 8, 2040);
+    U.title = top(this.txt(CX, 150, 'MISSIONS', 16, '#ffffff', '#05010d'));
+    U.rank = top(this.txt(CX, 212, '', 16, '#fff27a', '#6a3a00'));
+    U.next = top(this.txt(CX, 244, '', 16, '#e6dcff', '#3a0070'));
+    U.txt = [0, 1, 2].map(i => top(this.txt(CX, 352 + i * 110, '', 16, '#ffffff', '#3a0070')));
+    U.prog = [0, 1, 2].map(i => top(this.txt(CX, 384 + i * 110, '', 16, '#00f0ff', '#003a6a')));
+    U.close = top(this.txt(CX, 682, 'TAP TO CLOSE', 16, '#e6dcff', '#3a0070'));
+    U.all = [U.g, ...U.plate, ...U.tab, U.title, U.rank, U.next, ...U.txt, ...U.prog, U.close];
     this.showGarage(false);
   }
-  showGarage(on) { Object.values(this.gar).flat().forEach(o => o.setVisible(on)); }
+  showGarage(on) { Object.values(this.gar).flat().forEach(o => o.setVisible(on)); if (!on) this.showMissions(false); }
+  // The missions panel. It is drawn when it opens, so nothing in it runs per frame; while it is open a
+  // tap anywhere in the garage, or any key, closes it.
+  showMissions(on) {
+    const U = this.misUI; if (!U) return;
+    this.misOpen = on; U.all.forEach(o => o.setVisible(on));
+    if (!on) return;
+    const M = this.mis, g = U.g.clear(), left = 3 - M.done % 3, bw = W - 140;
+    U.rank.setText('RANK ' + (Math.floor(M.done / 3) + 1) + '  ' + rankName(M.done));
+    U.next.setText(M.done + ' DONE   NEXT RANK IN ' + left);
+    M.slots.forEach((s, i) => {
+      const m = mission(s.k), n = Math.min(s.n, m.goal), y = 410 + i * 110;
+      U.txt[i].setText(m.text); U.prog[i].setText(n.toLocaleString() + ' OF ' + m.goal.toLocaleString());
+      g.fillStyle(0x05010d, 1).fillRect(68, y - 2, bw + 4, 12);
+      g.fillStyle(0x24103a, 1).fillRect(70, y, bw, 8);
+      g.fillStyle(0x00f0ff, 1).fillRect(70, y, Math.round(bw * n / m.goal / 2) * 2, 8);
+    });
+  }
+  // The title (pass 16): the logo over the live scene, a panel that turns between how to play, the
+  // records and the missions every few seconds (or on a tap), DRIVE, which starts the garage's level
+  // with its car in one tap, the garage and the missions beside it, and the music and CRT plates.
+  buildTitle() {
+    const T = this.ttl = { page: 0, at: 0 }, P = (o, fn) => this.press(o, 'title', fn);
+    const L = (x, y, s, col, sh, ox = 0.5) => this.txt(x, y, s, 16, col, sh).setOrigin(ox, 0.5);
+    const I = (x, y, key, sc) => this.add.image(x, y, key).setScale(sc).setDepth(2001);
+    T.panel = this.plate(32, 372, W - 64, 236, 0x7a2cff, 0.82); P(T.panel[1], () => this.turnPage(1));
+    T.tab = this.plate(CX - 114, 354, 228, 36, 0xff71ce, 1, false, 8);
+    T.tabT = this.txt(CX, 372, '', 16, '#ffffff', '#05010d').setOrigin(0.5);
+    T.g = this.add.graphics().setDepth(2001);
+    T.best = this.txt(CX, 454, '', 32, '#fff27a', '#6a3a00').setOrigin(0.5);
+    T.starI = I(0, 506, 'star', 0.4);
+    T.stars = L(CX, 506, '', '#ffffff', '#3a0070');
+    T.rank = L(CX, 542, '', '#00f0ff', '#003a6a');
+    T.extra = L(CX, 576, '', '#ff71ce', '#5b0aa0');
+    T.mis = [0, 1, 2].map(i => L(CX, 416 + i * 62, '', '#ffffff', '#3a0070'));
+    T.misN = [0, 1, 2].map(i => L(CX, 440 + i * 62, '', '#00f0ff', '#003a6a'));
+    T.pages = [
+      [L(CX, 414, 'TAP OR SWIPE TO STEER', '#00f0ff', '#003a6a'), I(80, 466, 'cone', 0.42), I(124, 472, 't_yellowC', 0.2),
+        L(158, 458, 'DODGE CONES AND CARS', '#ffffff', '#3a0070', 0), L(158, 482, 'THREE HITS AND OUT', '#e6dcff', '#3a0070', 0),
+        I(96, 528, 'tape', 0.55), L(158, 518, 'GRAB TAPES', '#ffffff', '#3a0070', 0), L(158, 542, 'THEY FIX THE SHIELD', '#e6dcff', '#3a0070', 0),
+        L(158, 578, '4 TAPES = COMBO UP', '#7dff6a', '#0a3a00', 0)],
+      [L(CX, 418, 'BEST RUN', '#e6dcff', '#3a0070'), T.best, T.starI, T.stars, T.rank, T.extra],
+      [...T.mis, ...T.misN]];
+    T.tabs = ['HOW TO PLAY', 'YOUR RECORDS', 'MISSIONS'];
+    T.driveP = this.plate(40, 652, W - 80, 92, 0x00a8d8, 0.9, true, 12); P(T.driveP[1], () => this.drive());
+    T.driveT = this.txt(CX, 686, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    T.driveS = this.txt(CX, 722, '', 16, '#9ff6ff', '#003a6a').setOrigin(0.5);
+    this.tweens.add({ targets: T.driveT, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 });
+    T.garP = this.plate(20, 772, 164, 64, 0xb0207a, 0.9, true, 12); P(T.garP[1], () => this.toGarage());
+    T.garT = this.txt(102, 804, 'GARAGE', 16, '#ffffff', '#5b0aa0').setOrigin(0.5);
+    T.misP = this.plate(W - 190, 772, 164, 64, 0xb08a00, 0.9, true, 12); P(T.misP[1], () => { this.toGarage(); this.showMissions(true); });
+    T.misT = this.txt(W - 108, 804, 'MISSIONS', 16, '#ffffff', '#6a3a00').setOrigin(0.5);
+    T.musP = this.plate(24, 876, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.musP[1], () => { Music.toggle(); this.refreshMute(); });
+    T.crtP = this.plate(100, 876, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.crtP[1], () => this.toggleCrt());
+    T.ig = this.add.graphics().setDepth(2001);
+    T.all = [...T.panel, ...T.tab, T.tabT, T.g, ...T.driveP, T.driveT, T.driveS, ...T.garP, T.garT, ...T.misP, T.misT, ...T.musP, ...T.crtP, T.ig];
+    // the panel turns by itself every six seconds
+    this.time.addEvent({ delay: 500, loop: true, callback: () => { if (this.state === 'title' && this.time.now - T.at > 6000) this.turnPage(1); } });
+  }
+  showTitle(on) {
+    const T = this.ttl; T.all.forEach(o => o.setVisible(on));
+    T.pages.forEach((pg, i) => pg.forEach(o => o.setVisible(on && i === T.page)));
+  }
+  turnPage(d) {
+    const T = this.ttl; T.page = (T.page + d + 3) % 3; T.at = this.time.now;
+    T.tabT.setText(T.tabs[T.page]); this.showTitle(true);
+    // the page dots under the panel, and on the first page the combo's four pips
+    const g = T.g.clear();
+    for (let k = 0; k < 3; k++) {
+      g.fillStyle(0x05010d, 1).fillRect(CX - 34 + k * 26, 616, 16, 16);
+      g.fillStyle(k === T.page ? 0xff71ce : 0x3a2060, 1).fillRect(CX - 32 + k * 26, 618, 12, 12);
+    }
+    if (T.page === 0) for (let k = 0; k < 4; k++) {
+      g.fillStyle(0x05010d, 1).fillRect(60 + k * 18, 570, 16, 16);
+      g.fillStyle(k < 3 ? 0x00f0ff : 0x24103a, 1).fillRect(62 + k * 18, 572, 12, 12);
+    }
+  }
+  // what the title shows: the level and car DRIVE takes, the records and the missions
+  refreshTitle() {
+    const T = this.ttl, n = this.lvlSel, M = this.mis;
+    T.driveS.setText(lvName(n) + '  ' + LEVELS[n % LAP].name);
+    T.best.setText(Math.floor(this.best).toLocaleString());
+    T.stars.setText(this.starText() + ' STARS'); T.starI.setX(CX - T.stars.width / 2 - 26);
+    T.rank.setText('RANK ' + (Math.floor(M.done / 3) + 1) + '  ' + rankName(M.done));
+    T.extra.setText(this.secrets.length ? 'SECRET TRACKS  ' + this.secrets.length + ' OF 3' : this.endSeen.length ? 'LAPS DONE  ' + this.endSeen.length : '');
+    M.slots.forEach((s, i) => { const m = mission(s.k); T.mis[i].setText(m.text); T.misN[i].setText(Math.min(s.n, m.goal).toLocaleString() + ' OF ' + m.goal.toLocaleString()); });
+    this.turnPage(0);
+  }
   pickCar(d) { this.carSel = (this.carSel + d + CARS.length) % CARS.length; this.refreshGarage(); }
-  pickLevel(d) { this.lvlSel = (this.lvlSel + d + LEVELS.length) % LEVELS.length; this.refreshGarage(); }
+  // the level arrows go round the lap shown; the lap arrows keep the level's place in its lap
+  pickLevel(d) { const n = this.lvlSel; this.lvlSel = n - n % LAP + (n % LAP + d + LAP) % LAP; this.refreshGarage(); }
+  pickLap(d) { const L = this.lapsOpen(), n = this.lvlSel; this.lvlSel = ((Math.floor(n / LAP) + d + L) % L) * LAP + n % LAP; this.refreshGarage(); }
   refreshGarage() {
     const G = this.gar, total = this.totalStars(), car = CARS[this.carSel], open = total >= car.stars;
-    G.total.setText(total + ' OF ' + LEVELS.length * 3 + ' STARS');
-    G.starI.setX(CX - G.total.width / 2 - 26);
+    G.total.setText(this.starText());
     [G.car, G.refl].forEach(im => { im.setTexture('side_' + car.id); open ? im.clearTint() : im.setTint(0x1c1030).setTintMode(Phaser.TintModes.FILL); });
+    G.carNum.setText('CAR ' + (this.carSel + 1) + ' OF ' + CARS.length);
     G.carN.setText(car.name).setAlpha(open ? 1 : 0.5);
-    G.carS.setText(open ? 'CAR ' + (this.carSel + 1) + ' OF ' + CARS.length : 'UNLOCKS AT ' + car.stars + ' STARS');
-    const n = this.lvlSel, lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n];
+    G.carS.setText(open ? CAR_LINE[car.id] : 'UNLOCKS AT ' + car.stars + ' STARS');
+    // the chips: the picked one lit, a locked one dark with the stars it needs
+    const g = G.chipG.clear();
+    CARS.forEach((c, i) => {
+      const x = CX + (i - 3) * 70, y = 390, sel = i === this.carSel, on = total >= c.stars;
+      g.fillStyle(0x05010d, 1).fillRect(x - 32, y - 22, 64, 44);
+      g.fillStyle(sel ? 0x00f0ff : 0x3a2060, 1).fillRect(x - 30, y - 20, 60, 40);
+      g.fillStyle(sel ? 0x103a4a : 0x0d0420, 1).fillRect(x - 26, y - 16, 52, 32);
+      if (on) G.chips[i].clearTint().setY(y + 4); else G.chips[i].setTint(0x4a3a78).setTintMode(Phaser.TintModes.FILL).setY(y + 10);
+      G.chipS[i].setVisible(!on); G.chipN[i].setVisible(!on);
+    });
+    const n = this.lvlSel, i = n % LAP, lap = Math.floor(n / LAP), laps = this.lapsOpen(), lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n];
+    // its goals; a test that sets starsWon alone gets the goals that count would have migrated to
+    const gm = bits(this.goals[n] || 0) >= st ? this.goals[n] || 0 : [0, 1, 3, 7][st];
     // deal the picked level's song once the pick settles, so its notes are rendered before DRIVE
     if (this.dealT) this.dealT.remove();
-    if (lopen) this.dealT = this.time.delayedCall(500, () => { if (this.state === 'garage') this.preDeal(n); });
-    G.lvlNum.setText('LEVEL ' + (n + 1) + ' OF ' + LEVELS.length);
-    G.lvlN.setText(LEVELS[n].name).setAlpha(lopen ? 1 : 0.5);
-    G.stars.forEach((im, k) => im.setTexture(k < st ? 'star' : 'starO').setAlpha(lopen ? 1 : 0.35));
-    G.lvlS.setText(!lopen ? 'CLEAR LEVEL ' + n + ' TO UNLOCK' : best ? 'BEST  ' + best.toLocaleString() : 'NOT DRIVEN YET');
-    G.drive.setText(open && lopen ? 'DRIVE' : 'LOCKED');
+    if (lopen && !this.trackSel) this.dealT = this.time.delayedCall(500, () => { if (this.state === 'garage') this.preDeal(n); });
+    G.lvlNum.setText(laps > 1 ? 'LAP ' + (lap + 1) + '  LEVEL ' + (i + 1) : 'LEVEL ' + (i + 1) + ' OF ' + LAP);
+    G.lvlN.setText(LEVELS[i].name).setAlpha(lopen ? 1 : 0.5);
+    G.stars.forEach((im, k) => im.setTexture(gm & 1 << k ? 'star' : 'starO').setAlpha(lopen ? 1 : 0.35));
+    G.goalL.forEach((t, k) => t.setAlpha(!lopen ? 0.3 : gm & 1 << k ? 1 : 0.5));
+    G.lvlS.setText(!lopen ? 'CLEAR LEVEL ' + i + ' TO UNLOCK' : best ? 'BEST  ' + best.toLocaleString() : 'NOT DRIVEN YET');
+    G.lapT.setText('LAP ' + (lap + 1) + ' OF ' + laps + (lap ? '  FASTER' : ''));
+    const dx = Math.round((G.lapT.width / 2 + 4) / 2) * 2; G.lapL.setX(CX - dx); G.lapR.setX(CX + dx);   // the arrows beside it
+    [G.lapT, G.lapL, G.lapR].forEach(o => o.setVisible(laps > 1 && this.state === 'garage'));
+    G.drive.setText(open && lopen ? 'DRIVE' : 'LOCKED'); G.driveP.forEach(o => o.setAlpha(open && lopen ? 1 : 0.5));
     if (!this.announceT) G.secret.setText(this.secrets.length ? 'SECRET TRACKS  ' + this.secrets.length + ' OF 3' : '');
-    this.applyTheme(n);
+    this.refreshTrack();
+    this.applyTheme(i);
+  }
+  refreshTrack() {
+    const G = this.gar, on = this.secrets.length > 0 && this.state === 'garage', k = this.trackSel;
+    G.trk.setText(k ? Music.songs[Music.secret(k)].name : 'LEVEL SONGS');
+    [G.trk, G.trkL, G.trkR, G.lcd, ...G.radP].forEach(o => o.setVisible(on));
+  }
+  // The garage's track: each level's own songs, or one of the secret songs found, which then plays on
+  // every level of the run. Picking one plays it in the garage at once; going back to the level
+  // songs ends it softly into the vamp.
+  pickTrack(d) {
+    const list = [0].concat(this.secrets.slice().sort()), i = list.indexOf(this.trackSel);
+    const k = this.trackSel = list[(i + d + list.length) % list.length];
+    store.set('nh_track', k);
+    if (k) Music.setTrack(Music.secret(k)); else Music.lounge();
+    this.refreshGarage();
   }
   // A secret song found (see SECRETS): saved, then played at once in the garage (now), or queued for
   // the next level when it was the gold tape. Found again in the garage, it just plays again.
   secretFound(k, now) {
     const first = !this.secrets.includes(k), name = Music.songs[Music.secret(k)].name;
     if (first) { this.secrets.push(k); store.set('nh_secret', this.secrets); }
-    if (now) { Music.setTrack(Music.secret(k)); return this.announce((first ? 'SECRET TRACK FOUND\n' : '') + 'NOW PLAYING  ' + name); }
+    const md = first ? this.missionEvent('secret', 1) : 0;
+    if (now) {
+      Music.setTrack(Music.secret(k)); this.trackSel = k; store.set('nh_track', k); this.refreshTrack(); this.saveMis();
+      return this.announce((first ? 'SECRET TRACK FOUND\n' : '') + 'NOW PLAYING  ' + name + (md ? '\nMISSION DONE' : ''));
+    }
     this.secretNext = k; this.showBanner(first ? 'SECRET TRACK\nFOUND' : 'GOLD TAPE', 'PLAYS NEXT LEVEL\n' + name);
   }
   // a message under DRIVE that flashes for a moment, then gives way to the secret track count
@@ -3891,6 +4182,7 @@ class Drive extends Phaser.Scene {
     const car = CARS[this.carSel];
     if (this.totalStars() < car.stars || !this.levelOpen(this.lvlSel)) return;
     store.set('nh_car', car.id); store.set('nh_pick', this.lvlSel);
+    this.runTrack = this.trackSel; if (this.runTrack) this.upcoming = null;
     carFrames(this, car); this.carKey = 'p' + car.id;
     this.startRun(this.lvlSel);
   }
@@ -3906,6 +4198,15 @@ class Drive extends Phaser.Scene {
       g.fillStyle(0x05010d, 1).fillRect(x - 2, y - 2, 28, 20);
       g.fillStyle(on ? (low ? 0xff2a4d : 0x00f0ff) : 0x24103a, 1).fillRect(x, y, 24, 16);
       if (on) g.fillStyle(low ? 0xffb0bc : 0xc8fcff, 1).fillRect(x, y, 24, 4);
+    }
+    // the combo: four pips after COMBO X1 to X5 fill with each tape toward the next step, in that step's
+    // colour. At x5 all four stay lit, and a step flashes them white for a moment (pipFlash).
+    const full = this.mult >= 5, fill = full ? STEP : this.combo % STEP, flash = this.pipFlash > 0;
+    const col = flash ? 0xffffff : STEP_HEX[full ? 5 : this.mult + 1];
+    for (let k = 0; k < STEP; k++) {
+      const x = 158 + k * 18;
+      g.fillStyle(0x05010d, 1).fillRect(x - 2, 60, 16, 16);
+      g.fillStyle(flash || k < fill ? col : 0x24103a, 1).fillRect(x, 62, 12, 12);
     }
     if (!driving) return;
     if (this.shield < SHIELD) {
@@ -3927,15 +4228,41 @@ class Drive extends Phaser.Scene {
     if (!keep) { this.crtOn = !this.crtOn; store.set('nh_crt', this.crtOn); }
     this.scan.setVisible(this.crtOn); this.vig.setVisible(this.crtOn);
     this.crtB.setText(this.crtOn ? 'CRT ON' : 'CRT OFF').setAlpha(this.crtOn ? 0.8 : 0.45);
+    this.refreshIcons();
   }
-  refreshMute() { this.muteB.setText(Music.muted ? 'MUSIC OFF' : 'MUSIC ON').setAlpha(Music.muted ? 0.5 : 0.9); }
-  refreshBest() { this.bestT.setText(this.best ? 'BEST  ' + Math.floor(this.best).toLocaleString() : ''); }
+  refreshMute() { this.muteB.setText(Music.muted ? 'MUSIC OFF' : 'MUSIC ON').setAlpha(Music.muted ? 0.5 : 0.9); this.refreshIcons(); }
+  // the title's and garage's icon plates for the music and the CRT: a speaker and a little television,
+  // grey and without their waves or scanlines when off
+  refreshIcons() {
+    if (!this.ttl) return;
+    [[this.ttl, 876], [this.gar, 862]].forEach(([S, y]) => {
+      const g = S.ig.clear(), m = !Music.muted, t = this.crtOn, x = 24, x2 = 100;
+      S.musP.forEach(o => o.setAlpha(m ? 1 : 0.6)); S.crtP.forEach(o => o.setAlpha(t ? 1 : 0.6));
+      g.fillStyle(m ? 0xffffff : 0x7a6a9a, 1).fillRect(x + 16, y + 24, 8, 12)
+        .fillTriangle(x + 24, y + 24, x + 32, y + 16, x + 32, y + 44).fillTriangle(x + 24, y + 24, x + 32, y + 44, x + 24, y + 36);
+      if (m) g.fillStyle(0x00f0ff, 1).fillRect(x + 36, y + 24, 4, 12).fillRect(x + 42, y + 20, 4, 20);
+      g.fillStyle(t ? 0xffffff : 0x7a6a9a, 1).fillRect(x2 + 16, y + 16, 28, 22).fillRect(x2 + 24, y + 40, 4, 4).fillRect(x2 + 32, y + 40, 4, 4);
+      g.fillStyle(0x05010d, 1).fillRect(x2 + 20, y + 20, 20, 14);
+      if (t) g.fillStyle(0x00f0ff, 1).fillRect(x2 + 20, y + 22, 20, 2).fillRect(x2 + 20, y + 26, 20, 2).fillRect(x2 + 20, y + 30, 20, 2);
+    });
+  }
+  // the level's best score, top right under the speed, until the score passes it (NEW BEST)
+  refreshLevelBest() {
+    const b = this.lvBest[this.level] || 0; this.lvTarget = b; this.beat = !b;
+    this.bestH.setText(b ? 'BEST  ' + b.toLocaleString() : '').setColor('#e6dcff');
+  }
   showOverlay(title, sub, help) {
     this.dim.setVisible(true); this.titleT.setVisible(true).setText(title).setFontSize(48).setY(180);
-    this.subT.setVisible(true).setText(sub).setY(520); this.helpT.setVisible(!!help).setText(help || '').setY(610);
-    this.refreshBest(); this.bestT.setVisible(true);
+    this.subT.setVisible(true).setText(sub).setY(520); this.helpT.setVisible(!!help).setOrigin(0.5).setLineSpacing(12).setText(help || '').setY(610);
   }
-  hideOverlay() { [this.dim, this.titleT, this.subT, this.helpT, this.bestT, this.logo, this.quitB, ...this.starI].forEach(o => o.setVisible(false)); }
+  hideOverlay() {
+    if (this.ttl) this.showTitle(false);
+    [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, ...this.starI, ...this.starL, ...this.endRoll].forEach(o => o.setVisible(false));
+    this.tweens.killTweensOf(this.endRoll); this.rolling = false;
+    if (this.endList.text) this.endList.setText('');   // its canvas is the height of 25 lines
+  }
+  // the play HUD (with the music and CRT texts), hidden for the ending, whose roll runs the screen's height
+  hudOn(on) { [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.muteB, this.crtB].forEach(o => o.setVisible(on)); }
 
   /* ---------- input ---------- */
   bindInput() {
@@ -3943,10 +4270,10 @@ class Drive extends Phaser.Scene {
     // a tap on the left or right half steers that way when the finger lifts. Taps wait for the lift
     // so a swipe that starts on the wrong half does not first jerk the car the other way.
     this.input.on('pointerdown', p => {
-      if (this.state === 'title') return this.toGarage();
-      if (this.state === 'garage') { this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
+      if (this.state === 'title') return this.turnPage(1);
+      if (this.state === 'garage') { if (this.misOpen) return this.showMissions(false); this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
       if (this.state === 'paused') return this.resume();
-      if (this.state === 'clear' || this.state === 'wrecked') return this.carryOn();
+      if (this.state === 'clear' || this.state === 'wrecked' || this.state === 'ending') return this.carryOn();
       if (p.worldY < 120 && p.worldX > W - 260) return;
       this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false };
     });
@@ -3959,7 +4286,7 @@ class Drive extends Phaser.Scene {
       if (Math.abs(dx) < SWIPE || Math.abs(dx) <= Math.abs(dy)) return;
       t.swiped = true;
       // in the garage a swipe across the car or the level moves to the next one, like turning a page
-      if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y < 476 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
+      if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y < 446 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
       this.steer(Math.sign(dx));
     });
     this.input.on('pointerup', p => {
@@ -3967,7 +4294,7 @@ class Drive extends Phaser.Scene {
       if (!t || t.swiped || t.id !== p.id) return;
       if (Math.hypot(p.worldX - t.x, p.worldY - t.y) >= SWIPE) return;   // an up or down drag is neither
       // a tap on the car in the garage sounds the horn
-      if (this.state === 'garage') { if (t.y > 170 && t.y < 350 && Math.abs(t.x - CX) < 180) this.honk(); return; }
+      if (this.state === 'garage') { if (t.y > 120 && t.y < 280 && Math.abs(t.x - CX) < 200) this.honk(); return; }
       if (this.state !== 'play') return;
       this.steer(t.x < W / 2 ? -1 : 1);
     });
@@ -3987,11 +4314,19 @@ class Drive extends Phaser.Scene {
     }
     this.input.keyboard.on('keydown', e => {
       const k = e.code;
-      if (this.state === 'title') { if (/Space|Enter|Arrow|Key[AD]/.test(k)) this.toGarage(); return; }
+      if (this.state === 'title') {
+        if (/Space|Enter/.test(k)) this.drive();
+        else if (/Arrow|Key[ADGWS]/.test(k)) this.toGarage();
+        else if (k === 'KeyM') { Music.toggle(); this.refreshMute(); }
+        else if (k === 'KeyC') this.toggleCrt();
+        return;
+      }
       if (this.state === 'garage') {
+        if (this.misOpen) return this.showMissions(false);
         const d = { ArrowUp: 'U', KeyW: 'U', ArrowDown: 'D', KeyS: 'D', ArrowLeft: 'L', KeyA: 'L', ArrowRight: 'R', KeyD: 'R' }[k];
         if (d) this.codeKey(d);
         if (k === 'KeyH') this.honk();
+        else if (k === 'KeyT') this.pickTrack(1);
         else if (k === 'ArrowLeft' || k === 'KeyA') this.pickLevel(-1);
         else if (k === 'ArrowRight' || k === 'KeyD') this.pickLevel(1);
         else if (k === 'ArrowUp' || k === 'KeyW') this.pickCar(-1);
@@ -4004,7 +4339,7 @@ class Drive extends Phaser.Scene {
       }
       if (k === 'KeyM') { Music.toggle(); return this.refreshMute(); }
       if (k === 'KeyC') return this.toggleCrt();
-      if (this.state === 'clear' || this.state === 'wrecked') {
+      if (this.state === 'clear' || this.state === 'wrecked' || this.state === 'ending') {
         if (/Space|Enter/.test(k)) this.carryOn();
         else if (k === 'Escape' && this.time.now >= this.waitUntil) this.toGarage();
         return;
@@ -4042,17 +4377,17 @@ class Drive extends Phaser.Scene {
   startRun(n = 0) {
     this.hideOverlay(); this.showGarage(false); Music.start(); Music.finish(false); Music.setIntensity(0); Music.release();
     this.clearRoad(true);
-    this.state = 'play'; this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
+    this.state = 'play'; this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0; this.runClears = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
     this.newLevel();
     this.setLevel(n, true);
-    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT, this.hud, this.car].forEach(o => o.setVisible(true));
+    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.car, this.muteB, this.crtB].forEach(o => o.setVisible(true));
   }
   // what every level starts with: a full shield and fresh stats. levelScore is what a retry goes back to.
   newLevel() {
     this.shield = SHIELD; this.refill = 0; this.levelScore = this.score;
-    this.stat = { hits: 0, tapes: 0, seen: 0, top: this.mult };
+    this.stat = { hits: 0, tapes: 0, seen: 0, close: 0, top: this.mult }; this.misNews = [];
   }
   // take everything off the road, at once (a new run or a retry) or with a quick fade (a finish or a wreck)
   clearRoad(now) {
@@ -4066,49 +4401,121 @@ class Drive extends Phaser.Scene {
     this.objs = [];
     if (this.gate) { this.gate.spr.destroy(); this.gate = null; }
   }
-  // a tap or Space on the results: on to the next level after a finish, the same level again after a wreck
+  // a tap or Space on the results: on to the next level after a finish (or to a lap's ending first), the
+  // same level again after a wreck. In the ending a tap skips the roll, then drives on into the next lap.
   carryOn() {
     if (this.time.now < this.waitUntil) return;
+    if (this.state === 'ending') return this.rolling ? this.endCard() : this.nextLevel();
+    if (this.state === 'clear' && this.endingDue) return this.showEnding();
     this.state === 'clear' ? this.nextLevel() : this.retry();
   }
-  // The car has driven under the FINISH gate: score the level, keep its best stars, and show the results
-  // while the car cruises on. Stars: 1 for finishing, 2 for one hit or none, 3 for no hits.
+  // The end of a lap (pass 16): the road runs on, empty, while the lap's 25 levels roll up the screen
+  // like credits, each with a pip for each goal met, then a last card with the lap's stars, the run's
+  // score and the rank, and the next lap to drive on into. Shown once a lap; a tap skips the roll.
+  showEnding() {
+    this.hideOverlay(); this.hudOn(false); this.dim.setVisible(true);
+    this.state = 'ending'; this.endingDue = false; this.rolling = true;
+    const lap = Math.floor(this.level / LAP), base = lap * LAP, LH = 34, y0 = H + 40;
+    if (!this.endSeen.includes(lap)) { this.endSeen.push(lap); store.set('nh_end', this.endSeen); }
+    const names = [], g = this.endPips.clear();
+    for (let i = 0; i < LAP; i++) {
+      names.push(String(i + 1).padStart(2, ' ') + '  ' + LEVELS[i].name);
+      const m = this.goals[base + i] || 0;
+      for (let k = 0; k < 3; k++) {
+        g.fillStyle(0x05010d, 1).fillRect(392 + k * 22, i * LH, 16, 16);
+        g.fillStyle(m & 1 << k ? 0xfff27a : 0x3a2060, 1).fillRect(394 + k * 22, i * LH + 2, 12, 12);
+      }
+    }
+    this.endHead.setText('LAP ' + (lap + 1) + '\nCOMPLETE').setY(y0);
+    this.endList.setText(names.join('\n')).setY(y0 + 140); g.setY(y0 + 140);
+    this.endFoot.setText('THE ROAD KEEPS GOING').setY(y0 + 140 + LAP * LH + 40);
+    this.endRoll.forEach(o => o.setVisible(true).setAlpha(1));
+    // until the last line sits a little above the middle of the screen
+    this.tweens.add({ targets: this.endRoll, y: '-=' + (this.endFoot.y - 440), duration: 13000, onComplete: () => this.endCard() });
+    this.waitUntil = this.time.now + 400;
+  }
+  endCard() {
+    if (this.state !== 'ending' || !this.rolling) return;
+    this.tweens.killTweensOf(this.endRoll); this.endRoll.forEach(o => o.setVisible(false)); this.rolling = false;
+    const lap = Math.floor(this.level / LAP);
+    let st = 0; for (let i = 0; i < LAP; i++) st += this.starsWon[lap * LAP + i] || 0;
+    this.logo.setVisible(true);
+    this.showOverlay('LAP ' + (lap + 1) + ' COMPLETE', 'TAP TO DRIVE ON', ['THE ROAD KEEPS GOING', '',
+      'LAP ' + (lap + 1) + ' STARS  ' + st + ' OF ' + LAP * 3, 'RUN SCORE  ' + Math.floor(this.score).toLocaleString(),
+      'RANK ' + (Math.floor(this.mis.done / 3) + 1) + '  ' + rankName(this.mis.done), '', 'LAP ' + (lap + 2) + ' IS FASTER'].join('\n'));
+    this.titleT.setFontSize(32).setY(380); this.helpT.setOrigin(0.5, 0).setLineSpacing(12).setY(440);
+    this.subT.setY(690); this.quitB.setVisible(true).setText('GARAGE').setY(760);
+    this.waitUntil = this.time.now + 500;
+  }
+  // The car has driven under the FINISH gate: score the level, keep its stars and show the results while
+  // the car cruises on. The stars are three goals (GOAL_FINISH and on), each kept once earned: the
+  // results pop in the ones earned now, show the ones kept from before faded, and name each one. The
+  // clear pays named bonuses: LEVEL CLEAR, and shares of the level's points for no hits, nine tapes in
+  // ten and reaching x5 (pass 15, proposal 5, after Audiosurf's).
   levelClear() {
     this.state = 'clear'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
-    const st = this.stat, stars = st.hits === 0 ? 3 : st.hits === 1 ? 2 : 1, bonus = [0, 1000, 2500, 5000][stars], n = this.level;
+    const st = this.stat, n = this.level, pts = Math.max(0, Math.floor(this.score - this.levelScore));
+    const got = GOAL_FINISH | (st.tapes * 2 >= st.seen ? GOAL_TAPES : 0) | (st.hits === 0 ? GOAL_CLEAN : 0);
+    const B = [['LEVEL CLEAR', 0, 1000]];
+    if (st.hits === 0) B.push(['NO HITS', 50]);
+    if (st.seen && st.tapes * 10 >= st.seen * 9) B.push(['90% OF TAPES', 25]);
+    if (st.top >= 5) B.push(['COMBO X5', 25]);
+    let bonus = 0;
+    const bl = B.map(([name, pct, flat]) => {
+      const b = flat || Math.round(pts * pct / 1000) * 10; bonus += b;
+      return name + '  ' + (pct ? '+' + pct + '%  ' : '') + '+' + b.toLocaleString();
+    });
     this.score += bonus;
     if (this.score > this.best) this.best = this.score;
-    this.saveBest();
-    // the level's own score (every level starts with no combo, so these compare fairly), its best,
-    // and anything the stars just unlocked
+    // the level's own score (every level starts with no combo, so these compare fairly), its best, its
+    // goals, the missions, and anything the stars just unlocked
     const lvScore = Math.floor(this.score - this.levelScore), prev = this.lvBest[n] || 0, before = this.totalStars(), first = !this.starsWon[n];
-    if (lvScore > prev) { this.lvBest[n] = lvScore; store.set('nh_lvbest', this.lvBest); }
-    if ((this.starsWon[n] || 0) < stars) { this.starsWon[n] = stars; store.set('nh_stars', this.starsWon); }
+    const had = this.goals[n] || 0, mask = had | got;
+    if (lvScore > prev) { this.lvBest[n] = lvScore; store.set('nh_lvtop', this.lvBest); }
+    if (mask !== had) { this.goals[n] = mask; this.starsWon[n] = bits(mask); store.set('nh_goals', this.goals); store.set('nh_stars', this.starsWon); }
+    this.runClears++;
+    this.missionEvent('clear', 1); this.missionEvent('run', this.runClears); this.missionEvent('score', lvScore);
+    if (st.hits === 0) this.missionEvent('clean', 1);
+    if (st.seen && st.tapes >= st.seen) this.missionEvent('every', 1);
+    this.saveBest();
     const after = this.totalStars(), news = [];
-    if (first && n + 1 < LEVELS.length) news.push('LEVEL ' + (n + 2) + ' UNLOCKED');
+    if (first) news.push(((n + 1) % LAP ? lvName(n + 1) : 'LAP ' + ((n + 1) / LAP + 1)) + ' UNLOCKED');
+    // a lap's last level cleared leads on to its ending, until that ending has been seen (showEnding)
+    this.endingDue = n % LAP === LAP - 1 && !this.endSeen.includes(Math.floor(n / LAP));
     CARS.forEach(c => { if (before < c.stars && after >= c.stars) news.push('NEW CAR  ' + c.name); });
+    news.push(...this.misNews);
     Music.finish(true);   // the song ends on its home chord, and the vamp plays under the results
     this.preDeal(n + 1);
     this.clearRoad();
     this.waitUntil = Infinity;
     this.time.delayedCall(700, () => {
       if (this.state !== 'clear') return;
-      const lines = [`HITS  ${st.hits}`, `TAPES  ${st.tapes} OF ${st.seen}`, `TOP COMBO  X${st.top}`, `BONUS  +${bonus.toLocaleString()}`, '',
-        `LEVEL SCORE  ${lvScore.toLocaleString()}`, lvScore > prev ? 'NEW BEST' : `BEST  ${prev.toLocaleString()}`, ...news];
+      const lines = [`TOP COMBO X${st.top}   CLOSE CALLS ${st.close}`, ...bl, '', `LEVEL SCORE  ${lvScore.toLocaleString()}`,
+        !prev || lvScore > prev ? 'NEW BEST' : lvScore === prev ? 'EQUALS YOUR BEST' : (prev - lvScore).toLocaleString() + ' SHORT OF BEST'];
+      // how close the missing tape star came
+      if (!(mask & GOAL_TAPES)) { const k = Math.ceil(st.seen / 2) - st.tapes; lines.push(`TAPE STAR  ${k} TAPE${k > 1 ? 'S' : ''} SHORT`); }
+      if (news.length) lines.push('', ...news);
       this.showOverlay('LEVEL CLEAR', 'TAP TO DRIVE ON', lines.join('\n'));
-      this.titleT.setFontSize(32).setY(150); this.helpT.setY(480); this.subT.setY(680); this.bestT.setVisible(false); this.quitB.setVisible(true).setText('GARAGE').setY(756);
+      this.titleT.setFontSize(32).setY(136);
+      this.helpT.setOrigin(0.5, 0).setLineSpacing(10).setY(356);
+      const y = Math.max(690, 356 + this.helpT.height + 40);
+      this.subT.setY(y); this.quitB.setVisible(true).setText('GARAGE').setY(y + 70);
+      const lab = ['FINISH', `TAPES\n${st.tapes} OF ${st.seen}`, 'NO HITS\n' + (st.hits ? st.hits + (st.hits > 1 ? ' HITS' : ' HIT') : 'NONE')];
+      let k0 = 0;
       this.starI.forEach((im, k) => {
-        im.setTexture('starO').setScale(1).setVisible(true);
-        if (k < stars) this.time.delayedCall(250 + k * 260, () => {
-          im.setTexture('star').setScale(1.6); Music.sfx('tape');
+        const bit = 1 << k;
+        im.setTexture(had & bit ? 'star' : 'starO').setScale(1).setAlpha(had & bit ? 0.45 : 1).setVisible(true);
+        this.starL[k].setText(lab[k]).setAlpha(mask & bit ? 1 : 0.5).setVisible(true);
+        if (got & bit) this.time.delayedCall(250 + k0++ * 260, () => {
+          im.setTexture('star').setAlpha(1).setScale(1.6); Music.sfx('tape');
           this.tweens.add({ targets: im, scale: 1, duration: 260, ease: 'Back.easeOut' });
         });
       });
-      this.waitUntil = this.time.now + 500 + stars * 260;
+      this.waitUntil = this.time.now + 500 + k0 * 260;
     });
   }
   nextLevel() {
-    this.hideOverlay();
+    this.hideOverlay(); this.hudOn(true);
     this.state = 'play'; this.levelDist = 0; this.hitSlow = 1; this.invuln = 0; this.combo = 0; this.mult = 1; Music.setIntensity(0);
     this.newLevel();
     this.setLevel(this.level + 1);   // fades over, deals the next song and leaves a short gap before the first row
@@ -4119,7 +4526,7 @@ class Drive extends Phaser.Scene {
   // localStorage writes block the main thread, so the best score is saved when a run stops (a
   // finish, a wreck, a pause, which the app going to the background also causes, or quitting)
   // rather than once a second while it climbs
-  saveBest() { if (Math.floor(this.best) > store.get('nh_best', 0)) store.set('nh_best', Math.floor(this.best)); }
+  saveBest() { if (Math.floor(this.best) > store.get('nh_top', 0)) store.set('nh_top', Math.floor(this.best)); this.saveMis(); }
   wreck() {
     this.saveBest();
     this.state = 'wrecked'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
@@ -4138,7 +4545,7 @@ class Drive extends Phaser.Scene {
     const pct = Math.min(99, Math.floor(this.levelDist / this.len * 100));
     this.time.delayedCall(1100, () => {
       if (this.state !== 'wrecked') return;
-      this.showOverlay('WRECKED', 'TAP TO RETRY', `LEVEL ${this.level + 1}  ${this.theme.name}\n${pct}% OF THE WAY THERE`);
+      this.showOverlay('WRECKED', 'TAP TO RETRY', `${lvName(this.level)}  ${this.theme.name}\n${pct}% OF THE WAY THERE`);
       this.helpT.setY(300); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(640);
       this.waitUntil = this.time.now + 400;
     });
@@ -4151,32 +4558,35 @@ class Drive extends Phaser.Scene {
     this.state = 'play'; this.score = this.levelScore; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
-    this.newLevel(); this.songDealt(this.song);
-    this.showBanner('LEVEL ' + (this.level + 1) + '\n' + this.theme.name, 'TRY AGAIN');
+    this.newLevel(); this.songDealt(this.song); this.refreshLevelBest();
+    this.showBanner(lvName(this.level) + '\n' + this.theme.name, 'TRY AGAIN');
   }
   // Out of a run (from the pause menu, a wreck or the results) or in from the title. The song ends
   // softly into the vamp, the road clears and the car waits side on in the garage.
   toGarage() {
     this.saveBest();
     if (this.state === 'paused') { this.tweens.resumeAll(); Music.resume(); }
-    this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.setHold(false); Music.lounge();
+    this.hideOverlay(); Music.release(); Music.setIntensity(0); Music.setHold(false); Music.lounge(); this.runTrack = 0;
     this.clearRoad(true);
     this.state = 'garage'; this.touch = null; this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
-    [this.scoreT, this.multT, this.mphT, this.pauseB, this.lvlT, this.hud, this.car].forEach(o => o.setVisible(false));
+    [this.scoreT, this.multT, this.mphT, this.bestH, this.pauseB, this.lvlT, this.hud, this.car, this.muteB, this.crtB].forEach(o => o.setVisible(false));
     this.tweens.killTweensOf([this.banner, this.trackT]); this.banner.setAlpha(0); this.trackT.setAlpha(0);
     this.dim.setVisible(true); this.showGarage(true); this.refreshGarage();
   }
   toTitle() {
     this.hideOverlay(); this.showGarage(false);
-    this.state = 'title'; this.car.setVisible(true);
+    this.state = 'title'; this.car.setVisible(true); this.muteB.setVisible(false); this.crtB.setVisible(false);
+    // a car or level picked in the garage that is still locked goes back to the last one driven
+    if (this.totalStars() < CARS[this.carSel].stars) this.carSel = Math.max(0, CARS.findIndex(c => c.id === store.get('nh_car', 'nightshade')));
+    if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
+    if (!this.levelOpen(this.lvlSel)) { this.lvlSel = store.get('nh_pick', 0); if (!this.levelOpen(this.lvlSel)) this.lvlSel = 0; this.applyTheme(this.lvlSel % LAP); }
     this.dim.setVisible(true); this.logo.setVisible(true);
-    this.subT.setVisible(true).setText('TAP TO START').setY(520); this.helpT.setVisible(true).setText(HELP).setY(626);
-    this.refreshBest(); this.bestT.setVisible(true);
+    this.showTitle(true); this.refreshTitle();
   }
   pause() {
     this.saveBest();
     this.state = 'paused'; Music.pause(); this.tweens.pauseAll();
-    this.showOverlay('PAUSED', 'TAP TO RESUME', 'Score  ' + Math.floor(this.score).toLocaleString());
+    this.showOverlay('PAUSED', 'TAP TO RESUME', 'SCORE  ' + Math.floor(this.score - this.levelScore).toLocaleString());
     this.titleT.setFontSize(48); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(700);
   }
   resume() {
@@ -4205,21 +4615,21 @@ class Drive extends Phaser.Scene {
   // the next from its theme's pool. preDeal deals it early, at LEVEL CLEAR for the next level and in the
   // garage for the level picked, so its notes are rendered (Music.prepare) before it starts.
   dealSong(n) {
-    const f = this.secrets, k = this.secretNext || (f.length && Math.random() < SECRETS.chance ? f[Math.floor(Math.random() * f.length)] : 0);
+    const f = this.secrets, k = this.secretNext || this.runTrack || (f.length && Math.random() < SECRETS.chance ? f[Math.floor(Math.random() * f.length)] : 0);
     this.secretNext = 0;
     return { level: n, song: k ? Music.secret(k) : Music.pick(n % LEVELS.length), k };
   }
   preDeal(n) { if (!this.upcoming || this.upcoming.level !== n) { this.upcoming = this.dealSong(n); Music.prepare(this.upcoming.song); } }
   setLevel(n, instant) {
     this.level = n; this.ramp = ramp(n); const i = n % LEVELS.length, L = LEVELS[i];
-    const news = n === TRUCK_FROM ? '\nNEW  TRUCKS' : n === CUT_FROM ? '\nNEW  CARS CUT IN' : '';
+    const news = n === TRUCK_FROM ? '\nNEW  TRUCKS' : n === CUT_FROM ? '\nNEW  CARS CUT IN' : n && n % LAP === 0 ? '\nLAP ' + (n / LAP + 1) + '  FASTER' : '';
     const apply = () => {
       this.applyTheme(i);
       if (n >= TRUCK_FROM) truckFrames(this);
-      this.lvlT.setText('LEVEL ' + (n + 1) + '  ' + L.name);
+      this.lvlT.setText(lvName(n) + '  ' + L.name); this.refreshLevelBest();
       const d = this.upcoming && this.upcoming.level === n ? this.upcoming : this.dealSong(n), song = d.song, k = d.k;
       this.upcoming = null; Music.setTrack(song); this.songDealt(song);
-      this.showBanner('LEVEL ' + (n + 1) + '\n' + L.name, 'NOW PLAYING  ' + Music.title + (k ? '\nSECRET TRACK' : '') + news);
+      this.showBanner(lvName(n) + '\n' + L.name, 'NOW PLAYING  ' + Music.title + (k ? '\nSECRET TRACK' : '') + news);
     };
     if (instant) return apply();
     this.nextSpawn = this.dist + 16;   // short breather between levels
@@ -4526,6 +4936,7 @@ class Drive extends Phaser.Scene {
   hit(o) {
     let wrecked = false;
     if (this.invuln <= 0) {
+      if (this.mult > 1 && this.shield > 1) this.skyPop('COMBO LOST', '#ff2a4d', '#5a0010', 236);
       this.stat.hits++; this.shield--; wrecked = this.shield <= 0;
       this.invuln = 1.5; this.hitSlow = 0.4; this.combo = 0; this.mult = 1; Music.setIntensity(0);
       if (!wrecked) { this.cameras.main.shake(200, 0.009); Music.sfx('hit'); this.freeze = 60; }
@@ -4546,23 +4957,70 @@ class Drive extends Phaser.Scene {
     o.spr.setDepth(depth);
   }
   collect(o) {
-    this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / 4)); Music.setIntensity(this.mult - 1);
-    const pts = (o.gold ? 1000 : 100) * this.mult; this.score += pts;
-    if (o.gold) this.secretFound(2, false);
+    const m0 = this.mult;
+    this.combo++; this.mult = Math.min(5, 1 + Math.floor(this.combo / STEP));
+    const pts = (o.gold ? 10 : 1) * TAPE_PTS * this.mult; this.score += pts;
     this.stat.tapes++; this.stat.top = Math.max(this.stat.top, this.mult);
+    this.missionEvent('tapes', 1);
+    if (o.gold) { this.missionEvent('gold', 1); this.secretFound(2, false); }
+    // a step up: the pips flash, its name rises in the sky, a brighter blip, and the band adds a layer
+    if (this.mult > m0) {
+      Music.setIntensity(this.mult - 1); Music.sfx('up'); this.pipFlash = 0.35;
+      this.skyPop('COMBO X' + this.mult, STEP_COL[this.mult], '#2a0050', 236);
+      if (this.mult === 5) this.missionEvent('x5', 1);
+    } else Music.sfx('tape');
     // a damaged shield counts tapes toward a repair; tapes taken with the shield full do not bank
     if (this.shield < SHIELD && ++this.refill >= REFILL) {
       this.refill = 0; this.shield++;
       const r = this.pop(16 + (this.shield - 1) * 32 + 12, 82, '+1', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 1);
       this.tweens.add({ targets: r, y: r.y - 30, alpha: 0, duration: 800, onComplete: () => r.setVisible(false) });
     }
-    Music.sfx('tape');
     this.knock(o, this.car.depth + 0.5);
     this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 300 });
     this.tweens.add({ targets: o, lift: 50, duration: 300, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
     const t = this.pop(o.spr.x, o.spr.y - 60, '+' + pts, 32, o.gold ? '#ffd23c' : '#00f0ff', o.gold ? '#6a3a00' : '#003a6a').setOrigin(0.5);
     this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.setVisible(false) });
   }
+  // A hazard that was in the car's lane nearer than NEAR units has gone past: points times the combo, a
+  // rush of air, and the points beside it. It does not raise the combo, which only counts tapes.
+  closeCall(o) {
+    const pts = CLOSE_PTS * this.mult; this.score += pts; this.stat.close++;
+    this.missionEvent('close', 1); Music.sfx('close');
+    const t = this.pop(o.spr.x, o.spr.y - 110, 'CLOSE +' + pts, 16, '#fff27a', '#6a3a00').setOrigin(0.5);
+    this.tweens.add({ targets: t, y: t.y - 50, alpha: 0, duration: 700, onComplete: () => t.setVisible(false) });
+  }
+  // a message that rises and fades in the sky, clear of the road: a combo step, a mission done
+  skyPop(s, col, sh, y, size = 32) {
+    const t = this.pop(CX, y, s, size, col, sh).setOrigin(0.5);
+    this.tweens.add({ targets: t, y: y - 36, alpha: 0, delay: 400, duration: 600, onComplete: () => t.setVisible(false) });
+  }
+  // Missions (see MISSIONS): v adds to a running total, or for a 'max' kind is a value to beat. A mission
+  // done gives way to the next at once; its news waits for the results, and it is saved when the run
+  // stops (saveBest), never during play. Returns how many were done.
+  missionEvent(kind, v) {
+    const M = this.mis; let done = 0;
+    for (let i = 0; i < 3; i++) {
+      const s = M.slots[i], m = mission(s.k);
+      if (m.kind !== kind) continue;
+      s.n = m.max ? Math.max(s.n, v) : s.n + v; this.misDirty = true;
+      if (s.n < m.goal) continue;
+      M.done++; done++;
+      const up = M.done % 3 === 0;
+      this.misNews.push('MISSION DONE', m.text); if (up) this.misNews.push('RANK UP  ' + rankName(M.done));
+      M.slots[i] = this.nextMission();
+      if (this.state === 'play') this.skyPop(up ? 'RANK UP' : 'MISSION DONE', '#fff27a', '#6a3a00', 300, 16);
+    }
+    return done;
+  }
+  nextMission() {
+    const M = this.mis;
+    for (;;) {
+      const k = M.next++;
+      if (mission(k).kind === 'secret' && (k >= MISSIONS.length || this.secrets.length >= 3)) continue;
+      return { k, n: 0 };
+    }
+  }
+  saveMis() { if (this.misDirty) { this.misDirty = false; store.set('nh_mis', this.mis); } }
 
   /* ---------- road drawing ---------- */
   drawRoad() {
@@ -4633,6 +5091,7 @@ class Drive extends Phaser.Scene {
     // wreck, while the music and the camera's shake run on
     if (this.freeze > 0) { this.freeze -= delta; this.tweens.timeScale = this.freeze > 0 ? 0 : 1; if (this.freeze > 0) return; }
     const dt = Math.min(delta / 1000, 0.05);
+    if (this.pipFlash > 0) this.pipFlash -= dt;
     const playing = this.state === 'play';
     const base = playing ? this.ramp.speed + (this.levelDist / this.len) * 0.8 : this.state === 'wrecked' ? 0 : 4.5;
     this.hitSlow = Math.min(1, this.hitSlow + dt * 0.55);
@@ -4645,7 +5104,6 @@ class Drive extends Phaser.Scene {
 
     if (playing) {
       this.levelDist += speed * dt;
-      this.score += speed * dt * 3 * this.mult;
       // the song's clock: taken from Music as its intro begins (a second in at most, so not a song that
       // was already playing), then kept by the frame time. Without one (no audio), the level is timed
       // as if its song had begun 2.5 s in.
@@ -4694,11 +5152,14 @@ class Drive extends Phaser.Scene {
           else if (o.z > 15 && o.z < ZFAR - 1 && Math.random() < dt * 0.7) this.changeLane(o);
         }
       }
+      // a hazard in the car's lane nearer than NEAR units: missed after that, it is a close call
+      if (!o.done && !o.near && o.type === 'hazard' && o.z < NEAR && Math.abs(o.X - this.carX) < 140) o.near = true;
       // state, not playing: a hit earlier in this loop may have wrecked the car
       if (!o.done && o.z <= ZCAR + 0.08) {
         o.done = true;
         if (this.state === 'play' && o.type === 'tape') this.stat.seen++;
         if (Math.abs(o.X - this.carX) < 140 && this.state === 'play') o.type === 'tape' ? this.collect(o) : this.hit(o);
+        else if (o.near && o.type === 'hazard' && this.state === 'play') this.closeCall(o);
       }
       if (o.gone || o.z < 0.5) { o.spr.destroy(); continue; }
       this.place(o); O[n++] = o;
@@ -4747,15 +5208,16 @@ class Drive extends Phaser.Scene {
       }
     }
 
-    if (this.state !== 'title' && this.state !== 'garage') {
+    if (this.state !== 'title' && this.state !== 'garage' && this.state !== 'ending') {
       this.drawHud();
-      // A Text is redrawn and sent to the GPU whenever it changes, and the distance score and the
-      // speed change nearly every frame: ten times a second is plenty, and a tape's points show at once.
-      const sc = Math.floor(this.score);
+      // A Text is redrawn and sent to the GPU whenever it changes, and the speed changes nearly every
+      // frame: ten times a second is plenty, and points show at once. The score is the level's own.
+      const sc = Math.floor(this.score - this.levelScore);
       if (time - this.scoreAt > 100 || Math.abs(sc - this.shownScore) >= 100) {
         this.shownScore = sc; this.scoreAt = time; this.scoreT.setText(sc.toLocaleString());
-        this.multT.setText(this.mult > 1 ? 'X' + this.mult + ' COMBO' : '');
+        if (this.shownMult !== this.mult) { this.shownMult = this.mult; this.multT.setText('COMBO X' + this.mult).setColor(STEP_COL[this.mult]); }
         this.mphT.setText(Math.round(speed * 12) + ' MPH');
+        if (!this.beat && sc > this.lvTarget) { this.beat = true; this.bestH.setText('NEW BEST').setColor('#fff27a'); }
       }
     }
   }
@@ -4780,7 +5242,7 @@ function start(data) {
       input: { activePointers: 2 }, audio: { noAudio: true }, scene: [Drive]
     });
     window.__game = game;
-    window.claude?.hot?.snapshot?.(() => ({ best: Math.floor(store.get('nh_best', 0)) }));
+    window.claude?.hot?.snapshot?.(() => ({ best: Math.floor(store.get('nh_top', 0)) }));
   });
 }
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
