@@ -118,7 +118,7 @@ function bidi(url) {
     if (!/audio running/.test(b) || step(b) <= step(a)) { console.log('FAIL  sequencer is not advancing: step ' + step(a) + ' then ' + step(b)); failed.push('stepping'); }
 
     // 2. sound effects, every combo layer, a song change at the next bar line
-    await js("['hit', 'tape', 'up', 'close', 'skid', 'wreck'].forEach(k => __music.sfx(k)); __music.release(); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
+    await js("['hit', 'tape', 'up', 'close', 'skid', 'slide', 'thud', 'wreck'].forEach(k => __music.sfx(k)); __music.release(); __music.setIntensity(3); __game.scene.keys.drive.setLevel(1, true), 1");
     await sleep(4000);
     check('sfx, layers and song change', await info());
     // a level's ending: the last chord and the vamp, then the next song from its intro

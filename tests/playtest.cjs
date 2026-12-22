@@ -17,6 +17,8 @@
 //      playable car from behind (car-rears.png), the garage's side views and every theme's
 //      scenery to sheets,
 //   9. plays the studio ident in a second page and pins nine of its frames to a sheet (15-ident.png),
+//  10. in a third page freezes the slick, black ice, each theme's own hazard and the beat rows at
+//      several depths, and catches the car mid-skid, on one sheet (16-obstacles.png),
 // and fails (exit 1) on any page error.
 // Set CHROME_PATH to use an installed Chrome instead of Playwright's Chromium.
 
@@ -156,8 +158,15 @@ function serve() {
   await page.waitForTimeout(2000);
   await page.screenshot({ path: path.join(SHOTS, '11-clear.png') });
   await page.waitForTimeout(400);
-  await page.mouse.click(270, 600);
+  // the fork under the results: a tap beside the signs does nothing, one on the right sign takes the hard road
+  await page.mouse.click(270, 450);
+  await page.waitForTimeout(200);
+  const at = await page.evaluate(() => { const s = window.__game.scene.keys.drive; return { state: s.state, level: s.level, y: s.fork.r[1].y + 60 }; });
+  if (at.state !== 'clear') throw new Error('a tap beside the signs left the results');
+  await page.mouse.click(398, at.y);
   await page.waitForTimeout(1500);
+  if (await page.evaluate(n => { const s = window.__game.scene.keys.drive; return s.level !== n + 1 || !s.hard; }, at.level)) throw new Error('the right sign did not take the hard road');
+  await page.screenshot({ path: path.join(SHOTS, '11-hard-road.png') });
   await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.shield = 1; s.invuln = 0; s.addObj('cone', s.carX, 1.6, 'hazard', 1.2); });
   await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'wrecked', null, { timeout: 5000 });
   await page.waitForTimeout(1700);
@@ -175,7 +184,7 @@ function serve() {
   await page.waitForTimeout(300);
   await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.objs.forEach(o => o.spr.destroy()); s.objs = []; s.levelDist = s.len - 3; });
   await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 8000 });
-  await page.waitForTimeout(2000);
+  await page.waitForFunction(() => { const s = window.__game.scene.keys.drive; return s.time.now > s.waitUntil; }, null, { timeout: 8000 });
   await page.mouse.click(270, 600);
   await page.waitForTimeout(4000);
   if (await page.evaluate(() => window.__game.scene.keys.drive.state) !== 'ending') throw new Error('level ' + NLV + ' did not lead to the ending');
@@ -192,12 +201,12 @@ function serve() {
   const sheet = await page.evaluate(() => {
     const s = window.__game.scene.keys.drive, T = window.__game.textures, keys = [];
     for (const v of ['C', 'L', 'R']) for (let k = 0; k < 5; k++) keys.push(s.carKey + k + v);
-    for (const n of Object.keys(window.__traffic)) for (const v of ['L', 'C', 'R']) keys.push('t_' + n + v);
-    const cw = 340, ch = 180, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
+    for (const n of Object.keys(window.__traffic)) for (const v of ['Ln', 'Cn', 'Rn', 'L', 'C']) keys.push('t_' + n + v);
+    const cw = 360, ch = 240, cols = 5, rows = Math.ceil(keys.length / cols), cv = document.createElement('canvas');
     const tk = Object.keys(window.__trucks).flatMap(n => ['C', 'L'].map(v => 't_' + n + v));
     const th = window.__tex(tk[0]).height; cv.width = cw * cols; cv.height = ch * rows + th * Math.ceil(tk.length / 4);
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
-    keys.forEach((k, i) => c.drawImage(window.__tex(k), (i % cols) * cw, Math.floor(i / cols) * ch));
+    keys.forEach((k, i) => { const im = window.__tex(k); c.drawImage(im, (i % cols) * cw + (cw - im.width) / 2, Math.floor(i / cols) * ch + ch - im.height); });
     tk.forEach((k, i) => c.drawImage(window.__tex(k), (i % 4) * 400, ch * rows + th * Math.floor(i / 4)));
     return cv.toDataURL();
   });
@@ -206,10 +215,10 @@ function serve() {
   // every playable car from behind, straight and turning, as driven (each car's frames are made here)
   const rears = await page.evaluate(() => {
     const s = window.__game.scene.keys.drive, T = window.__game.textures, cv = document.createElement('canvas');
-    window.__cars.forEach(car => carFrames(s, car));
-    cv.width = 340 * 3; cv.height = 180 * window.__cars.length;
+    window.__cars.forEach(car => makeFrames(s, car.id));
+    cv.width = 360 * 6; cv.height = 240 * Math.ceil(window.__cars.length / 2);
     const c = cv.getContext('2d'); c.fillStyle = '#1a1d3d'; c.fillRect(0, 0, cv.width, cv.height);
-    window.__cars.forEach((car, i) => ['2C', '4C', '0R'].forEach((f, j) => c.drawImage(window.__tex('p' + car.id + f), j * 340, i * 180)));
+    window.__cars.forEach((car, i) => ['2C', '4C', '0R'].forEach((f, j) => c.drawImage(window.__tex('p' + car.id + f), (j + (i % 2) * 3) * 360, Math.floor(i / 2) * 240)));
     return cv.toDataURL();
   });
   fs.writeFileSync(path.join(SHOTS, 'car-rears.png'), Buffer.from(rears.split(',')[1], 'base64'));
@@ -277,6 +286,56 @@ function serve() {
     return c.toDataURL();
   }, frames.map(b => b.toString('base64')));
   fs.writeFileSync(path.join(SHOTS, '15-ident.png'), Buffer.from(isheet.split(',')[1], 'base64'));
+
+  // the obstacles that join from level 10 on, each on a level that has it, frozen at several depths,
+  // then a car on a slick: its steering must hold, and the press made meanwhile must land after
+  // (the pages before are closed first, so this one gets all of the frames)
+  await page.close(); await ip.close();
+  const op = await browser.newPage({ viewport: { width: 540, height: 960 } });
+  op.on('pageerror', e => { if (!errors.length) console.error(e); errors.push(String(e)); });
+  await op.route('**/phaser.min.js', r => fs.existsSync(PHASER) ? r.fulfill({ path: PHASER, contentType: 'application/javascript' }) : r.continue());
+  await op.goto(url);
+  await op.waitForFunction(() => window.__game && window.__game.scene.keys.drive && window.__game.scene.keys.drive.car);
+  await op.evaluate(() => {
+    const s = window.__game.scene.keys.drive; s.showTitle(false); s.logo.setVisible(false);
+    // a level is as long as the car drives while its song plays, which at a standstill is nothing
+    s.fitLevel = () => {};
+    // level n with an empty road and nothing moving; put() fills it with the game's own spawners
+    window.__still = (n, put, speed = 0) => {
+      s.startRun(n - 1); s.tweens.killTweensOf([s.banner, s.trackT]); s.banner.setAlpha(0); s.trackT.setAlpha(0);
+      s.runs = []; s.nextSpawn = Infinity; s.shield = 1e9; put(s);
+      s.ramp = { ...s.ramp, speed: speed - 0.8 * s.levelDist / s.len }; s.v = speed;
+    };
+    window.__at = z => { const l = s.objs.filter(o => o.type === 'hazard'), o = l[l.length - 1]; o.z = z; s.place(o); s.keep = []; s.slicks = []; };
+  });
+  const own = n => op.evaluate(n => window.__still(n, s => { for (const z of [3, 6, 10, 15, 22, 27]) { s.spawnOwn(); window.__at(z); } }), n);
+  const slick = n => op.evaluate(n => window.__still(n, s => { [[0, 2.4], [2, 4.5], [1, 8], [0, 13], [2, 20]].forEach(([li, z], i) => s.slicks.push({ li, z, seed: i + 1, ice: !!s.theme.snow, a: 1, hit: true, out: false })); }), n);
+  const oshots = [], oshot = async () => { await op.waitForTimeout(120); oshots.push(await op.screenshot()); };
+  await slick(10); await oshot(); await slick(14); await oshot();
+  for (const n of [15, 18, 22, 26, 39]) { await own(n); await oshot(); }
+  await op.evaluate(() => window.__still(20, s => { [[3, 1], [10, 2], [17, 1], [24, 0]].forEach(([z, open]) => { for (let k = 0; k < 3; k++) if (k === open) s.addTape(k, z); else s.addProp('eq', [-220, 0, 220][k], z); }); }));
+  await oshot();
+  // the skid is waited for in the page, which then holds the frame (freeze) for the picture
+  const held = await op.evaluate(async () => {
+    const s = window.__game.scene.keys.drive;
+    window.__still(10, s => { s.slicks.push({ li: 1, z: 3, seed: 2, ice: false, a: 1, hit: false, out: false }); }, 9);
+    await new Promise((ok, no) => { const t = performance.now(), f = () => s.skidT > 0 && s.skidT < 0.35 ? ok() : performance.now() - t > 20000 ? no(new Error('no skid')) : requestAnimationFrame(f); f(); });
+    s.steer(1); s.freeze = 1e9; return s.lane;
+  });
+  oshots.push(await op.screenshot());
+  await op.evaluate(() => { window.__game.scene.keys.drive.freeze = 1; });
+  await op.waitForFunction(() => window.__game.scene.keys.drive.skidT <= 0); await op.waitForTimeout(100);
+  const skid = await op.evaluate(() => { const s = window.__game.scene.keys.drive; return { lane: s.lane, hits: s.stat.hits }; });
+  console.log('skid: lane while it lasts', held, 'and after', skid.lane, 'hits', skid.hits);
+  if (held !== 1 || skid.lane !== 2 || skid.hits) errors.push('the skid did not hold the steering, or did harm');
+  const osheet = await op.evaluate(async list => {
+    const ims = await Promise.all(list.map(b => new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = 'data:image/png;base64,' + b; })));
+    const w = ims[0].width, y0 = 300, h = 600, c = document.createElement('canvas');
+    c.width = w * 5; c.height = h * 2; const x = c.getContext('2d');
+    ims.forEach((im, i) => x.drawImage(im, 0, y0, w, h, (i % 5) * w, Math.floor(i / 5) * h, w, h));
+    return c.toDataURL();
+  }, oshots.map(b => b.toString('base64')));
+  fs.writeFileSync(path.join(SHOTS, '16-obstacles.png'), Buffer.from(osheet.split(',')[1], 'base64'));
 
   await browser.close();
   srv.close();

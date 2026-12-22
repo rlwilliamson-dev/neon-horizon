@@ -82,7 +82,7 @@ function native(method, opts) {
 }
 const RW = 330;                 // road half-width at the bottom of the screen
 const ZFAR = 30;                // depth where things spawn
-const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR;
+const CAR_Y = 860, ZCAR = D / (CAR_Y - HY), SCAR = 1 / ZCAR, ZNOSE = ZCAR + 0.55;   // ZNOSE: the car's front end
 // traffic cruises at 28 to 45% of the player's speed, so it closes at 0.55 to 0.72 of road speed
 // (TRAFFIC_C). GAP is the closest two things in one lane may get, in depth units; WALL is how close
 // together (in distance driven) hazards may reach the player before they count as one wall (at 3, a
@@ -113,15 +113,52 @@ const SHIELD = 3, REFILL = 3;
 const TAPE_PTS = 100, CLOSE_PTS = 100, STEP = 4, NEAR = 4;
 const STEP_COL = ['', '#e6dcff', '#00f0ff', '#7dff6a', '#fff27a', '#ff71ce'];
 const STEP_HEX = [0, 0xe6dcff, 0x00f0ff, 0x7dff6a, 0xfff27a, 0xff71ce];
-// A level's three stars are three goals, each kept once earned on any attempt: FINISH, TAPES (at least
-// half the tapes that reached the car) and NO HITS. They are saved as a bitmask per level.
-const GOAL_FINISH = 1, GOAL_TAPES = 2, GOAL_CLEAN = 4, GOAL_NAMES = ['FINISH', 'TAPES', 'NO HITS'];
-const bits = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1);
+// A level's four stars are four goals, each kept once earned on any attempt: FINISH, TAPES (at least
+// half the tapes that reached the car), NO HITS and HARD (finished on the hard road). They are saved
+// as a bitmask per level.
+const GOAL_FINISH = 1, GOAL_TAPES = 2, GOAL_CLEAN = 4, GOAL_HARD = 8, GOAL_NAMES = ['FINISH', 'TAPES', 'NO HITS', 'HARD'], GOALS = 4;
+const bits = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1) + (m >> 3 & 1);
+// The road forks after every level: left is the scenic route, right the hard road, two ways through
+// the same next level. The hard road is HARD.speed faster (about 14 MPH), its rows are closer together
+// and more of them hold two hazards, and more cars cut in; that puts level 1's hard road near level 4
+// and level 10's near level 23. It pays HARD.bonus percent on top of the level's points, and its own
+// star. Its best scores are kept apart from the scenic route's (bestKey), since they pay double.
+const HARD = { speed: 1.2, gap: 0.86, two: 0.12, cut: 0.15, bonus: 100 };
+const bestKey = (n, hard) => hard ? 'h' + n : n;
 const TAPE = 1.3;   // the tape's scale at depth 1; it also swells a little on every beat (place)
 // Trucks join the traffic on level 3 and cutters (cars that signal and pull into your lane up ahead)
 // on level 6. A truck cruises faster than the cars, so it closes slowly (TRUCK_C) and holds its lane
 // for longer.
 const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
+// Slicks join on level 10: a puddle of neon oil SLICK units long that does no harm, but throws the
+// car into a fishtail with the steering held for SKID seconds. A press during the skid is kept and
+// steers as it ends. The slick's lane stays clear of hazards for the skid and 6 units more (spawnSlick),
+// so a skid never carries the car into something, and there is room after it to let something pass in
+// the next lane and move two over. On a theme with snow it is black ice, and there is
+// more of it. SLICK_COL and ICE_COL are the rings' colours, from the rim in; the oil's cycle.
+const SLICK_FROM = 9, SLICK = 0.42, SKID = 0.5, SLICK_P = 0.07, ICE_P = 0.12;
+const SLICK_COL = [0xff2bd6, 0x2a0a4a, 0x00e5ff, 0x1a0a3a, 0xb967ff, 0x2a0a4a], ICE_COL = [0xe8fbff, 0x6ab0e8, 0x4a86cc, 0x5a9ad8, 0x4a86cc];
+// Some themes have a hazard of their own (own in LEVELS), from the level given here on, so each kind
+// is new at a different point of the first lap. p is the chance of one: a row, or for a meteor a cone
+// or barricade it takes the place of. weed, ball and tire roll in across the road from one side and
+// settle in their lane by ROLL_IN units out (rollIn); r is the radius in the texture and hop how high
+// it bounces. A tree lies across two lanes. A meteor falls out of the sky as it comes and lands LAND
+// units out. PROPS has how each is drawn.
+const OWN = {
+  weed: { from: 14, p: 0.15, r: 46, hop: 34 }, tree: { from: 17, p: 0.35 }, rock: { from: 21, p: 0.4 },
+  ball: { from: 25, p: 0.15, r: 40, hop: 120 }, tire: { from: 38, p: 0.15, r: 42, hop: 12 }
+};
+const ROLL_IN = 8, LAND = 19;
+// Beat rows, from level 20: at the start of a chorus, one time in two, BEATS rows of equalizer towers
+// reach the car half a bar apart, each on the beat, closing two lanes and leaving a tape in the third.
+// The open lane moves one lane over each time (beatRow).
+const BEAT_FROM = 19, BEATS = 6, BEAT_P = 0.5;
+// What is new on a level: the banner's news, and the kind that comes alone the first time (anteRow).
+const NEWS = {
+  [TRUCK_FROM]: ['TRUCKS', 'truck'], [CUT_FROM]: ['CARS CUT IN', 'cut'], [SLICK_FROM]: ['NEON SLICKS', 'slick'], 13: ['BLACK ICE', 'slick'],
+  [OWN.weed.from]: ['TUMBLEWEEDS', 'own'], [OWN.tree.from]: ['FALLEN TREES', 'own'], [BEAT_FROM]: ['BEAT ROWS', null],
+  [OWN.rock.from]: ['METEORS', 'own'], [OWN.ball.from]: ['BEACH BALLS', 'own'], [OWN.tire.from]: ['LOOSE TIRES', 'own']
+};
 // How hard level n (counted from 0) is. Over the first 25 levels everything follows a square root,
 // steep over the first few levels and flatter after. Levels 26 to 50 climb on from level 25 in a
 // straight line, gently, since tests/traps.cjs finds the tightest spots in the late levels, with
@@ -131,13 +168,15 @@ const TRUCK_FROM = 2, CUT_FROM = 5, TRUCK_C = [0.42, 0.5];
 // last level and adds a little speed (up to three laps more).
 // speed is road speed at the start of the level, gap the distance between rows, two the chance of a
 // second hazard in a row, works the chance of roadworks, truck and cut the share of traffic that is
-// trucks and cutters.
-function ramp(n) {
+// trucks and cutters. hard is the hard road (HARD).
+function ramp(n, hard) {
   const k = Math.min(n, LEVELS.length - 1), t = Math.min(k, 24) / 24, e = Math.sqrt(t), x = Math.max(0, k - 24) / 25, loop = Math.floor(n / LEVELS.length);
-  return {
+  const r = {
     speed: 7 + 3.6 * e + 0.8 * x + Math.min(loop, 3) * 0.5, gap: Math.max(6.2, 10.5 - 4.3 * e), two: 0.06 + 0.32 * e + 0.04 * x, works: 0.12 + 0.055 * e + 0.015 * x,
     truck: n < TRUCK_FROM ? 0 : 0.18 + 0.12 * t + 0.04 * x, cut: n < CUT_FROM ? 0 : 0.3 + 0.2 * t + 0.05 * x
   };
+  if (hard) { r.speed += HARD.speed; r.gap *= HARD.gap; r.two += HARD.two; if (r.cut) r.cut += HARD.cut; }
+  return r;
 }
 
 // Fifty themes, played in order and then looping, faster each time round. Each is named for a place on
@@ -147,8 +186,9 @@ function ramp(n) {
 // the sky: a striped 'sun', a 'moon', a ringed planet ('ring') or an 'eclipse', with its centre orbY
 // from the horizon and drawn orbS times the size of a 360 px orb (ORB has the defaults for each kind). Each theme has its own
 // songs (the songs with its index as level, dealt by Music.pick). Optional: flora ('palm' unless 'cactus' or
-// 'pine'), snow on the pines, mesa (flat-topped mountains), cityH (skyline height) and aurora (two
-// colours for curtains of light in the sky). Textures for a theme are drawn the first time it is
+// 'pine'), snow on the pines, mesa (flat-topped mountains), cityH (skyline height), aurora (two
+// colours for curtains of light in the sky) and own (the theme's own hazard, see OWN).
+// Textures for a theme are drawn the first time it is
 // needed (themeArt), not at boot.
 const ORB = { sun: [-40, 1], moon: [-125, 0.62], ring: [-120, 0.75], eclipse: [-130, 0.8] };
 const LEVELS = [
@@ -176,7 +216,7 @@ const LEVELS = [
     grid: 0xb967ff, edge: 0xff4fd8, dash: 0x00f0ff, ground: 0x07000f, road: 0x1a1240,
     mtn: '#22004a', mtnEdge: '#ff4fd8', city: '#14002b', win: ['#ff4fd8', '#00f0ff'], rim: '#ff4fd8', glow: '#ff4fd8',
     plant: { leaf: ['#06281a', '#0f6a3c', '#2fb866'], bark: ['#200a24', '#6a2a5a'], key: '#ffd1ff', rim: '#00f0ff' } },
-  { name: 'COYOTE FLATS', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.5,
+  { name: 'COYOTE FLATS', kind: 'sun', own: 'weed', flora: 'cactus', mesa: true, cityH: 0.5,
     sky: [[0, '#1a0410'], [0.42, '#6b0f2a'], [0.76, '#e8432a'], [1, '#ffc46b']],
     orb: ['#fff4b0', '#ffae3c', '#ff3a2a'], stars: 0.1,
     grid: 0xff7a2a, edge: 0xffb03c, dash: 0xfff27a, ground: 0x120408, road: 0x22101e,
@@ -188,13 +228,13 @@ const LEVELS = [
     grid: 0x7fe8ff, edge: 0xbff4ff, dash: 0xff9ae6, ground: 0x030a1a, road: 0x0e1a38,
     mtn: '#5a7ab8', mtnEdge: '#e8fbff', city: '#08183a', win: ['#bff4ff', '#7fe8ff'], rim: '#7fe8ff', glow: '#5ac8ff',
     plant: { leaf: ['#06202a', '#0f4a50', '#2a8a80'], bark: ['#1a1020', '#4a3040'], key: '#e8fbff', rim: '#ff9ae6' } },
-  { name: 'RUST BOWL', kind: 'ring', flora: 'cactus', mesa: true, cityH: 0.35,
+  { name: 'RUST BOWL', kind: 'ring', own: 'rock', flora: 'cactus', mesa: true, cityH: 0.35,
     sky: [[0, '#0a0206'], [0.45, '#3a0a12'], [0.8, '#a8321e'], [1, '#ff8a4a']],
     orb: ['#ffe0c0', '#ff9a6a', '#b8402a'], stars: 0.7,
     grid: 0xff4a3a, edge: 0xff8a4a, dash: 0x7ff6ff, ground: 0x0e0306, road: 0x1e0c14,
     mtn: '#8a2a1a', mtnEdge: '#ffb38a', city: '#1e0608', win: ['#ff8a4a', '#7ff6ff'], rim: '#ff8a4a', glow: '#ff4a2a',
     plant: { leaf: ['#1a2a10', '#3a5a1a', '#8ab83a'], bark: ['#2a0a0a', '#7ff6ff'], key: '#ffb38a', rim: '#7ff6ff' } },
-  { name: 'REEF BREAK', kind: 'sun',
+  { name: 'REEF BREAK', kind: 'sun', own: 'ball',
     sky: [[0, '#011410'], [0.45, '#053a3a'], [0.78, '#0fa08a'], [1, '#d8ff8a']],
     orb: ['#fbffc0', '#c8ff6a', '#20c890'], stars: 0.3,
     grid: 0x2affb0, edge: 0x2affb0, dash: 0xff71ce, ground: 0x010e0c, road: 0x0a1e26,
@@ -224,7 +264,7 @@ const LEVELS = [
     grid: 0xff2a4d, edge: 0xff2a4d, dash: 0xfff27a, ground: 0x060003, road: 0x180812,
     mtn: '#2a0610', mtnEdge: '#ff6a8a', city: '#120208', win: ['#ff2a4d', '#fff27a'], rim: '#ff6a8a', glow: '#ff2a4d',
     plant: { leaf: ['#061a1a', '#0f3a40', '#2a7a80'], bark: ['#140608', '#4a1a24'], key: '#ffe0e0', rim: '#fff27a' } },
-  { name: 'CORAL KEY', kind: 'sun',
+  { name: 'CORAL KEY', kind: 'sun', own: 'ball',
     sky: [[0, '#02102a'], [0.42, '#0a4a7a'], [0.76, '#2ad0c8'], [1, '#ffd0a0']],
     orb: ['#fff8e0', '#ffb08a', '#ff5a8a'], stars: 0.1,
     grid: 0x2ad0ff, edge: 0xff8ab0, dash: 0xfff27a, ground: 0x020a18, road: 0x10203a,
@@ -236,13 +276,13 @@ const LEVELS = [
     grid: 0x2affb0, edge: 0x9fe8ff, dash: 0xb967ff, ground: 0x01040c, road: 0x0a1428,
     mtn: '#1a2a4a', mtnEdge: '#d0f0ff', city: '#040a1a', win: ['#9fe8ff', '#2affb0'], rim: '#9fe8ff', glow: '#2a8aff',
     plant: { leaf: ['#041418', '#0a3438', '#1a6a68'], bark: ['#100a14', '#3a2a3a'], key: '#d0f0ff', rim: '#2affb0' } },
-  { name: 'ECHO GULCH', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
+  { name: 'ECHO GULCH', kind: 'sun', own: 'weed', flora: 'cactus', mesa: true, cityH: 0.6,
     sky: [[0, '#0a0220'], [0.42, '#3a0a5a'], [0.76, '#c03a8a'], [1, '#ff9a6a']],
     orb: ['#fff0c0', '#ff9a5a', '#e0306a'], stars: 0.35,
     grid: 0xb967ff, edge: 0xff71ce, dash: 0xfff27a, ground: 0x08020e, road: 0x1a0e2e,
     mtn: '#6a1a4a', mtnEdge: '#ffb08a', city: '#1a0420', win: ['#ff71ce', '#fff27a'], rim: '#ff71ce', glow: '#ff5a7a',
     plant: { leaf: ['#0a2a24', '#1a6a50', '#4ab88a'], bark: ['#2a0a1a', '#fff27a'], key: '#ffc08a', rim: '#b967ff' } },
-  { name: 'DEEP FIELD', kind: 'ring', stars: 1, aurora: ['#ff4fd8', '#00e5ff'],
+  { name: 'DEEP FIELD', kind: 'ring', own: 'rock', stars: 1, aurora: ['#ff4fd8', '#00e5ff'],
     sky: [[0, '#02000a'], [0.5, '#0a0630'], [0.85, '#2a0a5a'], [1, '#5a1a7a']],
     orb: ['#e8f8ff', '#8ad8ff', '#5a4aff'],
     grid: 0x00e5ff, edge: 0xff4fd8, dash: 0x00e5ff, ground: 0x02000a, road: 0x0e0a2a,
@@ -254,13 +294,13 @@ const LEVELS = [
     grid: 0xff7ab0, edge: 0xffd0e0, dash: 0x7ff6ff, ground: 0x140a1e, road: 0x2a1a3e,
     mtn: '#6a4a9a', mtnEdge: '#ffe0f0', city: '#2a1440', win: ['#ffd0e0', '#7ff6ff'], rim: '#ff9ac8', glow: '#ff9ac8',
     plant: { leaf: ['#0a2a30', '#1a6a6a', '#4ab8a8'], bark: ['#2a1a2a', '#8a5a6a'], key: '#fff0e0', rim: '#7ff6ff' } },
-  { name: 'DOWNBURST', kind: 'moon', flora: 'pine', cityH: 0.8, orbY: -150, orbS: 0.5,
+  { name: 'DOWNBURST', kind: 'moon', own: 'tree', flora: 'pine', cityH: 0.8, orbY: -150, orbS: 0.5,
     sky: [[0, '#020608'], [0.5, '#0a1a20'], [0.85, '#1a3a40'], [1, '#3a5a5a']],
     orb: ['#f0fff8', '#a0d8d0', '#4a8a8a'], stars: 0.2,
     grid: 0x3affd8, edge: 0xd0fff0, dash: 0xfff27a, ground: 0x020608, road: 0x0c1a20,
     mtn: '#14282e', mtnEdge: '#7affe0', city: '#060e12', win: ['#3affd8', '#fff27a'], rim: '#3affd8', glow: '#2a9a8a',
     plant: { leaf: ['#040c10', '#0c2228', '#1e4a50'], bark: ['#0a0a10', '#2a2a34'], key: '#d0fff0', rim: '#fff27a' } },
-  { name: 'MOTHER LODE', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.45,
+  { name: 'MOTHER LODE', kind: 'sun', own: 'weed', flora: 'cactus', mesa: true, cityH: 0.45,
     sky: [[0, '#140806'], [0.42, '#4a1a10'], [0.76, '#c0602a'], [1, '#ffd090']],
     orb: ['#fff8d0', '#ffb860', '#d05a20'], stars: 0.05,
     grid: 0xff9a4a, edge: 0xffd090, dash: 0x7ff6ff, ground: 0x0e0604, road: 0x22140e,
@@ -278,7 +318,7 @@ const LEVELS = [
     grid: 0x2a8aff, edge: 0x8ad8ff, dash: 0xff71ce, ground: 0x00020c, road: 0x08102e,
     mtn: '#0a1a5a', mtnEdge: '#8ad8ff', city: '#020a2a', win: ['#8ad8ff', '#ff71ce'], rim: '#8ad8ff', glow: '#2a6aff',
     plant: { leaf: ['#0a0a2a', '#2a1a6a', '#6a3ab8'], bark: ['#0a0a1a', '#2a2a4a'], key: '#e0e8ff', rim: '#ff71ce' } },
-  { name: 'SUNSTROKE', kind: 'sun', flora: 'cactus', orbS: 1.3, orbY: -20, cityH: 0.7,
+  { name: 'SUNSTROKE', kind: 'sun', own: 'rock', flora: 'cactus', orbS: 1.3, orbY: -20, cityH: 0.7,
     sky: [[0, '#1a0006'], [0.42, '#7a0a10'], [0.76, '#ff5a10'], [1, '#fff0a0']],
     orb: ['#ffffff', '#ffe050', '#ff4a10'], stars: 0,
     grid: 0xffe050, edge: 0xffffff, dash: 0xff2a6d, ground: 0x100004, road: 0x24081a,
@@ -290,7 +330,7 @@ const LEVELS = [
     grid: 0x8affff, edge: 0xff9ae6, dash: 0xfff27a, ground: 0x0e0a2a, road: 0x221a4a,
     mtn: '#3a2a8a', mtnEdge: '#8affff', city: '#1a1040', win: ['#8affff', '#ff9ae6'], rim: '#8affff', glow: '#ff9ae6',
     plant: { leaf: ['#2a0a3a', '#6a2a8a', '#b060d0'], bark: ['#1a1030', '#5a4a7a'], key: '#ffffff', rim: '#8affff' } },
-  { name: 'DRIFTWOOD', kind: 'sun', orbY: 30, stars: 0.6,
+  { name: 'DRIFTWOOD', kind: 'sun', own: 'tree', orbY: 30, stars: 0.6,
     sky: [[0, '#04020e'], [0.45, '#140a30'], [0.82, '#5a1a4a'], [1, '#c04a3a']],
     orb: ['#ffe0a0', '#ff7a3c', '#a01a3a'],
     grid: 0xff6a5a, edge: 0xffa070, dash: 0x9ff6ff, ground: 0x04020a, road: 0x140c22,
@@ -305,7 +345,7 @@ const LEVELS = [
   // Levels 26 to 50: 25 more themes from the 80s synthwave picture book, each with the two songs
   // written for its mood. phase makes a crescent moon, wire a wireframe range, dunes rolling ridges
   // (see themeArt).
-  { name: 'SEAFOAM', kind: 'sun', cityH: 1,
+  { name: 'SEAFOAM', kind: 'sun', own: 'ball', cityH: 1,
     sky: [[0, '#0a1a3a'], [0.42, '#3a5aa0'], [0.76, '#ff8ab8'], [1, '#ffe0b0']],
     orb: ['#fffbe0', '#ffb0a0', '#ff5a9a'], stars: 0.05,
     grid: 0x2affe0, edge: 0xff71ce, dash: 0xfff27a, ground: 0x06101e, road: 0x1a2240,
@@ -317,7 +357,7 @@ const LEVELS = [
     grid: 0x3aff8a, edge: 0x3aff8a, dash: 0xff4fd8, ground: 0x000604, road: 0x041410,
     mtn: '#021a14', mtnEdge: '#3aff8a', city: '#020c0a', win: ['#3aff8a', '#4affd0'], rim: '#3aff8a', glow: '#1ad0a0',
     plant: { leaf: ['#2a0a2a', '#7a1a6a', '#d04ab0'], bark: ['#140a14', '#4a2a4a'], key: '#e0fff8', rim: '#3aff8a' } },
-  { name: 'HOLLOW PINES', kind: 'moon', flora: 'pine', orbS: 0.95, orbY: -110,
+  { name: 'HOLLOW PINES', kind: 'moon', own: 'tree', flora: 'pine', orbS: 0.95, orbY: -110,
     sky: [[0, '#020004'], [0.5, '#0e0214'], [0.85, '#2a0620'], [1, '#5a0a2a']],
     orb: ['#fff4e8', '#e8d0c0', '#a07a8a'], stars: 0.7,
     grid: 0xd02aff, edge: 0xff3a5a, dash: 0xe8d0c0, ground: 0x020004, road: 0x0e0614,
@@ -335,7 +375,7 @@ const LEVELS = [
     grid: 0xc8ff2a, edge: 0xff2bd6, dash: 0xc8ff2a, ground: 0x020402, road: 0x0c120e,
     mtn: '#14200e', mtnEdge: '#c8ff2a', city: '#060c08', win: ['#c8ff2a', '#ff2bd6', '#2affe0'], rim: '#c8ff2a', glow: '#8ab82a',
     plant: { leaf: ['#1a0a24', '#4a1a5a', '#8a3aa0'], bark: ['#0a0a0a', '#3a2a3a'], key: '#f8ffe0', rim: '#ff2bd6' } },
-  { name: 'SIDE B', kind: 'sun', orbS: 1.25, orbY: -10,
+  { name: 'SIDE B', kind: 'sun', own: 'ball', orbS: 1.25, orbY: -10,
     sky: [[0, '#2a2a5a'], [0.42, '#7a5a9a'], [0.76, '#ffaa9a'], [1, '#ffe8c0']],
     orb: ['#fffff0', '#ffd0a0', '#ff8a8a'], stars: 0,
     grid: 0x8affc8, edge: 0xffc0a0, dash: 0xff9ad0, ground: 0x14122a, road: 0x2a2448,
@@ -347,25 +387,25 @@ const LEVELS = [
     grid: 0x2a6aff, edge: 0xffe02a, dash: 0xff2a4a, ground: 0x000010, road: 0x0a0a2a,
     mtn: '#1a1a8a', mtnEdge: '#ffe02a', city: '#060630', win: ['#ffe02a', '#ff2a4a', '#2aff6a'], rim: '#ffe02a', glow: '#ff4a8a',
     plant: { leaf: ['#06280a', '#0a6a1a', '#2ac03a'], bark: ['#2a1a0a', '#8a5a2a'], key: '#ffffa0', rim: '#2a6aff' } },
-  { name: 'SINGING DUNE', kind: 'moon', flora: 'cactus', dunes: true, phase: 0.5, orbY: -140, orbS: 0.6,
+  { name: 'SINGING DUNE', kind: 'moon', own: 'weed', flora: 'cactus', dunes: true, phase: 0.5, orbY: -140, orbS: 0.6,
     sky: [[0, '#02020e'], [0.5, '#0a0a30'], [0.85, '#2a1a50'], [1, '#6a3a5a']],
     orb: ['#fff8e0', '#ffe0a0', '#c09a5a'], stars: 1,
     grid: 0xffb83a, edge: 0xffe0a0, dash: 0x7a8aff, ground: 0x06040e, road: 0x14101e,
     mtn: '#6a4a5a', mtnEdge: '#ffd8a0', city: '#0e0a1a', win: ['#ffb83a', '#7a8aff'], rim: '#ffb83a', glow: '#8a5a7a',
     plant: { leaf: ['#0a2018', '#1a4a38', '#3a8a6a'], bark: ['#1a0e1a', '#ffb83a'], key: '#fff8e0', rim: '#7a8aff' } },
-  { name: 'COUNTDOWN', kind: 'ring', orbY: -190, stars: 1, cityH: 1.4, aurora: ['#2ad8ff', '#ff8a4a'],
+  { name: 'COUNTDOWN', kind: 'ring', own: 'rock', orbY: -190, stars: 1, cityH: 1.4, aurora: ['#2ad8ff', '#ff8a4a'],
     sky: [[0, '#000008'], [0.5, '#04082a'], [0.85, '#1a1a6a'], [1, '#4a2a9a']],
     orb: ['#fff0e0', '#ffb07a', '#c05a4a'],
     grid: 0x4ab8ff, edge: 0xffb07a, dash: 0x4ab8ff, ground: 0x000208, road: 0x080c24,
     mtn: '#141a5a', mtnEdge: '#7ad8ff', city: '#04061e', win: ['#4ab8ff', '#ffb07a', '#ffffff'], rim: '#7ad8ff', glow: '#5a4aff',
     plant: { leaf: ['#20100a', '#5a2a1a', '#b05a2a'], bark: ['#0a0a18', '#3a3a5a'], key: '#fff0e0', rim: '#4ab8ff' } },
-  { name: 'NO TELL INN', kind: 'moon', flora: 'cactus', mesa: true, cityH: 0.4,
+  { name: 'NO TELL INN', kind: 'moon', own: 'weed', flora: 'cactus', mesa: true, cityH: 0.4,
     sky: [[0, '#010406'], [0.5, '#04141a'], [0.85, '#0a2a30'], [1, '#1a4a4a']],
     orb: ['#fffff0', '#e0f0e0', '#8aa8a0'], stars: 0.9,
     grid: 0xff3a3a, edge: 0x2affd0, dash: 0xff3a3a, ground: 0x020406, road: 0x0a1214,
     mtn: '#122a2e', mtnEdge: '#2affd0', city: '#040c0e', win: ['#ff3a3a', '#2affd0', '#fff0a0'], rim: '#2affd0', glow: '#1a8a8a',
     plant: { leaf: ['#081a10', '#1a3a20', '#3a7a40'], bark: ['#0e0a0a', '#ff3a3a'], key: '#e0f0e0', rim: '#ff3a3a' } },
-  { name: 'CLOUD FOREST', kind: 'moon', orbY: -150, orbS: 0.45,
+  { name: 'CLOUD FOREST', kind: 'moon', own: 'tree', orbY: -150, orbS: 0.45,
     sky: [[0, '#000604'], [0.5, '#021a12'], [0.85, '#0a3a2a'], [1, '#2a6a4a']],
     orb: ['#f0fff0', '#c0e8c0', '#6a9a7a'], stars: 0.3,
     grid: 0xff8a3a, edge: 0xffd05a, dash: 0x2affe0, ground: 0x010604, road: 0x081410,
@@ -377,13 +417,13 @@ const LEVELS = [
     grid: 0xff6ad0, edge: 0xffb0e8, dash: 0xffe08a, ground: 0x02000a, road: 0x0e0a26,
     mtn: '#1a1450', mtnEdge: '#b0a0ff', city: '#0a0628', win: ['#ffe08a', '#ff6ad0', '#ffffff'], rim: '#b0a0ff', glow: '#7a5aff',
     plant: { leaf: ['#04181c', '#0a3a40', '#1a7070'], bark: ['#0e0a18', '#3a2a4a'], key: '#e0d8ff', rim: '#ff6ad0' } },
-  { name: "STAR'S END", kind: 'eclipse', stars: 1, aurora: ['#ffb03a', '#ff4a8a'],
+  { name: "STAR'S END", kind: 'eclipse', own: 'rock', stars: 1, aurora: ['#ffb03a', '#ff4a8a'],
     sky: [[0, '#000004'], [0.5, '#020a20'], [0.85, '#0a2a4a'], [1, '#3a4a6a']],
     orb: ['#ffffff', '#fff0a0', '#ff7a3a'],
     grid: 0xffb03a, edge: 0xffffff, dash: 0x4ad8ff, ground: 0x000004, road: 0x0a0a20,
     mtn: '#0a1a3a', mtnEdge: '#ffd08a', city: '#040a1a', win: ['#ffd08a', '#4ad8ff'], rim: '#ffd08a', glow: '#ff7a3a',
     plant: { leaf: ['#04141e', '#0a3a4a', '#1a7a8a'], bark: ['#0a0a14', '#3a3a4a'], key: '#fff0a0', rim: '#4ad8ff' } },
-  { name: 'TOP FUEL', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.6,
+  { name: 'TOP FUEL', kind: 'sun', own: 'tire', flora: 'cactus', mesa: true, cityH: 0.6,
     sky: [[0, '#0e0400'], [0.42, '#4a1400'], [0.76, '#e85a0a'], [1, '#ffd84a']],
     orb: ['#ffffff', '#ffe84a', '#ff6a0a'], stars: 0,
     grid: 0x2ab8ff, edge: 0xffe84a, dash: 0xffffff, ground: 0x080402, road: 0x161214,
@@ -407,7 +447,7 @@ const LEVELS = [
     grid: 0xff8a2a, edge: 0xff2bd6, dash: 0x00f0ff, ground: 0x08000e, road: 0x1a0a2a,
     mtn: '#2a0a4a', mtnEdge: '#ffa04a', city: '#14062a', win: ['#ffc04a', '#00f0ff', '#ff2bd6'], rim: '#ffa04a', glow: '#ff4a3a',
     plant: { leaf: ['#062418', '#0f5a3a', '#2a9a5a'], bark: ['#200a1a', '#6a3a3a'], key: '#ffc04a', rim: '#00f0ff' } },
-  { name: 'LAST LANDING', kind: 'sun', flora: 'cactus', mesa: true, cityH: 0.35,
+  { name: 'LAST LANDING', kind: 'sun', own: 'weed', flora: 'cactus', mesa: true, cityH: 0.35,
     sky: [[0, '#2a2030'], [0.42, '#7a6070'], [0.76, '#e0b090'], [1, '#fff4d8']],
     orb: ['#ffffff', '#fffbe0', '#ffe0a0'], stars: 0,
     grid: 0xff5a3a, edge: 0xffe0a0, dash: 0xfff4d8, ground: 0x120c10, road: 0x2a2028,
@@ -419,13 +459,13 @@ const LEVELS = [
     grid: 0xff3a5a, edge: 0xffe8a0, dash: 0x5aff8a, ground: 0x02040e, road: 0x0a1230,
     mtn: '#3a4a8a', mtnEdge: '#f0f8ff', city: '#060c2a', win: ['#ffe8a0', '#ff8a5a'], rim: '#ffe8a0', glow: '#5a8aff',
     plant: { leaf: ['#04180e', '#0a3a20', '#1a6a3a'], bark: ['#140a0a', '#4a2a2a'], key: '#fff4e0', rim: '#ff3a5a' } },
-  { name: 'BRIMSTONE', kind: 'sun', flora: 'cactus', orbS: 0.9, orbY: -10, cityH: 0.5,
+  { name: 'BRIMSTONE', kind: 'sun', own: 'rock', flora: 'cactus', orbS: 0.9, orbY: -10, cityH: 0.5,
     sky: [[0, '#020000'], [0.45, '#1a0204'], [0.8, '#6a0a0a'], [1, '#e03a0a']],
     orb: ['#ffe0a0', '#ff5a1a', '#a0100a'], stars: 0.3,
     grid: 0xff3a0a, edge: 0xffb02a, dash: 0xffe0a0, ground: 0x040000, road: 0x120606,
     mtn: '#1a0404', mtnEdge: '#ff5a1a', city: '#0a0202', win: ['#ff5a1a', '#ffb02a'], rim: '#ff5a1a', glow: '#ff2a0a',
     plant: { leaf: ['#0a1414', '#1a2a2a', '#3a5a50'], bark: ['#0e0404', '#ffb02a'], key: '#ffb02a', rim: '#ff3a0a' } },
-  { name: 'PALM ATRIUM', kind: 'sun',
+  { name: 'PALM ATRIUM', kind: 'sun', own: 'ball',
     sky: [[0, '#0a3a4a'], [0.42, '#2a7a8a'], [0.76, '#ffa0b0'], [1, '#ffe0c0']],
     orb: ['#ffffff', '#ffc0d0', '#ff7ab0'], stars: 0,
     grid: 0xff7ab0, edge: 0x5affe0, dash: 0xffffff, ground: 0x061a24, road: 0x14304a,
@@ -437,13 +477,13 @@ const LEVELS = [
     grid: 0xff5a3a, edge: 0xffd05a, dash: 0x5ad0ff, ground: 0x02020a, road: 0x0e0e24,
     mtn: '#141a4a', mtnEdge: '#ff8a6a', city: '#06081e', win: ['#ffd05a', '#ff5a3a', '#5ad0ff'], rim: '#ff8a6a', glow: '#c04a5a',
     plant: { leaf: ['#041810', '#0a3a24', '#1a6a40'], bark: ['#140a0a', '#4a2a24'], key: '#ffe8d0', rim: '#5ad0ff' } },
-  { name: 'SOLSTICE', kind: 'sun', flora: 'pine', orbY: 10, orbS: 0.85, cityH: 0.6,
+  { name: 'SOLSTICE', kind: 'sun', own: 'tree', flora: 'pine', orbY: 10, orbS: 0.85, cityH: 0.6,
     sky: [[0, '#0a1a3a'], [0.45, '#2a4a7a'], [0.8, '#a0b0c0'], [1, '#ffe8b0']],
     orb: ['#ffffff', '#fff0b0', '#ffb05a'], stars: 0,
     grid: 0x5ad0ff, edge: 0xffe8b0, dash: 0xff9ad0, ground: 0x060c1a, road: 0x141e34,
     mtn: '#3a5a8a', mtnEdge: '#ffe8c0', city: '#0e1a30', win: ['#ffe8b0', '#5ad0ff'], rim: '#ffe8b0', glow: '#ffc07a',
     plant: { leaf: ['#0a1a14', '#1a3a2a', '#3a6a4a'], bark: ['#1a1418', '#4a3a3a'], key: '#ffe8b0', rim: '#5ad0ff' } },
-  { name: 'BREAKNECK', kind: 'moon', phase: 0.36, orbY: -120, orbS: 0.7,
+  { name: 'BREAKNECK', kind: 'moon', own: 'tire', phase: 0.36, orbY: -120, orbS: 0.7,
     sky: [[0, '#000000'], [0.5, '#0a0010'], [0.85, '#3a0030'], [1, '#8a0040']],
     orb: ['#ffe0e0', '#ff4a6a', '#a0002a'], stars: 0.6,
     grid: 0xff0a5a, edge: 0xff0a5a, dash: 0x00f0ff, ground: 0x020002, road: 0x0e0410,
@@ -2535,6 +2575,16 @@ const Music = (() => {
       const n = noiseSrc(t, t + 0.4), bp = filter('bandpass', 3200, 4), g = gain(0);
       bp.frequency.setValueAtTime(3200, t); bp.frequency.linearRampToValueAtTime(2200, t + 0.3);
       env(g, t, 0.07, 0.02, 0.3); n.connect(bp); bp.connect(g); out(g, master, 1, 0.15);
+    } else if (kind === 'slide') {
+      // a skid on a slick: a wet hiss that swings up and down as the back end does
+      const n = noiseSrc(t, t + 0.6), bp = filter('bandpass', 1500, 2.5), g = gain(0);
+      [[0, 1500], [0.13, 2700], [0.27, 1200], [0.41, 2200], [0.55, 1000]].forEach(([d, v]) => d ? bp.frequency.linearRampToValueAtTime(v, t + d) : bp.frequency.setValueAtTime(v, t));
+      env(g, t, 0.13, 0.03, 0.5); n.connect(bp); bp.connect(g); out(g, master, 1, 0.25);
+    } else if (kind === 'thud') {
+      // a meteor landing up the road: a dull thump, far off
+      const o = osc('sine', 95, t, t + 0.32), og = gain(0);
+      o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(38, t + 0.25);
+      env(og, t, 0.22, 0.004, 0.28); o.connect(og); out(og, master, 1, 0.3);
     } else if (kind === 'close') {
       // a close call: a short rush of air falling in pitch, like something passing the window
       const n = noiseSrc(t, t + 0.3), bp = filter('bandpass', 2600, 1.2), g = gain(0);
@@ -2886,14 +2936,16 @@ function rgbHS(c, k) {
 }
 
 // Body is lofted through cross-sections ("stations") from rear to nose.
-// Each ring: sill, hip, shoulder, roof-left, roof-right, shoulder, hip, sill. The last two stations
-// lift the sill (yb) so the tyres show under the tail, as they do in 16-bit racers.
+// Each ring: sill, hip, shoulder, roof-left, roof-right, shoulder, hip, sill. yb is the height of the
+// sill, a touch lower at the tail, where the road's camera looks over the bumper and not under it.
 function carStations(p) {
-  const W = p.w / 2, L = p.len, dh = p.deck, rh = p.roof;
-  const S = (z, hb, hh, yh, hs, ym, hr, yr, yb = 19) => ({ z, hb, hh, yh, hs, ym, hr, yr, yb });
+  const W = p.w / 2, L = p.len, dh = p.deck, rh = p.roof, H = p.hips || 0;
+  // hips widens the body over the rear wheels, and by a little less over the front ones
+  const wide = z => H * (z < p.rt ? 1 : z < p.ft ? 0.3 : z < L - 20 ? 0.6 : 0);
+  const S = (z, hb, hh, yh, hs, ym, hr, yr, yb = 19) => ({ z, hb: hb + wide(z), hh: hh + wide(z), yh, hs: hs + wide(z) * 0.7, ym, hr, yr, yb });
   return [
-    S(0, W - 10, W - 2, 32, W - 14, dh - 2, (W - 14) * 0.6, dh - 2, 28),
-    S(16, W - 4, W + 2, 34, W - 8, dh, (W - 8) * 0.6, dh, 24),
+    S(0, W - 10, W - 2, 32, W - 14, dh - 2, (W - 14) * 0.6, dh - 2, 18),
+    S(16, W - 4, W + 2, 34, W - 8, dh, (W - 8) * 0.6, dh, 18),
     S(p.rs, W - 4, W + 2, 34, W - 9, dh, (W - 9) * p.cb, dh + 3),
     S(p.rt, W - 5, W + 1, 34, W - 10, dh - 2, (W - 10) * p.ct, rh),
     S(p.ft, W - 6, W, 33, W - 12, dh - 5, (W - 12) * p.ct, rh),
@@ -2911,24 +2963,24 @@ const E = v => 2 * Math.round(v / 2);   // rear details sit on even units, which
 // Where a car's exhaust tips are, for the flames: [x, y] on the tail.
 const pipeAt = p => p.pipes === 'low' ? [E(p.w * 0.17), 30] : [E(p.w * 0.275), 31];
 function buildCar(p) {
-  const F = [], st = carStations(p), R = st.map(ring), W = p.w / 2;
+  const F = [], st = carStations(p), R = st.map(ring), W = p.w / 2, rh = p.roof;
   const face = (pts, mat, extra) => F.push(Object.assign({ pts, mat }, extra || {}));
   for (let i = 0; i < R.length - 1; i++) {
     const a = R[i], b = R[i + 1], cabin = i >= 2 && i <= 4;
     for (let k = 0; k < 7; k++) {
       let mat = k === 0 || k === 6 ? 'lower' : 'body', edges = [];
       if (k === 2 || k === 4) mat = cabin ? 'glass' : 'body';
-      if (k === 3) mat = i === 2 ? (p.louvers ? 'louver' : 'glass') : i === 4 ? 'glass' : 'body';
+      if (k === 3) mat = i === 2 || i === 4 ? 'glass' : 'body';
       // edges run along the car: [a,b] at ring point k, [3,2] at ring point k+1
       if (k === 1) edges.push([3, 2, p.rim]); if (k === 5) edges.push([0, 1, p.rim]);           // shoulder line
       if (k === 0) edges.push([0, 1, p.rim2]); if (k === 6) edges.push([3, 2, p.rim2]);          // sill line
       if (cabin && k === 2) edges.push([3, 2, p.rim]); if (cabin && k === 4) edges.push([0, 1, p.rim]); // roof rail
-      face([a[k], b[k], b[k + 1], a[k + 1]], mat, { edges });
+      face([a[k], b[k], b[k + 1], a[k + 1]], mat, Object.assign({ edges, top: k > 1 && k < 5 && i + 1 }, p.fade && mat === 'body' && { fade: [p.fade[i], p.fade[i + 1]] }));
     }
   }
   // tail and nose caps
   const tail = R[0].slice();
-  face(tail, 'body', { tail: true, edges: [[1, 2, p.rim], [2, 3, p.rim], [3, 4, p.rim], [4, 5, p.rim], [5, 6, p.rim], [6, 7, p.rim2], [0, 1, p.rim2]], n: [0, 0, -1] });
+  face(tail, 'body', { tail: true, fade: p.fade && [p.fade[0], p.fade[0]], edges: [[1, 2, p.rim], [2, 3, p.rim], [3, 4, p.rim], [4, 5, p.rim], [5, 6, p.rim], [6, 7, p.rim2], [0, 1, p.rim2]], n: [0, 0, -1] });
   face(R[R.length - 1].slice().reverse(), 'body', { n: [0, 0, 1] });
 
   /* The rear, bottom to top: a dark valance with diffuser fins and the exhaust tips, the bumper's lit
@@ -2944,9 +2996,9 @@ function buildCar(p) {
   const deep = p.bumper === 'deep', vt = deep ? 36 : 34, P0 = vt + 2, P1 = E(p.deck - 8);   // valance top, light panel
   const xo = E(W - 14), xi = 18, L0 = P0 + 2, L1 = P1 - 2;                                     // lamp area per side, lens rows
   const lowPlate = p.lights === 'bar', [px, py] = pipeAt(p);
-  quad(-E(W - 10), 28, E(W - 10), vt, 'trim');
+  quad(-E(W - 10), 18, E(W - 10), vt, 'trim'); quad(-E(W - 12), 18, E(W - 12), 22, 'shade');
   if (deep) [30, 33].forEach(y => quad(-E(W - 14), y, E(W - 14), y + 1.6, 'shade'));         // a ribbed bumper
-  else if (!lowPlate) [10, 22].forEach(x => both(sd => quad(sd * x, 28, sd * (x + 2), vt - 2, 'shade')));
+  else if (!lowPlate) [10, 22].forEach(x => both(sd => quad(sd * x, 20, sd * (x + 2), vt - 2, 'shade')));
   both(sd => { disc(sd * px, py, 5, 'chrome'); disc(sd * px, py, 3, 'housing'); });
   quad(-E(W - 6), vt, E(W - 6), vt + 2, 'hi');
   if (p.lights !== 'tall') quad(-E(W - 12), P0, E(W - 12), P1, 'panel');
@@ -2965,7 +3017,7 @@ function buildCar(p) {
     quad(sd * xo, L0, sd * (xo - 8), L1, 'amberDim'); quad(sd * (xi + 6), L0, sd * xi, L1, 'reverse');
     for (let y = L0 + 2; y < L1; y += 4) quad(sd * (xo + 2), y, sd * (xi - 2), y + 2, 'housing');
   });
-  if (p.lights === 'round') both(sd => [E(W - 24), E(W - 44)].forEach((x, k) => {
+  if (p.lights === 'round') both(sd => (p.lamps3 ? [E(W - 20), E(W - 36), E(W - 52)] : [E(W - 24), E(W - 44)]).forEach((x, k) => {
     disc(sd * x, 43, 7.2, 'frame'); disc(sd * x, 43, 5.8, 'light');
     disc(sd * x - sd, 44, 2.4, k ? 'reverse' : 'lightHot'); disc(sd * x - sd * 3, 46, 1.2, 'hi', 6);
   }));
@@ -2981,6 +3033,9 @@ function buildCar(p) {
       quad(sd * a, y0, sd * b, y1, k === 0 ? 'amberDim' : k === 5 ? 'reverse' : 'light');
       if (r === 1 && (k === 2 || k === 4)) quad(sd * a, y1 - 2, sd * (a - 2), y1, 'hi'); }));
   });
+  if (p.lights === 'tri') both(sd => { quad(sd * (xo + 2), P0, sd * (xi - 2), P1, 'housing');   // a muscle car's three wide lamps a side
+    cells([10, 10, 10]).forEach(([a, b], k) => { quad(sd * a, L0, sd * b, L1, 'light'); quad(sd * (a - 3), L0 + 4, sd * (b + 3), L0 + 7, 'lightHot');
+      quad(sd * (a - 1), L1 - 2, sd * (a - 7), L1, 'hi'); if (k === 0) quad(sd * a, L0, sd * (a - 3), L1, 'amberDim'); }); });
   if (p.lights === 'tall') {   // vans, wagons and pickups: tall lamps up the rear corners, a tailgate between
     const a = E(W - 6), b = E(W - 26);
     both(sd => { quad(sd * (a + 2), P0 - 2, sd * (b - 2), P1, 'housing');
@@ -3012,24 +3067,70 @@ function buildCar(p) {
     [-0.6, -0.2, 0.2, 0.6].forEach(f => face([[f * X - 2, y(z0) + 0.2, z0], [f * X + 2, y(z0) + 0.2, z0], [f * X + 2, y(z1) + 0.2, z1], [f * X - 2, y(z1) + 0.2, z1]], 'paint', { col: '#3a3450', n: [0, 1, 0], decal: true, ofs: o + 0.5 }));
     face([[-X, y(z1), z1], [X, y(z1), z1], [X, y(z1) + 10, z1 + 1], [-X, y(z1) + 10, z1 + 1]], 'paint', { col: '#2a2438', n: [0, 0, -1], decal: true, ofs: o + 1 });
   }
-  // wing
+  /* The top, which the road's camera looks down on: strips laid on the car's upper surface, section by
+     section (1 the deck, 2 the rear glass, 3 the roof, 4 the windscreen, 5 the bonnet). on() lays one
+     across section i from share f0 to f1 of its length, x0 to x1 as shares of its half width there. */
+  let tl = 0;
+  const on = (i, f0, f1, x0, x1, mat, extra) => { const a = st[i], b = st[i + 1], mz = (a.z + b.z) / 2, at = f => [a.z + (b.z - a.z) * f, a.yr + (b.yr - a.yr) * f + 0.7, a.hr + (b.hr - a.hr) * f];
+    const [z0, y0, h0] = at(f0), [z1, y1, h1] = at(f1);
+    face([[x0 * h0, y0, z0], [x1 * h0, y0, z0], [x1 * h1, y1, z1], [x0 * h1, y1, z1]], mat, Object.assign({ decal: true, n: [0, b.z - a.z, a.yr - b.yr].map(v => v / Math.hypot(b.z - a.z, a.yr - b.yr)), on: [0, (a.yr + b.yr) / 2, mz], ofs: 3 + tl++ * 0.02 }, extra)); };
+  const frame = (i, f0, f1, x0, x1, mat, t = 0.03, u = 0.05) => { on(i, f0, f0 + u, x0, x1, mat); on(i, f1 - u, f1, x0, x1, mat); on(i, f0, f1, x0, x0 + t, mat); on(i, f0, f1, x1 - t, x1, mat); };
+  // stripes from tail to nose: [colour, from, to], across the half width of the deck (-1 to 1)
+  (p.stripes || []).forEach(([col, x0, x1]) => [1, 3, 5].forEach(i => { const k = st[1].hr / ((st[i].hr + st[i + 1].hr) / 2); on(i, 0, 1, Math.max(-0.97, x0 * k), Math.min(0.97, x1 * k), 'paint', { col }); }));
+  if (p.top === 'vents') {   // a mid-engined car: slats over the engine, the lid's shut line round them
+    frame(1, 0.06, 0.98, -0.94, 0.94, 'seam');
+    for (let k = 0; k < 4; k++) { const f = 0.2 + k * 0.18; [-1, 1].forEach(sd => { on(1, f, f + 0.1, sd * 0.2, sd * 0.78, 'slot'); on(1, f + 0.1, f + 0.13, sd * 0.2, sd * 0.78, 'hi'); }); }
+  } else if (!p.bed) frame(1, 0.08, 0.96, -0.86, 0.86, 'seam');   // a boot lid
+  if (p.louvers) { const n = Math.round((p.rt - p.rs) / 11);   // louvres over the rear glass: a dark gap under each lit blade
+    for (let k = 0; k < n; k++) { on(2, (k + 0.1) / n, (k + 0.62) / n, -0.9, 0.9, 'blade'); on(2, (k + 0.62) / n, (k + 0.78) / n, -0.9, 0.9, 'bladeHi'); } }
+  else frame(2, 0.05, 0.95, -0.92, 0.92, 'glassLine', 0.025, 0.04);
+  if (p.roofTop === 'tee') [-1, 1].forEach(sd => { on(3, 0.12, 0.9, sd * 0.12, sd * 0.88, 'glassTop'); on(3, 0.6, 0.72, sd * 0.2, sd * 0.8, 'hi'); });   // two glass panels either side of a bar
+  else if (p.roofTop === 'sun') { on(3, 0.35, 0.9, -0.6, 0.6, 'glassTop'); frame(3, 0.33, 0.92, -0.62, 0.62, 'seam'); on(3, 0.62, 0.72, -0.5, 0.5, 'hi'); }
+  else if (p.roofTop !== 'none') frame(3, 0.08, 0.94, -0.84, 0.84, 'seam');
+  if (p.rack) [   // an estate's roof rack
+    0.1, 0.3, 0.5, 0.7, 0.9].forEach(f => on(3, f, f + 0.03, -0.8, 0.8, 'chrome'));
+  frame(5, 0.04, 0.96, -0.82, 0.82, 'seam', 0.025, 0.03);
+  // door mirrors, standing off the foot of the windscreen
+  { const z0 = p.fb - 26, x0 = W - 10, y0 = p.deck - 4;
+    [-1, 1].forEach(sd => { const X = [x0 + (p.hips || 0) * 0.3, x0 + 15 + (p.hips || 0) * 0.3].map(x => sd * x), F4 = (pts, mat, n) => face(pts, mat, { n, ofs: 60 });
+      F4([[X[0], y0, z0], [X[1], y0, z0], [X[1], y0 + 8, z0], [X[0], y0 + 8, z0]], 'housing', [0, 0, -1]);
+      F4([[X[0], y0 + 8, z0], [X[1], y0 + 8, z0], [X[1], y0 + 8, z0 + 8], [X[0], y0 + 8, z0 + 8]], 'body', [0, 1, 0]);
+      F4([[X[1], y0, z0], [X[1], y0, z0 + 8], [X[1], y0 + 8, z0 + 8], [X[1], y0 + 8, z0]], 'body', [sd, 0, 0]); }); }
+  // a slab with a lit top: x0 to x1 across, its near edge at z0 and far edge at z1
+  const slab = (x0, x1, y0, y1, z0, z1, mat, edge, ofs = 0, near = 'lower') => {
+    F.push({ pts: [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], mat: near, n: back, ofs, decal: true });
+    [-1, 1].forEach(sd => { const x = sd < 0 ? x0 : x1; F.push({ pts: [[x, y0, z0], [x, y0, z1], [x, y1, z1], [x, y1, z0]], mat, n: [sd, 0, 0], ofs, decal: true }); });
+    F.push({ pts: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], mat, n: [0, 1, 0], ofs: ofs + 0.1, decal: true, top: 1, edges: edge ? [[0, 1, edge]] : [] }); };
+  // wing: a plank on two posts over the tail, throwing its shadow on the deck, with end plates on the
+  // cars you can drive. high lifts it on taller posts.
   if (p.wing) {
-    const y0 = p.deck + 9;
-    [[-W + 8, W - 8]].forEach(([x0, x1]) => {
-      F.push({ pts: [[x0, y0, 4], [x1, y0, 4], [x1, y0 + 6, 2], [x0, y0 + 6, 2]], mat: 'body', n: [0, 0.2, -1], edges: [[2, 3, p.rim]] });
-      F.push({ pts: [[x0, y0 + 6, 2], [x1, y0 + 6, 2], [x1, y0 + 6, 26], [x0, y0 + 6, 26]], mat: 'body', n: [0, 1, 0] });
-    });
-    [-1, 1].forEach(sd => F.push({ pts: [[sd * W * 0.6 - 3, p.deck - 2, 12], [sd * W * 0.6 + 3, p.deck - 2, 12], [sd * W * 0.6 + 3, y0, 8], [sd * W * 0.6 - 3, y0, 8]], mat: 'lower', n: [0, 0, -1] }));
-    // end plates, so the wing shows from the side (the playable cars; traffic keeps its old wing)
-    if (p.fins) [-1, 1].forEach(sd => { const x = sd * (W - 7);
-      F.push({ pts: [[x, p.deck - 6, -1], [x, p.deck - 6, 36], [x, y0 + 10, 30], [x, y0 + 10, 0]], mat: 'body', n: [sd, 0, 0], decal: true, edges: [[2, 3, p.rim]] }); });
+    const y0 = p.deck + (p.wing === 'high' ? 24 : 12), X = W - 6, z1 = 28;
+    on(1, 0, Math.min(1, 44 / (p.rs - 16)), -1.5, 1.5, 'shade');
+    [-1, 1].forEach(sd => slab(sd * W * 0.55 - 3, sd * W * 0.55 + 3, p.deck - 2, y0, 6, 20, 'lower', null, 8));
+    slab(-X, X, y0, y0 + 5, -2, z1, 'body', p.rim, 30);
+    if (p.fins) [-1, 1].forEach(sd => { const x = sd * (X + 1), pl = [[x, y0 - 8, -6], [x, y0 - 6, z1 + 6], [x, y0 + 11, z1 + 2], [x, y0 + 13, -4]];
+      F.push({ pts: pl, mat: 'body', n: [sd, 0, 0], decal: true, ofs: 44, edges: [[2, 3, p.rim]] }); F.push({ pts: pl, mat: 'lower', n: [-sd, 0, 0], decal: true, ofs: 34, edges: [[2, 3, p.rim]] }); });
   }
+  // a whale tail: a wide tray over the engine with a grille in it and a raised rubber lip
+  if (p.tail === 'whale') { const y = p.deck + 6, X = W * 0.74;
+    slab(-X, X, y - 6, y, -10, 40, 'body', null, 40);
+    const d = (x0, x1, za, zb, mat, k) => F.push({ pts: [[x0, y + 0.6, za], [x1, y + 0.6, za], [x1, y + 0.6, zb], [x0, y + 0.6, zb]], mat, n: [0, 1, 0], decal: true, ofs: 41 + k + (za + zb) / 2 - 15 });
+    d(-X * 0.72, X * 0.72, 4, 32, 'slot', 0); for (let k = 0; k < 4; k++) d(-X * 0.7, X * 0.7, 7 + k * 6.4, 9.4 + k * 6.4, 'bladeHi', 0.2);
+    slab(-X - 3, X + 3, y, y + 7, -16, -8, 'rubber', p.rim, 60); }
+  // a spoiler turned up along the tail's edge
+  if (p.tail === 'duck') slab(-(W - 16), W - 16, p.deck - 2, p.deck + 8, -2, 8, 'body', p.rim, 30, 'body');
+  // a hatchback's wing off the back of the roof, and a scoop on it
+  if (p.tail === 'roof') { const X = (W - 10) * p.ct + 6; on(2, 0.55, 1, -1.05, 1.05, 'shade'); slab(-X, X, rh - 2, rh + 4, p.rt - 30, p.rt + 4, 'body', p.rim, 40); }
+  if (p.scoop) { const z0 = (p.rt + p.ft) / 2 - 4, y = rh; slab(-22, 22, y, y + 10, z0, z0 + 40, 'body', null, 50);
+    F.push({ pts: [[-19, y + 2, z0 - 0.5], [19, y + 2, z0 - 0.5], [19, y + 8, z0 - 0.5], [-19, y + 8, z0 - 0.5]], mat: 'housing', n: back, decal: true, ofs: 52 }); }
   // wheels: 12-sided prisms with a coloured rim on the outer face. The tread is lighter than the road
   // and carries two grooves, so the tyres read under the tail; the rear ones sit a little closer to it
   // than the garage art's (p.rear), and are bigger, as on a mid-engined car.
   const wheels = [[(p.rear ?? 76) - 10, 23], [p.len - 82, 21]];
   [-1, 1].forEach(sd => wheels.forEach(([wz, r]) => {
-    const xo2 = sd * (W + 3), xi2 = sd * (W - 24), seg = 12;
+    // just proud of the body where the wheel is: the body narrows toward the nose
+    const s1 = st.find(s => s.z >= wz), s0 = st[st.indexOf(s1) - 1], hip = s0.hh + (s1.hh - s0.hh) * (wz - s0.z) / (s1.z - s0.z);
+    const xo2 = sd * (hip + 1), xi2 = sd * (hip - 26), seg = 12;
     const P = i => [Math.cos(i * Math.PI * 2 / seg) * r, Math.sin(i * Math.PI * 2 / seg) * r];
     for (let i = 0; i < seg; i++) { const [z0, y0] = P(i), [z1, y1] = P(i + 1), a = (i + 0.5) * Math.PI * 2 / seg, n = [0, Math.sin(a), Math.cos(a)];
       F.push({ pts: [[xi2, r + y0, wz + z0], [xo2, r + y0, wz + z0], [xo2, r + y1, wz + z1], [xi2, r + y1, wz + z1]], mat: 'tread', n });
@@ -3047,8 +3148,10 @@ function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
-/* Render a car model. yaw in radians (positive = nose to the left),
-   camX = camera offset to the car's right (shows the right flank). */
+/* Render a car model. yaw in radians (positive = nose to the left), camX = the camera's offset to the
+   car's right (shows the right flank), camH its height over the ground the wheels stand on and D0 its
+   distance from the car's middle, all in model px. The road's own camera (carJobs, trafficArt,
+   TRUCK_CAM) makes a car's edges run to the same vanishing point as the lanes. */
 const SKYC = [255, 214, 246];   // what upward faces reflect
 function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
   const f = D0, piv = spec.len / 2, cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -3056,7 +3159,7 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
   const rot = q => { const zc = q[2] - piv; return [q[0] * cs - zc * sn, q[1], q[0] * sn + zc * cs + piv]; };
   const proj = q => { const Z = q[2] + D0; return [w / 2 + f * (q[0] - camX) / Z + f * camX / D0, hz + f * (camH - q[1]) / Z, Z]; };
   const cam = [camX, camH, -D0], ctr = [0, 40, piv];
-  const base = hexRGB(spec.body), low = hexRGB(spec.lower || spec.body), trl = hexRGB(spec.trailer || spec.body);
+  const base0 = hexRGB(spec.body), low = hexRGB(spec.lower || spec.body), trl = hexRGB(spec.trailer || spec.body);
   // ground shadow, with a darker core under the body that the tyres stand out against
   const W2 = spec.w / 2 + 12, shadow = (x, z0, z1, a) => { const sh = [[-x, 0, z0], [x, 0, z0], [x - 10, 0, z1], [-x + 10, 0, z1]].map(q => proj(rot(q)));
     c.fillStyle = 'rgba(0,0,0,' + a + ')'; c.beginPath(); sh.forEach(([x2, y2], i) => i ? c.lineTo(x2, y2) : c.moveTo(x2, y2)); c.fill(); };
@@ -3073,7 +3176,7 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
     const nr = rot([n[0], n[1], n[2] + piv]).map((v, i) => i === 2 ? v - piv : v);
     const P = fc.pts.map(rot), cen = P.reduce((s2, q) => [s2[0] + q[0], s2[1] + q[1], s2[2] + q[2]], [0, 0, 0]).map(v => v / P.length);
     const vw = sub(cam, cen), facing = dot(nr, vw); if (facing <= 0) return;
-    list.push({ fc, scr: P.map(proj), depth: fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : cen[2] - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1], ax: Math.abs(cen[0]), graze: !spec.truck && facing / Math.hypot(...vw) < 0.05 });
+    list.push({ fc, scr: P.map(proj), depth: !spec.truck && (fc.mat === 'tread' || fc.mat === 'groove') ? cen[2] + 2000 - (fc.ofs || 0) : fc.rear ? tailC - 0.01 * fc.rear : fc.wheelFace ? cen[2] - 400 - fc.wheelFace : (fc.on ? rot(fc.on)[2] : cen[2]) - (fc.decal ? (fc.ofs ?? 3) : 0), lit: Math.max(0, dot(nr, LIGHT)), up: nr[1], ax: Math.abs(cen[0]), graze: !spec.truck && facing / Math.hypot(...vw) < 0.05 });
   });
   // Two rules for a car's neon edges, both plainest on a dark roof seen from behind. Faces at the
   // same depth (a body section's roof, windows and flanks, seen straight on) draw from the middle out,
@@ -3094,18 +3197,27 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
     const col = up > 0.75 ? SKYC : up > 0.35 ? [196, 186, 230] : up > 0.05 ? [128, 120, 168] : up > -0.15 ? [44, 38, 70] : up > -0.6 ? [112, 98, 146] : [62, 52, 84];
     return rgbStr(col, k); };
   list.forEach(({ fc, scr, lit, up, graze }) => {
-    const k = 0.42 + 0.8 * lit;
+    const k = 0.42 + 0.8 * lit, base = fc.fade ? hexRGB(fc.fade[0]) : base0, base1 = fc.fade ? hexRGB(fc.fade[1]) : base0;
     let fill;
     switch (fc.mat) {
       case 'body':
         if (spec.metal) fill = rgbStr(mixRGB(base, [235, 222, 255], 0.4 * Math.max(0, up)), 0.3 + 1.0 * lit);
         else fill = rgbHS(base, k);
+        // an upward panel carries the sky: a little paler toward its far end
+        if (fc.top && up > 0.6) { const far = fc.top > 5 ? 0.74 : 1, kk = far * (spec.metal ? 0.92 : 1.08); fill = vgrad(scr, [[0, rgbHS(mixRGB(base1, SKYC, fc.fade ? 0.1 : 0.26), kk)], [0.5, rgbHS(mixRGB(base, base1, 0.5), kk)], [1, rgbHS(base, kk * 0.9)]]); }
+        else if (fc.fade) fill = vgrad(scr, [[0, rgbHS(base1, k)], [1, rgbHS(base, k)]]);
         // the tail: the sky along its top, a dark horizon band low down, the road's glow under that
         if (fc.tail) { const kk = spec.metal ? 0.3 + 1.0 * lit : k;
           fill = vgrad(scr, [[0, rgbHS(mixRGB(base, SKYC, 0.3), kk * 1.2)], [0.3, rgbHS(base, kk * 1.05)], [0.6, rgbHS(base, kk * 0.66)], [1, rgbHS(base, kk * 0.86)]]); }
         break;
       case 'lower': fill = rgbHS(low, k * 0.8); break;
-      case 'glass': case 'louver': fill = rgbStr(mixRGB([18, 24, 70], [255, 113, 206], 0.45 * Math.max(0, up)), 0.9 + 0.3 * lit); break;
+      case 'seam': fill = 'rgba(8,2,24,0.5)'; break;
+      case 'slot': fill = '#0a0614'; break;
+      case 'blade': fill = '#0c0820'; break;
+      case 'bladeHi': fill = rgbStr(mixRGB([96, 60, 130], base, 0.45), 0.7 + 0.4 * lit); break;
+      case 'glassLine': fill = 'rgba(255,170,226,0.3)'; break;
+      case 'glassTop': fill = '#161238'; break;
+      case 'glass': fill = rgbStr(mixRGB([18, 24, 70], [255, 113, 206], 0.45 * Math.max(0, up)), 0.9 + 0.3 * lit); break;
       case 'panel': fill = '#120720'; break;
       case 'light': fill = '#ff2a3c'; break;
       case 'lightHot': fill = '#ffc4c6'; break;
@@ -3142,10 +3254,8 @@ function renderCar(c, w, h, spec, model, yaw, camX, camH = 150, D0 = 720) {
     c.beginPath(); scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath();
     if (fc.mat === 'amber') { c.save(); c.shadowColor = fill; c.shadowBlur = 14; c.fillStyle = fill; c.fill(); c.restore(); }
     else { c.fillStyle = fill; c.fill(); }
-    if (fc.mat === 'louver') { c.save(); c.clip(); c.fillStyle = 'rgba(4,2,16,0.9)'; const ys = scr.map(q => q[1]);
-      for (let y = Math.min(...ys) + 3; y < Math.max(...ys); y += 5) c.fillRect(0, y, w, 2.5); c.restore(); }
     // glass: two sky streaks across it, slanted like a reflection
-    if ((fc.mat === 'glass' || fc.mat === 'louver') && !fc.decal) {
+    if (fc.mat === 'glass' && !fc.decal) {
       const xs = scr.map(q => q[0]), ys = scr.map(q => q[1]), x0 = Math.min(...xs), bw = Math.max(...xs) - x0, y0 = Math.min(...ys), bh = Math.max(...ys) - y0;
       if (bw > 24 && bh > 6) { c.save(); c.beginPath(); scr.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.clip();
         [[0.22, 0.12, 0.24], [0.4, 0.04, 0.16]].forEach(([at, wd, a]) => { const sx = x0 + bw * at;
@@ -3180,7 +3290,7 @@ const TRAFFIC = {
   // cars. A notchback sedan, an estate with wood panels, a pickup with an open bed and a minivan, all
   // with no brand. They are taller than the coupes, so they hide more of the road behind them.
   sedan:  Object.assign({}, CAR_BASE, { w: 178, len: 430, deck: 74, roof: 108, rs: 96, rt: 150, ft: 262, fb: 312, nose: 46, cb: 0.82, ct: 0.74, body: '#8a2244', lower: '#3a0c1c', rim: '#ffc0d0', rim2: '#ff6a8a', lights: 'grille', wheel: '#c8c4d8', slats: false }),
-  wagon:  Object.assign({}, CAR_BASE, { w: 178, len: 440, deck: 70, roof: 106, rs: 24, rt: 40, ft: 272, fb: 318, nose: 44, cb: 0.86, ct: 0.82, body: '#cfae72', lower: '#5a3a1a', rim: '#ffe6b0', rim2: '#ff9a3c', lights: 'tall', wheel: '#d8d4e0', slats: false, lamp: [74, 58],
+  wagon:  Object.assign({}, CAR_BASE, { w: 178, len: 440, deck: 70, roof: 106, rs: 24, rt: 40, ft: 272, fb: 318, nose: 44, cb: 0.86, ct: 0.82, body: '#cfae72', lower: '#5a3a1a', rim: '#ffe6b0', rim2: '#ff9a3c', lights: 'tall', rack: true, wheel: '#d8d4e0', slats: false, lamp: [74, 58],
     bands: [['#f0d8a0', 38, 41, 30, 360], ['#7a3e1c', 41, 58, 30, 360], ['#f0d8a0', 58, 61, 30, 360]] }),
   pickup: Object.assign({}, CAR_BASE, { w: 184, len: 450, deck: 76, roof: 118, rs: 212, rt: 226, ft: 302, fb: 338, nose: 56, cb: 0.92, ct: 0.86, body: '#2a4a9a', lower: '#101a3a', rim: '#9ad0ff', rim2: '#ff4fd8', lights: 'tall', wheel: '#c0c8e0', slats: false, bed: true, lamp: [77, 60],
     bands: [['#e8ecff', 44, 47, 20, 400]] }),
@@ -3194,8 +3304,7 @@ const TRAFFIC = {
    on a skeleton chassis. The rear follows the US rules of the period: two
    doors on hinges, lock rods with cams and handles, three red ID lamps over the doors and clearance
    lamps at the corners, tail lamps in the sill, a rear guard and mud flaps behind the duals. In the
-   side lanes the camera sits further out than for a car, so the trailer's side, its wheels and the
-   cab's mirror and stacks show. livery is the bands along the side, [colour, height]. */
+   side lanes the trailer's side, its wheels and the cab's mirror and stacks show. livery is the bands along the side, [colour, height]. */
 const TRUCK_BASE = { truck: true, w: 214, len: 760, box: 270, lamp: [95, 65] };
 const TRUCKS = {
   haulA:  Object.assign({}, TRUCK_BASE, { kind: 'van', trailer: '#d8d4ec', body: '#4a32b0', lower: '#141020', rim: '#00f0ff', rim2: '#ff4fd8', wheel: '#c8c4d8',
@@ -3216,7 +3325,11 @@ const TRUCKS = {
 // that the truck looks a little short, further a little long, but its lines still meet the horizon.
 // A lower camera aims the sides at a point under the horizon, and a passing truck looks tipped nose
 // down. A camera this high sees the roof, as the road does.
-const CAR_B = 0.98, TRUCK_CAM = D / CAR_B, TRUCK_Z = { side: 2, C: 5 }, TRUCK_W = 340, TRUCK_H = 412;
+// The cars are drawn from the same camera: traffic from 2.1 units out for a car that is close
+// (CAR_NEAR and nearer) and from 5 for the rest; the car you drive, always at depth ZCAR and scale 1,
+// from 520 up and, in a side lane, 185 to the side. renderCar keeps the wheels 8 px above the foot of
+// its frame, so those heights are taken from there.
+const CAR_B = 0.98, TRUCK_CAM = D / CAR_B, TRUCK_Z = { side: 2, C: 5 }, TRUCK_W = { side: 324, C: 244 }, TRUCK_H = { side: 412, C: 364 }, CAR_NEAR = 3.2;
 function buildTruck(p) {
   const F = [], W = p.w / 2, tz = p.len - 170, B = p.box, kind = p.kind;
   const quad = (pts, mat, n, extra) => F.push(Object.assign({ pts, mat, n }, extra || {}));
@@ -3367,43 +3480,70 @@ function buildTruck(p) {
   return F;
 }
 
-// The seven cars you can drive, in the order the garage shows them. stars is the total of stars won
-// (150 a lap) that unlocks each one. They differ only in looks. STAINLESS is a brushed steel wedge with
+// The eleven cars you can drive, in the order the garage shows them. stars is the total of stars won
+// (200 a lap) that unlocks each one. They differ only in looks. STAINLESS is a brushed steel wedge with
 // gull-wing doors after the DeLorean: louvres over the rear glass, a gridded tail lamp in a
 // black panel, a deep black bumper, slotted wheels. It has its own name and no badges, and it is never
-// traffic.
+// traffic. The last four are shapes of their own: a rally hatchback, a rear-engined coupe with wide hips and
+// a whale tail, a muscle car, and a wide wedge painted from its tail to its nose in the sunset's colours.
 const CARS = [
-  { id: 'nightshade', name: 'NIGHTSHADE', stars: 0, spec: Object.assign({}, PLAYER, { side: 'strakes', rims: 'star' }) },
+  { id: 'nightshade', name: 'NIGHTSHADE', stars: 0, spec: Object.assign({}, PLAYER, { side: 'strakes', rims: 'star', top: 'vents' }) },
   { id: 'afterburn', name: 'AFTERBURN', stars: 5, spec: Object.assign({}, CAR_BASE, { w: 180, len: 440, roof: 86, rs: 120, rt: 185, ft: 255, fb: 300, nose: 26,
-    body: '#ff2a8a', lower: '#8a0a4a', rim: '#fff27a', rim2: '#ff9a3c', lights: 'bar', wing: true, fins: true, wheel: '#fff27a', side: 'duct', rims: 'turbine' }) },
+    body: '#ff2a8a', lower: '#8a0a4a', rim: '#fff27a', rim2: '#ff9a3c', lights: 'bar', wing: true, fins: true, wheel: '#fff27a', side: 'duct', rims: 'turbine', top: 'vents', roofTop: 'sun' }) },
   { id: 'voltage', name: 'VOLTAGE', stars: 12, spec: Object.assign({}, CAR_BASE, { w: 186, len: 390, roof: 96, rs: 56, rt: 124, ft: 214, fb: 266, deck: 62, nose: 34, cb: 0.72, ct: 0.64,
     body: '#2ee070', lower: '#0a6a3a', rim: '#00f0ff', rim2: '#fff27a', lights: 'round', wheel: '#00f0ff', side: 'scoop', rims: 'mesh', rear: 72 }) },
   { id: 'sunburst', name: 'SUNBURST', stars: 22, spec: Object.assign({}, CAR_BASE, { w: 178, len: 460, roof: 88, rs: 54, rt: 104, ft: 186, fb: 232, nose: 28, ct: 0.58,
-    body: '#ff8a1a', lower: '#8a3a00', rim: '#fff6c0', rim2: '#ff2a6d', lights: 'seg', wheel: '#ffe08a', side: 'vents', rims: 'dial' }) },
+    body: '#ff8a1a', lower: '#8a3a00', rim: '#fff6c0', rim2: '#ff2a6d', lights: 'seg', wheel: '#ffe08a', side: 'vents', rims: 'dial', roofTop: 'tee' }) },
   { id: 'glacier', name: 'GLACIER', stars: 35, spec: Object.assign({}, CAR_BASE, { w: 178, len: 430, roof: 84, rs: 100, rt: 170, ft: 250, fb: 300, nose: 24, ct: 0.56,
     body: '#7fe8ff', lower: '#1a5a8a', rim: '#ffffff', rim2: '#b967ff', lights: 'bar', louvers: true, wheel: '#ffffff', side: 'duct', rims: 'star' }) },
   { id: 'obsidian', name: 'OBSIDIAN', stars: 50, spec: Object.assign({}, CAR_BASE, { w: 190, len: 440, roof: 86, rs: 96, rt: 166, ft: 246, fb: 292, nose: 26,
-    body: '#2a2238', lower: '#0e0a16', rim: '#ff4fd8', rim2: '#ffd166', lights: 'grille', louvers: true, wing: true, fins: true, wheel: '#ff4fd8', side: 'strakes', rims: 'turbine' }) },
+    body: '#2a2238', lower: '#0e0a16', rim: '#ff4fd8', rim2: '#ffd166', lights: 'grille', louvers: true, wing: true, fins: true, wheel: '#ff4fd8', side: 'strakes', rims: 'turbine', top: 'vents' }) },
   { id: 'stainless', name: 'STAINLESS', stars: 60, spec: Object.assign({}, CAR_BASE, { w: 180, len: 420, roof: 102, rs: 66, rt: 168, ft: 236, fb: 296, deck: 60, nose: 30, cb: 0.72, ct: 0.62,
     body: '#b4bac6', lower: '#1c1a24', rim: '#7fe8ff', rim2: '#ff4fd8', lights: 'grid', bumper: 'deep', pipes: 'low', louvers: true, metal: true, wheel: '#cfd3dc',
-    side: 'quarter', rims: 'slot', gull: true, rub: true, brushed: true }) }
+    side: 'quarter', rims: 'slot', gull: true, rub: true, brushed: true }) },
+  { id: 'hairpin', name: 'HAIRPIN', stars: 75, spec: Object.assign({}, CAR_BASE, { w: 176, len: 372, deck: 66, roof: 116, rs: 22, rt: 74, ft: 226, fb: 272, nose: 46, cb: 0.84, ct: 0.76, hips: 7,
+    body: '#f2eefc', lower: '#2a2440', rim: '#ff3a4a', rim2: '#ffb020', lights: 'round', wheel: '#ffd23c', tail: 'roof', scoop: true, roofTop: 'none',
+    stripes: [['#e01830', -0.62, -0.42], ['#ff8a1a', -0.42, -0.22], ['#ffd23c', -0.22, -0.02]], side: 'rally', rims: 'dial', rear: 72, slats: false }) },
+  { id: 'widowmaker', name: 'WIDOWMAKER', stars: 95, spec: Object.assign({}, CAR_BASE, { w: 174, len: 404, deck: 58, roof: 104, rs: 34, rt: 142, ft: 212, fb: 262, nose: 34, cb: 0.8, ct: 0.6, hips: 10,
+    body: '#e0142e', lower: '#4a0616', rim: '#ffd9b0', rim2: '#ff4fd8', lights: 'bar', wheel: '#e8e4f4', tail: 'whale', roofTop: 'sun', side: 'strakes', rims: 'mesh', rear: 74 }) },
+  { id: 'outlaw', name: 'OUTLAW', stars: 115, spec: Object.assign({}, CAR_BASE, { w: 186, len: 446, deck: 68, roof: 100, rs: 86, rt: 132, ft: 208, fb: 244, nose: 46, cb: 0.76, ct: 0.68,
+    body: '#ffc81e', lower: '#3a2400', rim: '#fff6d0', rim2: '#ff5a1a', lights: 'tri', bumper: 'deep', wheel: '#d8d4e4', tail: 'duck', roofTop: 'tee',
+    stripes: [['#181020', -0.5, -0.14], ['#181020', 0.14, 0.5]], side: 'vents', rims: 'star', slats: false }) },
+  { id: 'encore', name: 'ENCORE', stars: 135, spec: Object.assign({}, CAR_BASE, { w: 192, len: 456, deck: 56, roof: 88, rs: 118, rt: 192, ft: 256, fb: 316, nose: 22, cb: 0.52, ct: 0.46, hips: 6,
+    body: '#ff2a8a', lower: '#2a0a4a', rim: '#ffffff', rim2: '#00e5ff', fade: ['#ffcf2e', '#ffa02a', '#ff5a4a', '#ff2a8a', '#d02ac0', '#8a3cff', '#4a4aff', '#2a6aff'],
+    lights: 'round', lamps3: true, wing: 'high', fins: true, wheel: '#fff27a', top: 'vents', side: 'duct', rims: 'turbine' }) }
 ];
 window.__cars = CARS;   // test handles (tests/icon.cjs draws the app icon's car from __cars)
 window.__trucks = TRUCKS; window.__traffic = TRAFFIC; window.__levels = LEVELS;
-// The fifteen frames of one car (five yaw steps from three lane views), made when it is first driven.
-function carFrames(scene, car) {
-  if (scene.textures.exists('p' + car.id + '2C')) return;
-  const m = buildCar(car.spec);
-  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, cx]) => { const key = 'p' + car.id + k + v;
-    tex(scene, key, 340, 180, (c, w, h) => { PIPES[key] = renderCar(c, w, h, car.spec, m, -yw, cx).pipes; }); }));
+// The fifteen frames of one car (five yaw steps from three lane views), as jobs of one frame each: the
+// garage makes the picked car's while you choose, and DRIVE makes any that are left (makeFrames).
+function carJobs(scene, car) {
+  const J = []; let m;
+  YAW.forEach((yw, k) => Object.entries(VIEW).forEach(([v, sd]) => { const key = 'p' + car.id + k + v;
+    J.push(() => { m = m || buildCar(car.spec);
+      tex(scene, key, 360, 240, (c, w, h) => { PIPES[key] = renderCar(c, w, h, car.spec, m, -yw, sd * LANES[2] * SCAR, CAR_Y - HY - 8).pipes; }); }); }));
+  return J;
 }
-// The trucks' frames, five kinds from three views, made when the first level with trucks starts (behind
-// its fade, or on DRIVE), since they take about 130 ms in desktop Chrome and 22 MB of canvas.
-function truckFrames(scene) {
-  if (scene.textures.exists('t_' + Object.keys(TRUCKS)[0] + 'C')) return;
-  Object.entries(TRUCKS).forEach(([name, spec]) => { const m = buildTruck(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => { const side = Math.sign(cx), D0 = 720 * (side ? TRUCK_Z.side : TRUCK_Z.C) / CAR_B;
-      tex(scene, 't_' + name + v, TRUCK_W, TRUCK_H, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, side * LANES[2] / CAR_B, TRUCK_CAM, D0).lamps; }, true); }); });
+// Traffic: each kind from the left, middle and right lanes, near and far ('n' on the key), in frames
+// just tall enough for the car: its highest point as the camera sees it.
+function trafficArt(scene) {
+  const camH = D / CAR_B - 8;
+  Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec), st = carStations(spec);
+    // each view's frame is cut close to what it draws, since it is stored three times (outlineTex)
+    [['n', 2.1, 248], ['', 5, 216]].forEach(([near, Z, wide]) => { const D0 = 720 * Z / CAR_B;
+      const tall = Math.ceil((Math.max(...st.map(s => camH - D0 * (camH - s.yr) / (D0 + s.z))) + 18) / 4) * 4;
+      Object.entries(VIEW).forEach(([v, sd]) => { const key = 't_' + name + v + near;
+        tex(scene, key, sd ? wide : 216, tall, (c, w, h) => { LAMPS[key] = renderCar(c, w, h, spec, m, 0, sd * LANES[2] / CAR_B, camH, D0).lamps; }, true); }); }); });
+}
+// The jobs that draw the trucks' frames, five kinds from three views, one a texture (see frameJobs). They
+// take about 130 ms in desktop Chrome and 5 MB of canvas in all.
+function truckJobs(scene) {
+  const J = [];
+  Object.entries(TRUCKS).forEach(([name, spec]) => { let m;
+    Object.entries(VIEW).forEach(([v, side]) => { const at = side ? 'side' : 'C', D0 = 720 * TRUCK_Z[at] / CAR_B;
+      J.push(() => { m = m || buildTruck(spec);
+        tex(scene, 't_' + name + v, TRUCK_W[at], TRUCK_H[at], (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, side * LANES[2] / CAR_B, TRUCK_CAM, D0).lamps; }, true); }); }); });
+  return J;
 }
 /* ---------- garage side views ----------
    Painted in 2D rather than rendered from the model: seen exactly side on, the low-poly mesh read
@@ -3476,6 +3616,12 @@ function drawSide(c, w, h, p) {
    [0.43, low], [0.3, mix(low, body, 0.25)], [0.255, shade(body, 0.5)], [0.245, rock], [0.17, rock], [0.12, under], [0, under]]
     .forEach(([f, col]) => gr.addColorStop(at(f), col));
   c.fillStyle = gr; c.fillRect(0, 0, w, h);
+  // paint that runs from colour to colour along the car, laid over the shading in its own hues
+  if (p.fade) { const fg = c.createLinearGradient(X(0), 0, X(1), 0); carStations(p).forEach((s, i) => fg.addColorStop(s.z / p.len, p.fade[i]));
+    c.globalCompositeOperation = 'color'; c.fillStyle = fg; c.fillRect(0, 0, w, Y(0.25)); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 0.35; c.fillRect(0, Y(0.72), w, Y(0.25) - Y(0.72)); c.globalAlpha = 1; }
+  // rally stripes: low along the door, climbing to the tail
+  if (p.side === 'rally') p.stripes.forEach(([col], i) => { const y = 0.6 - i * 0.075, k = 0.07;
+    poly(c, [[X(0.97), Y(y - 0.2)], [X(0.52), Y(y - 0.2)], [X(0.3), Y(y + 0.02)], [X(0), Y(y + 0.02)], [X(0), Y(y + 0.02 - k)], [X(0.3) - 3, Y(y + 0.02 - k)], [X(0.52) - 3, Y(y - 0.2 - k)], [X(0.97), Y(y - 0.2 - k)]], col); });
   // brushed steel: a faint grain along the car; a black rub strip along the crease
   if (p.brushed) { c.fillStyle = 'rgba(255,255,255,0.08)'; for (let y = top; y < bot; y += 4) c.fillRect(0, y, w, 1.5); }
   if (p.rub) { c.fillStyle = '#141218'; c.fillRect(0, Y(0.5), w, Y(0.455) - Y(0.5)); c.fillStyle = rgba(hi, 0.5); c.fillRect(0, Y(0.5) - 2, w, 2); }
@@ -3486,6 +3632,12 @@ function drawSide(c, w, h, p) {
   // light catchers over the arches
   c.lineWidth = 3; c.strokeStyle = rgba(hi, 0.85);
   A.forEach(a => { c.beginPath(); c.arc(a.cx, a.cy, a.ra + 4, Math.PI * 1.18, Math.PI * 1.82); c.stroke(); });
+  // wide hips: a flare standing out round each arch, lit along its top and in its own shade below
+  if (p.hips) A.forEach((a, i) => { const f = i ? 9 : 13;
+    const col = p.fade ? p.fade[i ? 6 : 1] : body;   // in the paint at that end of the car
+    c.lineWidth = f; c.strokeStyle = mix(mix(shade(col, 1.18), SKY, 0.2), SKY, 0.15); c.beginPath(); c.arc(a.cx, a.cy, a.ra + f / 2, Math.PI * 1.02, Math.PI * 1.98); c.stroke();
+    c.lineWidth = 2.6; c.strokeStyle = shade(col, 0.4); c.beginPath(); c.arc(a.cx, a.cy, a.ra + f + 1, Math.PI * 1.02, Math.PI * 1.98); c.stroke();
+    c.strokeStyle = mix(col, SKY, 0.62); c.beginPath(); c.arc(a.cx, a.cy, a.ra + f - 2, Math.PI * 1.2, Math.PI * 1.75); c.stroke(); });
 
   // glass: door window and a rear quarter window behind the B-pillar
   const fw = ff + (fb - ff) * ((0.99 - belt) / (0.99 - hood));
@@ -3550,7 +3702,7 @@ function drawSide(c, w, h, p) {
   const ly0 = Y(deck - 0.07), ly1 = Y(p.lights === 'bar' ? deck - 0.13 : deck - 0.21);
   c.fillRect(X(0) - 2, ly0, 15, ly1 - ly0); c.shadowBlur = 0;
   c.fillStyle = '#ffb0bc'; c.fillRect(X(0) - 2, ly0 + 2, 10, Math.max(2.5, (ly1 - ly0) * 0.3));
-  if (p.lights === 'seg' || p.lights === 'grille') { c.fillStyle = OUT; for (let y = ly0 + (ly1 - ly0) * 0.45; y < ly1 - 1; y += 5) c.fillRect(X(0) - 2, y, 15, 2); }
+  if (p.lights === 'seg' || p.lights === 'grille' || p.lights === 'tri') { c.fillStyle = OUT; for (let y = ly0 + (ly1 - ly0) * 0.45; y < ly1 - 1; y += 5) c.fillRect(X(0) - 2, y, 15, 2); }
   if (p.lights === 'round' || p.lights === 'grid') { c.fillStyle = OUT; c.fillRect(X(0) - 2, (ly0 + ly1) / 2 - 1, 15, 2.5); }
   if (p.lights === 'grid') { c.fillStyle = '#ff9a1a'; c.fillRect(X(0) + 7, ly0, 6, ly1 - ly0); c.fillStyle = OUT; c.fillRect(X(0) + 5, ly0, 2, ly1 - ly0); }
   c.shadowColor = '#ffb020'; c.shadowBlur = 6; c.fillStyle = '#ffb020'; c.fillRect(X(0.985) - 12, Y(0.36), 11, 6); c.shadowBlur = 0;
@@ -3561,10 +3713,21 @@ function drawSide(c, w, h, p) {
   c.save(); c.clip(shape); c.translate(0, 2.6); c.strokeStyle = rgba(SKY, 0.9); c.lineWidth = 2.6;
   line(c, pts.slice(topFrom, topTo + 1)); c.restore();
 
+  // a part standing on the body: filled, outlined, with a glint along its top edge
+  const part = (pts, col, n = 2) => { poly(c, pts, col); c.strokeStyle = OUT; c.lineWidth = 2.5; c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.stroke();
+    c.strokeStyle = rgba(SKY, 0.9); c.lineWidth = 2.5; line(c, pts.slice(0, n).map(([x, y]) => [x, y + 2.6])); };
+  // a whale tail: a tray out over the bumper with a rubber lip turned up along it
+  if (p.tail === 'whale') { const y = Y(deck + 0.05);
+    part([[X(-0.03), y - 1], [X(0.14), y - 4], [X(0.17), Y(deck + 0.015)], [X(0.05), Y(deck - 0.03)], [X(-0.02), y + 8]], shade(body, 1.02));
+    part([[X(-0.045), y - 11], [X(-0.02), y - 10], [X(-0.012), y + 4], [X(-0.035), y + 6]], '#241c30'); }
+  if (p.tail === 'duck') part([[X(-0.012), Y(deck + 0.07)], [X(0.012), Y(deck + 0.075)], [X(0.07), Y(deck + 0.005)], [X(0), Y(deck - 0.03)]], body);
+  // a hatchback's wing off the back of the roof, and a scoop on top
+  if (p.tail === 'roof') part([[X(ft - 0.075), Y(1.03)], [X(ft + 0.02), Y(1.035)], [X(ft + 0.03), Y(0.985)], [X(ft - 0.07), Y(0.985)]], body);
+  if (p.scoop) { const a = (ft + ff) / 2; part([[X(a - 0.02), Y(1.09)], [X(a + 0.05), Y(1.075)], [X(a + 0.1), Y(1.005)], [X(a - 0.02), Y(1.012)]], body); c.fillStyle = OUT; c.fillRect(X(a - 0.02) - 1, Y(1.085), 5, Y(1.02) - Y(1.085)); }
   // the wing: two pylons and an airfoil over the tail, end plates when the spec has fins
   if (p.wing) {
     // the airfoil: blunt leading edge forward, sharp trailing edge, tilted nose down a little
-    const wy = Y(deck + 0.13), a0 = X(-0.012), a1 = X(0.13);
+    const wy = Y(deck + (p.wing === 'high' ? 0.27 : 0.13)), a0 = X(-0.012), a1 = X(0.13);
     c.strokeStyle = OUT; c.lineWidth = 2.5;
     [[0.035, -0.01], [0.085, 0.01]].forEach(([f, lean]) => poly(c, [[X(f), wy + 4], [X(f) + 5, wy + 4], [X(f + lean) + 6, Y(deck) + 2], [X(f + lean) + 1, Y(deck) + 2]], shade(body, 0.4)));
     c.beginPath(); c.moveTo(a0, wy + 1); c.quadraticCurveTo(X(0.08), wy - 3, a1, wy + 2); c.quadraticCurveTo(a1 + 4, wy + 5, a1, wy + 7);
@@ -3613,7 +3776,7 @@ function drawWheel(c, cx, cy, r, p) {
   c.fillStyle = p.rim; c.beginPath(); c.arc(cx, cy, rr2 * 0.09, 0, Math.PI * 2); c.fill();
 }
 const YAW = [-0.3, -0.15, 0, 0.15, 0.3];   // about 17 and 9 degrees each way
-const VIEW = { L: 90, C: 0, R: -90 };      // camera offset: car in left lane shows its right flank
+const VIEW = { L: 1, C: 0, R: -1 };        // camera side: a car in the left lane shows its right flank
 const PIPES = {};                          // player frame key -> exhaust pipe offsets, filled by makeArt
 const LAMPS = {};                          // traffic frame key -> left and right tail light offsets
 
@@ -4360,11 +4523,326 @@ function drawVig(c, w, h) {
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(5,0,15,0.5)');
   c.save(); c.translate(cx, cy); c.scale(sx, sy); c.fillStyle = g; c.fillRect(-cx / sx, -cy / sy, w / sx, h / sy); c.restore();
 }
+/* ---------- the later obstacles ----------
+   Small 3D models, as the cars and trucks are, so each is seen the way the road is: by the game's own
+   camera, D above the ground, from the lane and the depth it stands at. Close up the camera looks down
+   on the top of a thing, and a side lane shows its flank; far off it is seen level. No one picture is
+   right at every depth, so whatever stands on the road has three (PROP_Z), each exact at its own depth,
+   and propKey picks one by how far off it is. What rolls has a frame for each step of its turn, so the
+   light stays where it is while the thing goes round. */
+const PROP_Z = [2, 4, 10], PROP_NEAR = [2.8, 6.3];
+// each kind's texture size, the height of its ground point in it, which is the sprite's origin, and b,
+// its scale at depth 1
+const PROPS = {
+  weed: { w: 128, h: 128, ay: 114, b: 1.4 }, ball: { w: 100, h: 100, ay: 94, b: 1.35 }, tire: { w: 124, h: 136, ay: 108, b: 1.25 },
+  rock: { w: 184, h: 156, ay: 106, b: 1.35 }, tree: { w: 480, h: 176, ay: 132, b: 1.02 }, eq: { w: 124, h: 184, ay: 170, b: 1.15 }, tape: { w: 108, h: 84, ay: 94, b: TAPE }
+};
+// The frames: first is one that is always made; roll the steps of a turn, TURN degrees each (a tire's
+// spokes and lugs come round again after 72); fall a tire going over, by TOPPLE; air a meteor in the sky;
+// rest the views of what stands still, by depth (PROP_Z) and then by lane, or for a tower by how high it
+// is lit before those. Far off (the last depth) every lane has the middle one's view.
+const frameKeys = (k, n) => Array.from({ length: n }, (_, i) => k + i), restKeys = (k, Z = PROP_Z) => Z.map((_, d) => ['L', 'C', 'R'].map(v => k + d + v));
+const TURN = { weed: 30, ball: 22.5, tire: 12 };
+// A tire that has rolled in goes over onto its back as it nears: [from this depth in, the depth it is
+// drawn for, how far over it is (0 standing, 1 flat)].
+const TOPPLE = [[7, 5.6, 0.16], [4.8, 4, 0.36], [3.3, 2.7, 0.55], [2.2, 1.7, 0.72]];
+const PROP_KEYS = {
+  weed: { first: 'weed0', roll: frameKeys('weed', 12) }, ball: { first: 'ball0', roll: frameKeys('ball', 16) },
+  tire: { first: 'tire0', roll: frameKeys('tire', 6), fall: restKeys('tireF', TOPPLE) },
+  rock: { first: 'rockA', air: 'rockA', rest: restKeys('rock') }, tree: { first: 'tree0', rest: frameKeys('tree', 3) },
+  eq: { first: 'eq00C', rest: [0, 1, 2].map(n => restKeys('eq' + n)) }
+};
+// The camera for something standing at road offset X and depth Z and drawn at scale b. P takes a point
+// of the model (x right, y up, z away, in texture px from the spot it stands on) to the texture by the
+// road's own projection; eye is the camera in the same units. A unit of depth is 720 px, as for the cars.
+function propCam(kind, b, X, Z) {
+  const { w, ay } = PROPS[kind], k = b / 720;
+  return { eye: [-X / b, D / b, -Z / k],
+    P: (x, y, z) => { const q = Z + z * k; return [w / 2 + ((X + x * b) / q - X / Z) * Z / b, ay + ((D - y * b) / q - D / Z) * Z / b]; } };
+}
+// Draws a model's faces, far to near, leaving out those turned away. Each is { p: its corners, o: a point
+// inside the solid (its normal points away from it), col: [r, g, b] shaded by the light in even steps, or
+// flat: a colour as it is, ofs: how much nearer to count it }.
+function propFaces(c, cam, F) {
+  const L = [];
+  F.forEach(f => {
+    const n0 = f.p.length, m = [0, 1, 2].map(i => f.p.reduce((s, q) => s + q[i], 0) / n0);
+    let n = cross(sub(f.p[1], f.p[0]), sub(f.p[2], f.p[0])); const q = Math.hypot(...n) || 1; n = n.map(v => v / q);
+    if (dot(n, sub(m, f.o)) < 0) n = n.map(v => -v);
+    const v = sub(cam.eye, m); if (dot(n, v) <= 0) return;
+    L.push({ f, d: Math.hypot(...v) - (f.ofs || 0), k: Math.max(0, dot(n, LIGHT)) });
+  });
+  L.sort((a, b) => b.d - a.d);
+  c.lineWidth = 1; c.lineJoin = 'round';
+  L.forEach(({ f, k }) => { const col = f.flat || rgbHS(f.col, Math.round((0.34 + 0.95 * k) * 9) / 9);
+    poly(c, f.p.map(q => cam.P(q[0], q[1], q[2])), col); c.strokeStyle = col; c.stroke(); });
+}
+// a patch lying on the road round (x, z), rx wide and rz deep each way
+function propPatch(c, cam, x, z, rx, rz, col) {
+  poly(c, Array.from({ length: 24 }, (_, i) => cam.P(x + Math.cos(i / 24 * 6.2832) * rx, 0, z + Math.sin(i / 24 * 6.2832) * rz)), col);
+}
+function propLine(c, cam, pts, col, w) { c.strokeStyle = col; c.lineWidth = w; line(c, pts.map(q => cam.P(q[0], q[1], q[2]))); }
+
+// A tumbleweed: dry stems curling every way round a ball, with twigs sticking out of it and dark gaps
+// between them. The far stems are dark, the near ones pale and paler still on top.
+const WEED = (() => {
+  const r = rng(77), S = [], dir = () => { const y = r() * 2 - 1, a = r() * 6.2832, q = Math.sqrt(1 - y * y); return [Math.cos(a) * q, y, Math.sin(a) * q]; };
+  const unit = v => { const m = Math.hypot(...v) || 1; return v.map(x => x / m); };
+  for (let k = 0; k < 46; k++) {   // a stem follows an arc over the ball, sinking into it at one end
+    const n = dir(), u = unit(cross(n, dir())), v = cross(n, u), len = 1.1 + r() * 1.5, tilt = (r() - 0.5) * 0.7, P = [];
+    for (let j = 0; j <= 7; j++) { const a = j / 7 * len, q = (0.62 + 0.36 * Math.min(1, j / 3)) * (0.96 + 0.05 * Math.sin(a * 5 + k));
+      P.push(unit(u.map((x, i) => x * Math.cos(a) + v[i] * Math.sin(a) + n[i] * tilt)).map(x => x * q)); }
+    S.push(P);
+    for (let i = 0; i < 2; i++) { const p = P[2 + Math.floor(r() * 6)], e = unit(p.map((x, h) => x + (r() - 0.5) * 0.7 + v[h] * 0.25)); S.push([p, e.map(x => x * (1.04 + r() * 0.13))]); }
+  }
+  return S;
+})();
+function drawWeed(c, turn) {
+  const { w, ay } = PROPS.weed, R = OWN.weed.r, cy = ay - R, cs = Math.cos(turn), sn = Math.sin(turn), L = [];
+  WEED.forEach(P => { for (let j = 1; j < P.length; j++) { const [a, b] = [P[j - 1], P[j]].map(([x, y, z]) => [x * cs + y * sn, y * cs - x * sn, z]);
+    L.push([a, b, (a[2] + b[2]) / 2, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2]); } });
+  L.sort((p, q) => q[2] - p[2]);
+  c.fillStyle = '#331a1c'; c.beginPath(); c.arc(w / 2, cy, R * 0.8, 0, 6.2832); c.fill();
+  c.lineCap = 'round';
+  L.forEach(([a, b, z, y, x]) => {
+    const lit = y * 0.78 - z * 0.42 - x * 0.2 + Math.sin(a[0] * 40) * 0.1;
+    c.strokeStyle = z > 0.45 ? '#57302a' : z > 0.05 ? '#7c4c30' : lit > 0.74 ? '#ffe8b4' : lit > 0.42 ? '#eec07a' : lit > 0.1 ? '#cc9450' : lit > -0.2 ? '#a06a38' : '#744630';
+    c.lineWidth = 2.6;
+    c.beginPath(); c.moveTo(w / 2 + a[0] * R, cy - a[1] * R); c.lineTo(w / 2 + b[0] * R, cy - b[1] * R); c.stroke();
+  });
+}
+// A beach ball: six panels between two white caps, shaded a pixel at a time as a sphere, in steps, with
+// a square glint like a window's and the road's glow under it.
+function drawBall(c, turn) {
+  const { w, h, ay } = PROPS.ball, R = OWN.ball.r, cy = ay - R, im = c.createImageData(w, h), d = im.data, cs = Math.cos(turn), sn = Math.sin(turn);
+  const A = [0.46, 0.4, 0.79], U = [0.863, 0, -0.505], V = cross(A, U), P = [[255, 60, 150], [255, 250, 255], [0, 196, 240], [255, 250, 255], [255, 204, 40], [255, 250, 255]], tone = [];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = (i + 0.5 - w / 2) / R, y = (cy - j - 0.5) / R, q = x * x + y * y, e = Math.min(1, (1 - Math.sqrt(q)) * R + 0.5);
+    if (e <= 0) continue;
+    const z = Math.sqrt(Math.max(0, 1 - q)), n = [x * cs - y * sn, y * cs + x * sn, z], a = dot(n, A), lon = Math.atan2(dot(n, V), dot(n, U)) / 6.2832 + 1;
+    const cap = Math.abs(a) > 0.95, col = cap ? P[1] : P[Math.floor(lon * 6) % 6];
+    const k = Math.min(7, Math.round((0.46 + 0.74 * Math.max(0, x * -0.35 + y * 0.72 + z * 0.6)) * 7)), key = P.indexOf(col) * 8 + k;
+    let o = tone[key] || (tone[key] = rgb(rgbHS(col, k / 7)));
+    if (y < -0.62 && z < 0.72) o = mixRGB(o, [190, 60, 220], 0.35);
+    const gx = x + 0.36, gy = y - 0.42; if (Math.abs(gx + gy * 0.25) < 0.12 && Math.abs(gy) < 0.13) o = [255, 255, 255];
+    const t = (j * w + i) * 4; d[t] = o[0]; d[t + 1] = o[1]; d[t + 2] = o[2]; d[t + 3] = 255 * e;
+  }
+  c.putImageData(im, 0, 0);
+}
+// A loose wheel: a whitewall tire with lugs that show in its outline, on a five-spoke chrome rim. It faces
+// the camera while it rolls across the road, turn being how far round it is, then goes over onto its back
+// (tilt, 0 to 1), so that same face ends up on top.
+function tireFaces(turn, tilt) {
+  const T = tilt * Math.PI / 2, ct = Math.cos(T), st = Math.sin(T), R = OWN.tire.r, W = 13, H = R * ct + W * st, N = 24, F = [];
+  const at = (r, a, z) => { const x = Math.cos(a - turn) * r, y = Math.sin(a - turn) * r; return [x, H + y * ct - z * st, y * st + z * ct]; };
+  // across the tire from the rim's lip, over the front wall and the tread, to the back wall: radius, z,
+  // and what the band up to the next point is
+  const prof = [[26, -7, 'lip'], [28.5, -11, 'rub'], [31, -13, 'white'], [36.5, -13, 'rub'], [39, -11, 'lug'], [42, -7, 'tread'], [42, 7, 'lug'], [39, 11, 'rub'], [28, 12]];
+  const COL = { lip: [226, 226, 250], rub: [70, 62, 92], tread: [58, 50, 78] };
+  for (let i = 0; i < N; i++) {
+    const a = i / N * 6.2832, b = (i + 1) / N * 6.2832, o = at(35, (a + b) / 2, 0), hi = i % 2 === 0;
+    for (let j = 0; j < prof.length - 1; j++) {
+      const [r0, z0, m] = prof[j], [r1, z1] = prof[j + 1], up = r => r > 38 && hi ? r + 3 : r, p = [at(up(r0), a, z0), at(up(r0), b, z0), at(up(r1), b, z1), at(up(r1), a, z1)];
+      if (m === 'white') F.push({ p, o, flat: i > 1 && i < 14 ? '#fff6ff' : '#cfc4ea' });
+      else F.push({ p, o, col: m === 'lug' ? (hi ? [112, 102, 140] : [40, 32, 56]) : COL[m] });
+    }
+  }
+  const mid = at(0, 0, 20), disc = (r, z, n) => Array.from({ length: n }, (_, i) => at(r, i / n * 6.2832, z));
+  F.push({ p: disc(26.5, -4, 24), o: mid, flat: '#1c1236', ofs: 4 });
+  for (let k = 0; k < 5; k++) { const a = k / 5 * 6.2832 + 0.3;
+    F.push({ p: [at(6, a - 0.7, -7), at(27, a - 0.19, -7), at(27, a + 0.02, -7), at(6, a, -7)], o: mid, flat: '#f6f2ff', ofs: 8 });
+    F.push({ p: [at(6, a, -7), at(27, a + 0.02, -7), at(27, a + 0.2, -7), at(6, a + 0.7, -7)], o: mid, flat: '#a49ac8', ofs: 8 }); }
+  F.push({ p: disc(9.5, -9, 10), o: mid, flat: '#ff3c98', ofs: 12 }, { p: disc(4.5, -10, 8), o: mid, flat: '#ffd8f0', ofs: 14 });
+  return F;
+}
+// A meteor where it lies: a boulder of a few big planes, lightest on top and darkest where they turn away,
+// split by glowing cracks, in a scorched ring with embers and chips of rock round it. In the air (ground
+// false) it is only the rock.
+function rockHull(x, z, r, h, seed) {
+  const q = rng(seed), lean = (q() - 0.5) * r * 0.5;
+  return [[0, 0.94], [0.32, 1.08], [0.7, 0.88], [1, 0.42]].map(([y, f], j) => Array.from({ length: ROCK_N }, (_, i) => {
+    const a = (i + 0.5 * j) / ROCK_N * 6.2832 + 0.2, k = r * f * (0.84 + 0.24 * q()); return [x + lean * y + Math.cos(a) * k, h * y * (j ? 0.9 + 0.17 * q() : 1), z + Math.sin(a) * k * 0.86]; }));
+}
+const ROCK_N = 8;
+function rockFaces(H, col, o) {
+  const F = [];
+  for (let j = 0; j < 3; j++) for (let i = 0; i < ROCK_N; i++) { const a = H[j], b = H[j + 1], k = (i + 1) % ROCK_N;
+    F.push({ p: [a[i], a[k], b[i]], o, col }, { p: [a[k], b[k], b[i]], o, col }); }
+  const top = H[3], m = [0, 1, 2].map(i => top.reduce((s, p) => s + p[i], 0) / ROCK_N + (i === 1 ? 3 : 0));
+  top.forEach((p, i) => F.push({ p: [p, top[(i + 1) % ROCK_N], m], o, col }));
+  return F;
+}
+function drawRock(c, cam, ground) {
+  const H = rockHull(0, 0, 56, 80, 23), o = [0, 34, 0], col = [146, 112, 146];
+  const chip = (x, z, r, h, seed) => propFaces(c, cam, rockFaces(rockHull(x, z, r, h, seed), col, [x, h * 0.4, z]));
+  if (ground) {
+    propPatch(c, cam, 0, -4, 86, 92, 'rgba(255,90,20,0.25)'); propPatch(c, cam, 0, -4, 74, 76, 'rgba(255,130,40,0.4)');
+    propPatch(c, cam, 0, 0, 66, 64, 'rgba(18,4,14,0.94)');
+    chip(-72, 20, 12, 14, 5); chip(70, 32, 14, 16, 9);
+  }
+  propFaces(c, cam, rockFaces(H, col, o));
+  // one crack zigzags down the front from plane to plane, with a branch either side
+  const to = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t), C = [
+    [to(H[3][4], H[2][5], 0.1), H[2][5], H[1][5], to(H[1][5], H[0][6], 0.85)],
+    [H[2][5], to(H[2][5], H[2][6], 0.6), to(H[2][6], H[1][6], 0.35)], [H[1][5], to(H[1][5], H[1][4], 0.55), to(H[1][4], H[2][3], 0.3)]];
+  c.lineCap = 'round';
+  c.save(); c.shadowColor = '#ff5a1a'; c.shadowBlur = 8; C.forEach((L, i) => propLine(c, cam, L, '#ff5216', i ? 5 : 7)); c.restore();
+  C.forEach((L, i) => propLine(c, cam, L, '#ffdc60', i ? 2 : 3.4));
+  if (ground) {
+    // chips and embers in front of it
+    chip(-46, -60, 11, 12, 12); chip(40, -64, 8, 9, 31);
+    [[-74, -30], [62, -44], [-14, -76], [80, 0]].forEach(([x, z]) => propPatch(c, cam, x, z, 4, 9, '#ffb03c'));
+  }
+}
+// A fallen tree across a side lane and the middle, lying a little askew with its roots nearer: the torn
+// roots fan out at the road's edge, then a tapering trunk in bands of light, broken limbs with pale ends,
+// and what is left of its crown at the far end. Drawn for the left; the right is its mirror.
+function drawTree(c, cam) {
+  const r = rng(41), N = 10, X0 = -150, X1 = 160, spine = t => [X0 + (X1 - X0) * t, 31 - 12 * t + Math.sin(t * 5) * 2.5, -16 + 40 * t], rad = t => 29 - 13 * t;
+  const cyl = (A, B, ra, rb, n, col, cap) => {   // a tapered limb from A to B
+    const ax = sub(B, A), m = Math.hypot(...ax), u = cross(ax, Math.abs(ax[1]) > 0.8 * m ? [1, 0, 0] : [0, 1, 0]), um = Math.hypot(...u), U = u.map(v => v / um), V = cross(ax, U).map(v => v / m);
+    const ring = (C, q) => Array.from({ length: n }, (_, i) => { const a = i / n * 6.2832; return C.map((v, k) => v + (U[k] * Math.cos(a) + V[k] * Math.sin(a)) * q); });
+    const P = ring(A, ra), Q = ring(B, rb), o = A.map((v, k) => (v + B[k]) / 2), F = [];
+    for (let i = 0; i < n; i++) { const k = (i + 1) % n; F.push({ p: [P[i], P[k], Q[k], Q[i]], o, col }); }
+    if (cap) F.push({ p: Q, o, flat: cap, ofs: 2 });
+    return F; };
+  const BARK = [176, 110, 74];
+  poly(c, [cam.P(X0 - 20, 0, -44), cam.P(X1 + 40, 0, -8), cam.P(X1 + 46, 0, 62), cam.P(X0 - 26, 0, 26)], 'rgba(0,0,0,0.55)');
+  // the roots: a clod of earth on the end of the trunk with roots splaying out of it, away from the trunk
+  const rc = spine(0), clod = rockFaces([[-16, 40], [2, 47], [20, 30], [26, 16]].map(([x, q], j) => Array.from({ length: ROCK_N }, (_, i) => {
+    const a = (i + 0.5 * j) / ROCK_N * 6.2832, k = q * (0.86 + 0.26 * r()); return [rc[0] - x, Math.max(0, rc[1] + 5 + Math.sin(a) * k), rc[2] + Math.cos(a) * k]; })), [118, 74, 74], [rc[0] - 4, rc[1], rc[2]]);
+  const root = (a, l, w, cols) => { const at = (q, x, b) => [rc[0] - x, Math.max(2, rc[1] + 5 + Math.sin(b) * q), rc[2] + Math.cos(b) * q], b = a + (r() - 0.5) * 0.7, x = 18 + r() * 26;
+    const L = [at(22, 6, a), at(l * 0.62, 10 + x * 0.35, a), at(l, x, b), at(l * 1.08, x + 13, b + 0.12)];
+    [[0, 2, w], [1, 3, w * 0.62], [2, 4, w * 0.36]].forEach(([i, j, q], k) => propLine(c, cam, L.slice(i, j), cols[k ? 1 : 0], q)); };
+  c.lineCap = 'round';
+  for (let k = 0; k < 11; k++) root(k / 11 * 6.2832 + r() * 0.3, 56 + r() * 22, 12, k % 2 ? ['#4a2a30', '#5e3634'] : ['#74463a', '#8c5a42']);
+  propFaces(c, cam, clod);
+  for (let k = 0; k < 7; k++) root(3.6 + k * 0.42 + r() * 0.2, 46 + r() * 22, 9, k % 2 ? ['#b87a54', '#d69c6c'] : ['#8a5442', '#a86c4c']);
+  // the limbs that stick up behind, the trunk, then the limb broken off in front
+  const limb = (t, d, l, a, b) => { const A = spine(t); return cyl(A, A.map((v, k) => v + d[k] * l), a, b, 6, BARK, '#ffd9a4'); };
+  propFaces(c, cam, limb(0.36, [0.3, 0.9, 0.32], 74, 10, 6)); propFaces(c, cam, limb(0.62, [-0.25, 0.86, 0.45], 56, 8, 5));
+  const F = [], M = 7; for (let k = 0; k < M; k++) F.push(...cyl(spine(k / M), spine((k + 1) / M), rad(k / M), rad((k + 1) / M), N, BARK));
+  propFaces(c, cam, F);
+  // bark: short dark dashes along it and pale ones on the lit side
+  for (let k = 0; k < 46; k++) { const t = 0.04 + r() * 0.88, a = -0.5 + r() * 2.3, q = rad(t) * 1.01, on = u => { const s = spine(u); return [s[0], s[1] + Math.sin(a) * q, s[2] - Math.cos(a) * q]; };
+    propLine(c, cam, [on(t), on(Math.min(0.99, t + 0.025 + r() * 0.05))], a > 1 && k % 3 ? '#ffe0b0' : a > 0.35 ? '#7c4636' : '#40202c', 2.6); }
+  propFaces(c, cam, limb(0.48, [0.35, 0.42, -0.84], 34, 10, 7));
+  // twigs, then the crown: clumps of leaves, far to near, each a dark mass with leaves dabbed over it,
+  // paler toward the top left where the light falls
+  [[0.86, 30, 52, -20], [0.92, 52, 30, 10], [0.8, 14, 60, 26]].forEach(([t, x, y, z]) => { const A = spine(t); propLine(c, cam, [A, [A[0] + x, A[1] + y, A[2] + z]], '#8a5442', 5); });
+  const L = Array.from({ length: 15 }, (_, k) => [X1 - 26 + r() * 74, 10 + r() * 58 * (1 - k % 3 * 0.2), -30 + r() * 90, 18 + r() * 10]).sort((a, b) => b[2] - a[2]);
+  const leaf = (x, y, a, q, col) => { const u = Math.cos(a) * q, v = Math.sin(a) * q; poly(c, [[x - u, y - v], [x - v * 0.5, y + u * 0.5], [x + u, y + v], [x + v * 0.5, y - u * 0.5]], col); };
+  L.forEach(([x, y, z, q]) => { const [sx, sy] = cam.P(x, Math.max(y, q * 0.8), z);
+    for (let k = 0; k < 16; k++) { const a = k / 16 * 6.2832 + r() * 0.3; leaf(sx + Math.cos(a) * q * 0.72, sy + Math.sin(a) * q * 0.66, a + (r() - 0.5), q * 0.5, k % 3 ? '#0d3a3c' : '#124a44'); }
+    c.fillStyle = '#0d3a3c'; c.beginPath(); c.arc(sx, sy, q * 0.76, 0, 6.2832); c.fill();
+    for (let k = 0; k < 17; k++) { const a = r() * 6.2832, d = Math.sqrt(r()) * q * 0.95, dx = Math.cos(a) * d, dy = Math.sin(a) * d * 0.9, lit = (-dy - dx * 0.5) / q + (r() - 0.5) * 0.5;
+      leaf(sx + dx, sy + dy, a + (r() - 0.5) * 1.6, 5 + r() * 3, lit > 0.72 ? '#c6ffce' : lit > 0.36 ? '#5ad696' : lit > -0.05 ? '#28966c' : '#17644f'); } });
+  // leaves blown loose on the road
+  [[120, -52], [150, -70], [196, -40], [84, -44]].forEach(([x, z], k) => propPatch(c, cam, x, z, 6, 11, k % 2 ? '#2f9a6c' : '#1c7a5c'));
+}
+// An equalizer tower for the beat rows: a black cabinet with neon along its edges and three columns of
+// lamps, orange up through yellow to pink (all warm: aqua and green would pass for a tape far off). lev is how high they are lit, 0 to 2, and place() steps it on
+// the beat.
+function drawEq(c, cam, lev) {
+  const W = 38, H = 114, Z = 88, o = [0, H / 2, Z / 2], box = (x, y0, y1, z0, z1, col) => [
+    { p: [[-x, y0, z0], [x, y0, z0], [x, y1, z0], [-x, y1, z0]], o, col }, { p: [[-x, y1, z0], [x, y1, z0], [x, y1, z1], [-x, y1, z1]], o, col },
+    { p: [[-x, y0, z0], [-x, y1, z0], [-x, y1, z1], [-x, y0, z1]], o, col }, { p: [[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]], o, col }];
+  poly(c, [cam.P(-W - 8, 0, -14), cam.P(W + 8, 0, -14), cam.P(W + 6, 0, Z + 4), cam.P(-W - 6, 0, Z + 4)], 'rgba(0,0,0,0.55)');
+  propFaces(c, cam, box(W, 0, H, 0, Z, [58, 40, 104]));
+  // speaker grilles down whichever side shows, and a vent on top
+  const side = cam.eye[0] > W ? 1 : cam.eye[0] < -W ? -1 : 0;
+  if (side) for (let y = 14; y < H - 8; y += 12) poly(c, [[y, 8], [y, Z - 8], [y + 6, Z - 8], [y + 6, 8]].map(([a, z]) => cam.P(side * W, a, z)), '#120822');
+  for (let z = 12; z < Z - 8; z += 14) poly(c, [[-W + 10, z], [W - 10, z], [W - 10, z + 6], [-W + 10, z + 6]].map(([x, a]) => cam.P(x, H, a)), '#1c1038');
+  poly(c, [[-W + 5, 7], [W - 5, 7], [W - 5, H - 5], [-W + 5, H - 5]].map(([x, y]) => cam.P(x, y, 0)), '#0c0618');
+  const lit = [[5, 6, 4], [7, 6, 5], [8, 7, 8]][lev];
+  for (let x = 0; x < 3; x++) for (let y = 0; y < 8; y++) {
+    const on = y < lit[x], col = y > 5 ? '#ff2a8a' : y > 3 ? '#ffd23c' : '#ff7d12', x0 = -30 + x * 21, y0 = 10 + y * 12;
+    const cell = (a, b, f) => poly(c, [cam.P(x0, y0 + a, 0), cam.P(x0 + 18, y0 + a, 0), cam.P(x0 + 18, y0 + b, 0), cam.P(x0, y0 + b, 0)], f);
+    cell(0, 9, on ? col : shade(col, 0.22)); if (on) cell(6, 9, shade(col, 1.6));
+  }
+  // the neon: thin and dim along the far edges, bright round the front, hottest along its top
+  const far = [[[-W, H, 0], [-W, H, Z], [W, H, Z], [W, H, 0]]], front = [[-W, 0, 0], [-W, H, 0], [W, H, 0], [W, 0, 0], [-W, 0, 0]]; if (side) far.push([[side * W, H, Z], [side * W, 0, Z], [side * W, 0, 0]]);
+  c.lineCap = 'round'; far.forEach(L => propLine(c, cam, L, '#a01868', 2.6));
+  c.save(); c.shadowColor = '#ff2a7a'; c.shadowBlur = 9; propLine(c, cam, front, '#ff2a7a', 4); c.restore();
+  propLine(c, cam, front.slice(1, 3), '#ffd8ec', 2.6);
+}
+// the jobs that draw a kind's frames, one a texture (see frameJobs)
+function propJobs(scene, kind) {
+  const K = PROP_KEYS[kind], { w, h, b } = PROPS[kind], J = [], cam = (X, Z) => propCam(kind, b, X, Z);
+  const mk = (key, draw) => J.push(() => tex(scene, key, w, h, c => { c.save(); draw(c); c.restore(); }, true));
+  const views = (keys, draw) => keys.forEach((row, d) => row.forEach((key, v) => { if (d < 2 || v === 1) mk(key, c => draw(c, cam(LANES[v], PROP_Z[d]))); }));
+  if (kind === 'weed') K.roll.forEach((key, i) => mk(key, c => drawWeed(c, i * TURN.weed / 57.2958)));
+  if (kind === 'ball') K.roll.forEach((key, i) => mk(key, c => drawBall(c, i * TURN.ball / 57.2958)));
+  if (kind === 'tire') {
+    K.roll.forEach((key, i) => mk(key, c => propFaces(c, cam(0, 12), tireFaces(i * TURN.tire / 57.2958, 0))));
+    K.fall.forEach((row, i) => row.forEach((key, v) => mk(key, c => propFaces(c, cam(LANES[v], TOPPLE[i][1]), tireFaces(0, TOPPLE[i][2])))));
+  }
+  if (kind === 'rock') { mk(K.air, c => drawRock(c, cam(0, 20), false)); views(K.rest, (c, m) => drawRock(c, m, true)); }
+  if (kind === 'tree') K.rest.forEach((key, d) => mk(key, c => drawTree(c, cam((LANES[0] + LANES[1]) / 2, PROP_Z[d]))));
+  if (kind === 'eq') K.rest.forEach((rows, n) => views(rows, (c, m) => drawEq(c, m, n)));
+  return J;
+}
+
+/* ---------- the tapes ----------
+   A tape is the one thing on the road worth driving into, so nothing else there looks like it. It is
+   solid aqua, the colour of the shield it repairs, where hazards keep to orange, amber and red; it
+   hangs in the air; and it spins, half a turn every two beats, coming round to face the car on the beat
+   (update). A cassette looks the same from the back, so half a turn is the whole of its frames. The gold
+   tape (an easter egg, rare) is the same cassette in a gold shell. */
+const TAPE_KEYS = ['tape', 'tapeG'].map(k => [k, k + '1', k + '2', k + '3', k + '4', k + '5']);
+const SPIN = [0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5];   // the frame for each twelfth of two beats
+const TAPE_COL = [
+  { halo: '#00f0ff', face: '#18ecd8', top: '#c8fff4', side: '#10b0b0', low: '#0fb8b4', label: ['#d8fff6', '#d8fff6', '#ff2a8a'] },
+  { halo: '#ffd23c', face: '#ffd23c', top: '#fff6c0', side: '#cc8414', low: '#e09a10', label: ['#ff2a8a', '#b967ff', '#00e5ff'] }];
+function drawTape(c, turn, K) {
+  const W = 44, H = 56, Z = 9, up = 22, cs = Math.cos(turn), sn = Math.sin(turn), o = [0, up + H / 2, 0];
+  const cam = propCam('tape', TAPE, 0, 5), at = (x, y, z) => [x * cs + z * sn, up + y, z * cs - x * sn];
+  const out = [[-W, 6], [-W + 6, 0], [W - 6, 0], [W, 6], [W, H - 6], [W - 6, H], [-W + 6, H], [-W, H - 6]], ring = z => out.map(([x, y]) => at(x, y, z));
+  const F = ring(-Z), B = ring(Z);
+  c.save(); c.shadowColor = K.halo; c.shadowBlur = 16; poly(c, F.map(q => cam.P(...q)), K.side); c.restore();
+  propFaces(c, cam, [{ p: F, o, flat: K.face }, { p: B, o, flat: K.face }, ...out.map((_, i) => { const j = (i + 1) % 8; return { p: [F[i], F[j], B[j], B[i]], o, flat: i === 5 ? K.top : K.side }; })]);
+  if (Math.abs(cs) < 0.1) return;
+  // the face toward the car: a lit top edge, a darker foot, the label with its window and reels, and the
+  // head opening
+  const z = cs > 0 ? -Z : Z, q = (x0, y0, x1, y1, col, dx = 0) => poly(c, [[x0, y0], [x1, y0], [x1 - dx, y1], [x0 + dx, y1]].map(([x, y]) => cam.P(...at(x, y, z))), col);
+  q(-W + 6, 0, W - 6, 6, K.low); q(-W + 5, H - 4, W - 5, H, K.top);
+  K.label.forEach((col, k) => q(-W + 9, H - 18 - k * 9, W - 9, H - 9 - k * 9, col));
+  q(-26, H - 32, 26, H - 14, '#120a28');
+  [-13, 13].forEach(x => { [[6, '#ffffff'], [2.4, '#120a28']].forEach(([r, col]) => poly(c, Array.from({ length: 12 }, (_, i) => cam.P(...at(x + Math.cos(i * 0.5236) * r, H - 23 + Math.sin(i * 0.5236) * r, z))), col)); });
+  q(-27, 0, 27, 12, K.side, 6);
+}
+
+/* ---------- frames made when a level needs them ----------
+   The trucks and the obstacles above take 15 to 130 ms a kind to draw in desktop Chrome, several times
+   that on a phone, so a kind is drawn once a level needs it and not at boot. frameJobs holds what is left
+   to draw, one job a texture: the title, the garage and the results screen do one now and then for the
+   level to come (update), and makeFrames finishes off a kind that is needed now. */
+const JOBS = {};
+function frameJobs(scene, kind) { return JOBS[kind] || (JOBS[kind] = kind === 'truck' ? truckJobs(scene) : CARS.some(c => c.id === kind) ? carJobs(scene, CARS.find(c => c.id === kind)) : propJobs(scene, kind)); }
+function makeFrames(scene, kind) { const J = frameJobs(scene, kind); while (J.length) J.shift()(); }
+// Free the frames of every car but id: the garage draws each car you stop on, 1.2 MB apiece.
+function dropCars(scene, id) {
+  CARS.forEach(c => { if (c.id === id || !JOBS[c.id]) return; delete JOBS[c.id];
+    YAW.forEach((y, k) => Object.keys(VIEW).forEach(v => { const key = 'p' + c.id + k + v; if (scene.textures.exists(key)) scene.textures.remove(key); })); });
+}
+// the kinds level n (from 0) needs
+function levelKinds(n) {
+  const own = LEVELS[n % LEVELS.length].own;
+  return [n >= TRUCK_FROM && 'truck', n >= BEAT_FROM && 'eq', own && n >= OWN[own].from && own].filter(Boolean);
+}
+// the frame for something at the depth and in the lane it is now
+function propKey(o, pulse) {
+  const K = PROP_KEYS[o.prop], d = o.z < PROP_NEAR[0] ? 0 : o.z < PROP_NEAR[1] ? 1 : 2, v = d === 2 ? 1 : o.X < -50 ? 0 : o.X > 50 ? 2 : 1;
+  if (o.prop === 'tree') return K.rest[d];
+  if (o.prop === 'eq') return K.rest[pulse > 0.6 ? 2 : pulse > 0.25 ? 1 : 0][d][v];
+  if (o.prop === 'rock') return o.fall ? K.air : K.rest[d][v];
+  if (K.fall && o.z < TOPPLE[0][0]) { let i = TOPPLE.length - 1; while (o.z >= TOPPLE[i][0]) i--; return K.fall[i][o.X < -50 ? 0 : o.X > 50 ? 2 : 1]; }
+  return K.roll[o.turn];
+}
 function makeArt(scene) {
   themeArt(scene, 0);
 
-  Object.entries(TRAFFIC).forEach(([name, spec]) => { const m = buildCar(spec);
-    Object.entries(VIEW).forEach(([v, cx]) => tex(scene, 't_' + name + v, 340, 180, (c, w, h) => { LAMPS['t_' + name + v] = renderCar(c, w, h, spec, m, 0, cx * 1.3).lamps; }, true)); });
+  trafficArt(scene);
   // every playable car side on, nose to the right, for the garage
   CARS.forEach(car => tex(scene, 'side_' + car.id, SIDE.w, SIDE.h, (c, w, h) => drawSide(c, w, h, car.spec)));
   // shooting star, chrome logo, CRT scanlines and vignette
@@ -4416,54 +4894,32 @@ function makeArt(scene) {
     c.fillStyle = 'rgba(255,250,235,0.85)'; c.fillRect(w * 0.6, 34, 3, 6); c.fillRect(w * 0.62, 57, 3, 5);
     c.restore();
   }, true);
-  // Type III barricade (MUTCD 6F.68): three rails of orange and white stripes sloping at 45
-  // degrees, on two legs with feet, and a flashing amber lamp on each end of the top rail. Each rail
-  // shows a lit top edge and a shadow under it. 'barrier' has the lamps lit, 'barrierO' dark; place()
-  // flashes them.
+  // A barricade: two rails of hot orange slashed with black, on legs with feet, and a flashing amber
+  // lamp on each end of the top rail. It carries no white and the road shows between its rails, so far
+  // off it stays an orange thing with gaps in it and is never taken for a tape, which is solid and aqua.
+  // Each rail has a lit top edge and a shadow under it. 'barrier' has the lamps lit, 'barrierO' dark;
+  // place() flashes them.
   [['barrier', true], ['barrierO', false]].forEach(([key, lit]) => tex(scene, key, 168, 112, (c, w, h) => {
     c.fillStyle = 'rgba(0,0,0,0.5)'; c.beginPath(); c.ellipse(w / 2, h - 5, 76, 7, 0, 0, Math.PI * 2); c.fill();
-    [30, w - 30].forEach(x => { c.fillStyle = '#2a2238'; c.fillRect(x - 5, 26, 10, h - 34); c.fillStyle = '#5a5070'; c.fillRect(x + 1, 26, 3, h - 34);
-      c.fillStyle = '#1c1628'; c.fillRect(x - 16, h - 12, 32, 6); c.fillStyle = '#4a4260'; c.fillRect(x - 16, h - 12, 32, 2); });
-    [[30, 18], [56, 16], [80, 16]].forEach(([y, rh]) => {
-      c.save(); rr(c, 6, y, w - 12, rh, 2); c.clip(); c.fillStyle = '#f4f0ff'; c.fillRect(0, 0, w, h);
-      c.fillStyle = '#ff6a10'; for (let x = -40; x < w; x += 28) { c.beginPath(); c.moveTo(x, y + rh); c.lineTo(x + 14, y + rh); c.lineTo(x + 14 + rh, y); c.lineTo(x + rh, y); c.closePath(); c.fill(); }
-      const g = c.createLinearGradient(0, y, 0, y + rh); g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(0.25, 'rgba(255,255,255,0)'); g.addColorStop(1, 'rgba(40,10,60,0.35)');
+    [30, w - 30].forEach(x => { c.fillStyle = '#2a2238'; c.fillRect(x - 5, 22, 10, h - 30); c.fillStyle = '#6a5f84'; c.fillRect(x + 1, 22, 3, h - 30);
+      c.fillStyle = '#1c1628'; c.fillRect(x - 18, h - 12, 36, 6); c.fillStyle = '#5a5070'; c.fillRect(x - 18, h - 12, 36, 2); });
+    [[26, 28], [67, 24]].forEach(([y, rh]) => {
+      c.save(); rr(c, 6, y, w - 12, rh, 2); c.clip(); c.fillStyle = '#ff7d12'; c.fillRect(0, 0, w, h);
+      c.fillStyle = '#1a0a18'; for (let x = -33; x < w; x += 44) { c.beginPath(); c.moveTo(x, y + rh); c.lineTo(x + 13, y + rh); c.lineTo(x + 13 + rh, y); c.lineTo(x + rh, y); c.closePath(); c.fill(); }
+      const g = c.createLinearGradient(0, y, 0, y + rh); g.addColorStop(0, 'rgba(255,226,130,0.9)'); g.addColorStop(0.3, 'rgba(255,190,90,0)'); g.addColorStop(0.7, 'rgba(120,0,40,0)'); g.addColorStop(1, 'rgba(120,0,40,0.4)');
       c.fillStyle = g; c.fillRect(0, y, w, rh); c.restore();
-      c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(8, y + rh, w - 16, 3);
     });
     [30, w - 30].forEach(x => {
       c.fillStyle = '#1a1424'; c.fillRect(x - 6, 14, 12, 14);
       c.save(); if (lit) { c.shadowColor = '#ffb400'; c.shadowBlur = 18; } c.fillStyle = lit ? '#ffb400' : '#6a4208';
-      c.beginPath(); c.arc(x, 13, 8, 0, Math.PI * 2); c.fill(); c.restore();
-      c.fillStyle = lit ? '#fff2b8' : '#a07020'; c.beginPath(); c.arc(x - 2, 11, 3, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(x, 13, 9, 0, Math.PI * 2); c.fill(); c.restore();
+      c.fillStyle = lit ? '#fff2b8' : '#a07020'; c.beginPath(); c.arc(x - 2, 11, 3.4, 0, Math.PI * 2); c.fill();
     });
   }, true));
   // arrow board frames: lit and dark for each direction, flashed by the scene
   [['R', 1], ['L', -1]].forEach(([d, dir]) => { tex(scene, 'arrow' + d, 150, 120, (c, w, h) => drawBoard(c, w, h, dir, true), true);
     tex(scene, 'arrow' + d + 'o', 150, 120, (c, w, h) => drawBoard(c, w, h, dir, false), true); });
-  // The tape is the one thing on the road worth driving into, so it has to read on every theme.
-  // A see-through outline would shrink far off to a thin frame matching the grid and lane dashes of
-  // half the themes, so it is solid: a white shell (every road is dark),
-  // an 80s sunset-stripe label, a dark window with the reels, and a warm halo. Light, saturated and
-  // dark together, inside the dark outline, so it stands off any background.
-  // The gold tape (an easter egg, rare) is the same cassette in a gold shell with a cool label.
-  [['tape', '#fff1b8', '#ffffff', '#cfc8ec', ['#ff2a8a', '#ff7a2a', '#ffd23c']],
-   ['tapeG', '#ffd23c', '#fff6c0', '#e09a10', ['#ff2a8a', '#b967ff', '#00e5ff']]].forEach(([key, halo, top, bot, label]) => tex(scene, key, 108, 76, (c, w, h) => {
-    const x = 10, y = 10, cw = w - 20, ch = h - 20;
-    c.save(); c.shadowColor = halo; c.shadowBlur = 16; rr(c, x, y, cw, ch, 8); c.fillStyle = top; c.fill(); c.restore();
-    const g = c.createLinearGradient(0, y, 0, y + ch); g.addColorStop(0, top); g.addColorStop(1, bot);
-    rr(c, x, y, cw, ch, 8); c.fillStyle = g; c.fill();
-    // the label: three stripes with the window cut through the middle
-    c.save(); rr(c, x + 7, y + 6, cw - 14, 30, 3); c.clip();
-    label.forEach((col, k) => { c.fillStyle = col; c.fillRect(x + 7, y + 6 + [0, 11, 21][k], cw - 14, 11); });
-    c.restore();
-    rr(c, w / 2 - 24, y + 14, 48, 15, 4); c.fillStyle = '#1a1030'; c.fill();
-    [w / 2 - 13, w / 2 + 13].forEach(cx => { c.beginPath(); c.arc(cx, y + 21.5, 5.5, 0, Math.PI * 2); c.fillStyle = '#ffffff'; c.fill();
-      c.beginPath(); c.arc(cx, y + 21.5, 2.2, 0, Math.PI * 2); c.fillStyle = '#1a1030'; c.fill(); });
-    // the head opening along the bottom edge
-    poly(c, [[w / 2 - 28, y + ch], [w / 2 - 21, y + ch - 13], [w / 2 + 21, y + ch - 13], [w / 2 + 28, y + ch]], mix(bot, '#5a4a8a', 0.4));
-    [w / 2 - 12, w / 2 + 12].forEach(cx => { c.fillStyle = '#2a2040'; c.fillRect(cx - 3, y + ch - 9, 6, 6); });
-  }, true));
+  TAPE_KEYS.forEach((keys, g) => keys.forEach((key, i) => tex(scene, key, 108, 84, c => { c.save(); drawTape(c, i * Math.PI / keys.length, TAPE_COL[g]); c.restore(); }, true)));
   tex(scene, 'gate', 760, 800, drawGate);
   tex(scene, 'star', 84, 84, (c, w, h) => drawStar(c, w, h, true));
   tex(scene, 'starO', 84, 84, (c, w, h) => drawStar(c, w, h, false));
@@ -4480,7 +4936,9 @@ function makeArt(scene) {
 const SECRETS = { code: 'UUDDLRLR', gold: 1 / 80, goldFrom: 2, honks: 5, chance: 0.1 };
 // a line about each car for the garage: what it looks like, since the cars differ in looks only
 const CAR_LINE = { nightshade: 'VIOLET WITH SIDE STRAKES', afterburn: 'PINK PAINT, BIG WING', voltage: 'SHORT, TALL AND GREEN',
-  sunburst: 'ORANGE, THE LONGEST HOOD', glacier: 'ICE BLUE, WHITE NEON', obsidian: 'BLACK, MAGENTA AND GOLD', stainless: 'BRUSHED STEEL, GULL DOORS' };
+  sunburst: 'ORANGE, THE LONGEST HOOD', glacier: 'ICE BLUE, WHITE NEON', obsidian: 'BLACK, MAGENTA AND GOLD', stainless: 'BRUSHED STEEL, GULL DOORS',
+  hairpin: 'RALLY HATCH, ROOF SCOOP', widowmaker: 'RED, WIDE HIPS, WHALE TAIL', outlaw: 'YELLOW, STRIPES AND T-TOPS', encore: 'SUNSET PAINT, TALL WING' };
+const CHIP_X = [-3, -2, -1, 0, 1, 2, 3].map(k => CX + k * 70);   // the garage's row of car chips
 // Missions: three at a time, taken in this order, each counted across runs from
 // when it came up. Every three done is a new rank. After the list they come round again with every goal
 // multiplied by the times round (the secret track only once). A 'max' kind keeps its best single value
@@ -4529,14 +4987,19 @@ class Drive extends Phaser.Scene {
     this.nextOut = [0.4, 1];   // the wide view's outer band (updatePalms)
     this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.carX = 0; this.lane = 1; this.objs = []; this.palms = []; this.spare = [];
+    this.slicks = [];   // puddles on the road, drawn with it (drawSlick): { li, z, seed, ice, a, hit, out }
+    this.runs = []; this.runK = 0; this.runLi = 1;   // beat rows to come: the bar each run starts on, the next row of the first, its open lane
+    this.todo = []; this.todoN = 0;   // the kinds of frame the level to come needs (levelKinds)
+    this.spareOl = [];  // hazards' outline copies waiting to be used again (addObj)
+    this.own = null;    // the theme's own hazard, once the level is far enough on (songDealt)
     this.keep = [];   // lanes a roadworks closure keeps clear of hazards: { li, a, b } in this.dist (see spawnWorks)
-    this.v = 4.5; this.gate = null; this.waitUntil = 0; this.newLevel();
+    this.v = 4.5; this.gate = null; this.waitUntil = 0; this.hard = false; this.forkOn = false; this.newLevel();
     // the level's song (songDealt): its index and tempo, and its clock, null until its intro starts
-    this.len = LEVEL_LEN; this.song = 0; this.songBpm = 120; this.songT = null; this.songWait = 0; this.upcoming = null;
+    this.len = LEVEL_LEN; this.song = 0; this.songBpm = 120; this.songT = null; this.songWait = 0; this.upcoming = null; this.spin = 0;
     this.songBars = 32; this.songMap = [{ id: 'V', start: 0, bars: 32 }]; this.rest = { start: 20, bars: 4 };
     this.trail = { left: 0, runs: 0, li: 1 }; this.calm = false; this.ante = null; this.freeze = 0;
     // each level's goals (GOAL_FINISH and so on), and its stars, the goals counted. Saves from before
-    // the goals held only a count: 3 is every goal and 1 the finish, and 2 is taken as the finish and
+    // the goals held only a count: 3 is the first three goals and 1 the finish, and 2 is taken as the finish and
     // the tapes, which keeps every count and so every unlock
     // A save made with a 25-level lap keeps goals and bests under lap * 25 + i, so lap 2 and later move
     // to lap * 50 + i (a lap 2 clear stays one, behind levels 26 to 50), and the endings seen are
@@ -4569,7 +5032,7 @@ class Drive extends Phaser.Scene {
     if (!this.levelOpen(this.lvlSel)) this.lvlSel = 0;
     this.carSel = Math.max(0, CARS.findIndex(c => c.id === store.get('nh_car', 'nightshade')));
     if (this.totalStars() < CARS[this.carSel].stars) this.carSel = 0;
-    carFrames(this, CARS[this.carSel]); this.carKey = 'p' + CARS[this.carSel].id;
+    makeFrames(this, CARS[this.carSel].id); this.carKey = 'p' + CARS[this.carSel].id;
 
     this.sky = this.add.image(CX, HY + 40, 'sky0').setOrigin(0.5, 1).setDepth(0);   // it goes on up past the box (ART.top)
     this.orb = this.add.image(CX, HY - 40, 'orb0').setDepth(1);
@@ -4638,16 +5101,15 @@ class Drive extends Phaser.Scene {
   // The title's and garage's rows that move toward the safe area's top (a < 0) or bottom (a > 0) on a
   // tall screen, by that share of the room there. The garage's top bar and bottom row go to the edges,
   // where a thumb rests, and its frames half way down, so the room splits evenly; the garage's swipe
-  // and horn zones and its chips (refreshGarage) follow them by gMid. On the title the music and CRT go
-  // to the bottom and the logo half way up; the panel, DRIVE and the plates beside the car stay, since
-  // the car does.
+  // and horn zones and its chips (refreshGarage) follow them by gMid. On the title DRIVE goes to the
+  // bottom and the logo half way up; the panel and the plates beside the car stay, since the car does.
   pinMenus() {
     const G = this.gar, T = this.ttl, P = this.pins = [];
     const add = (a, ...os) => os.flat().forEach(o => { o.by = o.y; P.push([o, a]); });
-    const top = [G.backP, G.backT, G.title, G.misP, G.starI, G.total, G.misT].flat(), bot = [G.musP, G.crtP, G.ig, G.driveP, G.drive].flat();
+    const top = [G.backP, G.backT, G.title, G.misP, G.starI, G.total, G.misT].flat(), bot = [G.musP, G.crtP, G.ig, G.driveP, G.drive, G.hardP, G.hardT].flat();
     add(-1, top); add(1, bot);
     add(0.5, Object.values(G).flat().filter(o => !top.includes(o) && !bot.includes(o) && !G.chips.includes(o)), this.misUI.all);
-    add(1, T.musP, T.crtP, T.ig);
+    add(1, T.driveP, T.driveT, T.driveS);
   }
   // Android's Back (NHNative): what Esc does on each screen, and on the title the app goes to the
   // background, as Back leaves any app
@@ -4665,7 +5127,7 @@ class Drive extends Phaser.Scene {
   levelOpen(i) { return i === 0 || (this.starsWon[i - 1] || 0) > 0; }
   lapsOpen() { let L = 1; while (this.levelOpen(L * LAP)) L++; return L; }
   totalStars() { let n = 0; for (const k in this.starsWon) n += this.starsWon[k] || 0; return n; }
-  starText() { return this.totalStars() + ' OF ' + this.lapsOpen() * LAP * 3; }
+  starText() { return this.totalStars() + ' OF ' + this.lapsOpen() * LAP * GOALS; }
 
   /* ---------- HUD and overlays ---------- */
   txt(x, y, s, size, color, shadow) {
@@ -4717,9 +5179,9 @@ class Drive extends Phaser.Scene {
     this.banner = this.txt(CX, 212, '', 32, '#ffffff', '#a0007a').setOrigin(0.5).setAlpha(0).setLineSpacing(16);
     // the name of the song starting, under the banner
     this.trackT = this.txt(CX, 262, '', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 0).setAlpha(0).setLineSpacing(10);
-    // results: the three stars with their goals under them, and a way out after a wreck
-    this.starI = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 160, 238, 'starO').setDepth(2001).setVisible(false));
-    this.starL = [0, 1, 2].map(k => this.txt(CX + (k - 1) * 160, 290, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5, 0).setLineSpacing(8).setVisible(false));
+    // results: the four stars with their goals under them, and a way out after a wreck
+    this.starI = GOAL_NAMES.map((s, k) => this.add.image(CX + (k - 1.5) * 132, 238, 'starO').setDepth(2001).setVisible(false));
+    this.starL = GOAL_NAMES.map((s, k) => this.txt(CX + (k - 1.5) * 132, 290, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5, 0).setLineSpacing(8).setVisible(false));
     // the ending (showEnding): a header, the lap's levels with a pip for each goal met, and a last
     // line, rolled up the screen together
     this.endHead = this.txt(CX, 0, '', 32, '#ff71ce', '#5b0aa0').setOrigin(0.5, 0).setLineSpacing(16).setVisible(false);
@@ -4731,6 +5193,39 @@ class Drive extends Phaser.Scene {
     this.quitB = this.txt(CX, 640, 'QUIT TO GARAGE', 16, '#e6dcff', '#3a0070').setOrigin(0.5).setPadding(32, 20).setVisible(false).setInteractive({ useHandCursor: true });
     this.quitB.on('pointerdown', (p, x, y, e) => { e.stopPropagation();
       if (this.state === 'paused' || ((this.state === 'wrecked' || this.state === 'clear' || this.state === 'ending') && this.time.now >= this.waitUntil)) this.toGarage(); });
+    // after a wreck on the hard road: the same level by the scenic route
+    this.easeB = this.txt(CX, 600, 'TAKE THE SCENIC ROUTE', 16, '#9ff6ff', '#003a6a').setOrigin(0.5).setPadding(32, 14).setVisible(false);
+    this.press(this.easeB, 'wrecked', () => { if (this.time.now >= this.waitUntil) { this.hard = false; this.retry(); } });
+    this.buildFork();
+  }
+  // The fork on the results: the next level's name over two road signs, the scenic route on the left and
+  // the hard road on the right. Built around y 0 and moved into place by showFork.
+  buildFork() {
+    const F = this.fork = {}, L = (x, y, s, col, sh) => this.txt(x, y, s, 16, col, sh).setOrigin(0.5);
+    F.head = L(CX, 0, '', '#ffffff', '#3a0070');
+    F.l = this.press(this.plate(20, 24, 244, 116, 0x00a8d8, 0.92, true, 12), 'clear', () => this.takeRoad(false));
+    F.r = this.press(this.plate(276, 24, 244, 116, 0xff7a2c, 0.92, true, 12), 'clear', () => this.takeRoad(true));
+    F.lt = [L(142, 52, 'SCENIC ROUTE', '#ffffff', '#00607a'), L(142, 82, '', '#9ff6ff', '#003a6a'), L(142, 112, 'LESS TRAFFIC', '#9ff6ff', '#003a6a')];
+    F.rt = [L(398, 52, 'HARD ROAD', '#ffffff', '#8a2a00'), L(398, 82, '', '#ffd0a0', '#6a2000'), L(398, 112, 'DOUBLE POINTS', '#ffd0a0', '#6a2000')];
+    F.star = this.add.image(490, 82, 'starO').setScale(0.36).setDepth(2001);
+    // an arrow on each sign, pointing the way it goes
+    F.g = this.add.graphics().setDepth(2001);
+    F.g.fillStyle(0x00f0ff, 1).fillTriangle(38, 82, 54, 72, 54, 92).fillRect(54, 79, 12, 6);
+    F.g.fillStyle(0xff9a4a, 1).fillRect(296, 79, 12, 6).fillTriangle(324, 82, 308, 72, 308, 92);
+    F.all = [F.head, ...F.l, ...F.r, ...F.lt, ...F.rt, F.star, F.g];
+    F.all.forEach(o => { o.fy = o.y; o.setVisible(false); });
+  }
+  showFork(y) {
+    const F = this.fork, n = this.level + 1; this.forkOn = true;
+    F.head.setText(lvName(n) + '  ' + LEVELS[n % LAP].name);
+    F.lt[1].setText(Math.round(ramp(n).speed * 12) + ' MPH'); F.rt[1].setText(Math.round(ramp(n, true).speed * 12) + ' MPH');
+    F.star.setTexture((this.goals[n] || 0) & GOAL_HARD ? 'star' : 'starO');
+    F.all.forEach(o => o.setY(o.fy + y).setVisible(true));
+  }
+  // The road picked: the car pulls over to that side as the screen fades to the next level.
+  takeRoad(hard) {
+    if (this.state !== 'clear' || !this.forkOn || this.time.now < this.waitUntil) return;
+    this.nextLevel(hard); this.steer(hard ? 1 : -1);
   }
   // A frame or button made by drawPlate, once per size, colour and kind, and its glass: a rectangle
   // under the border at alpha a, so the level shows through. (x, y, w, h) is the plate's face; k is
@@ -4768,9 +5263,10 @@ class Drive extends Phaser.Scene {
     G.total = this.txt(352, 36, '', 16, '#fff27a', '#6a3a00').setOrigin(0, 0.5);
     G.misT = this.txt(352, 58, 'MISSIONS', 16, '#ffffff', '#6a3a00').setOrigin(0, 0.5);
     // the car: side on over a floor line with a faint reflection (the same image squashed upside down
-    // about that line), its name and a line about it, then the seven cars as chips
+    // about that line), its name and a line about it, then a row of
+    // seven chips that slides along the eleven cars
     G.carP = this.plate(16, 106, W - 32, 326, 0xd0308a, 0.55);
-    G.carTab = this.plate(CX - 98, 88, 196, 36, 0xff71ce, 1, false, 8);
+    G.carTab = this.plate(CX - 108, 88, 216, 36, 0xff71ce, 1, false, 8);
     G.carNum = this.txt(CX, 106, '', 16, '#ffffff', '#05010d').setOrigin(0.5);
     G.floor = this.add.graphics().setDepth(2000);
     G.floor.fillStyle(0x00f0ff, 0.12).fillRect(70, 266, W - 140, 10).fillStyle(0x00f0ff, 0.3).fillRect(70, 268, W - 140, 6).fillStyle(0x00f0ff, 1).fillRect(70, 270, W - 140, 2);
@@ -4782,11 +5278,11 @@ class Drive extends Phaser.Scene {
     CARS.forEach(c => tex(this, 'chip_' + c.id, 60, 22, x => { x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
       x.drawImage(this.textures.get('side_' + c.id).getSourceImage(), 0, 0, 60, 22); }));
     G.chipG = this.add.graphics().setDepth(2000);
-    G.chips = CARS.map((c, i) => this.add.image(CX + (i - 3) * 70, 390, 'chip_' + c.id).setDepth(2001));
-    G.chipS = CARS.map((c, i) => this.add.image(CX + (i - 3) * 70 - 14, 381, 'star').setScale(0.16).setDepth(2002));
-    G.chipN = CARS.map((c, i) => this.txt(CX + (i - 3) * 70 + 4, 382, '' + c.stars, 16, '#fff27a', '#05010d').setOrigin(0, 0.5));
-    G.chipZ = CARS.map((c, i) => P(this.add.zone(CX + (i - 3) * 70, 390, 64, 44), () => { this.carSel = i; this.refreshGarage(); }));
-    // the level, as the garage has always shown it: its name between arrows, its three stars over the
+    G.chips = CHIP_X.map(x => this.add.image(x, 390, 'chip_nightshade').setDepth(2001));
+    G.chipS = CHIP_X.map(x => this.add.image(x - 14, 381, 'star').setScale(0.16).setDepth(2002));
+    G.chipN = CHIP_X.map(x => this.txt(x + 4, 382, '', 16, '#fff27a', '#05010d').setOrigin(0, 0.5));
+    G.chipZ = CHIP_X.map((x, i) => P(this.add.zone(x, 390, 64, 44), () => { this.carSel = this.chipAt() + i; this.refreshGarage(); }));
+    // the level, as the garage has always shown it: its name between arrows, its four stars over the
     // goals that earn them and its best, with the lap under them once a second lap is open
     G.lvP = this.plate(16, 462, W - 32, 228, 0x2a8ad0, 0.75);
     G.lvTab = this.plate(CX - 138, 444, 276, 36, 0x00a8d8, 1, false, 8);
@@ -4794,8 +5290,8 @@ class Drive extends Phaser.Scene {
     G.lvlN = this.txt(CX, 510, '', 32, '#ffffff', '#a0007a').setOrigin(0.5);
     G.lvlL = btn(40, 510, '<', 32, '#ffffff', '#00607a', () => this.pickLevel(-1));
     G.lvlR = btn(W - 40, 510, '>', 32, '#ffffff', '#00607a', () => this.pickLevel(1));
-    G.stars = [0, 1, 2].map(k => this.add.image(CX + (k - 1) * 150, 556, 'starO').setScale(0.55).setDepth(2001));
-    G.goalL = [0, 1, 2].map(k => this.txt(CX + (k - 1) * 150, 594, GOAL_NAMES[k], 16, '#e6dcff', '#3a0070').setOrigin(0.5));
+    G.stars = GOAL_NAMES.map((s, k) => this.add.image(CX + (k - 1.5) * 126, 556, 'starO').setScale(0.55).setDepth(2001));
+    G.goalL = GOAL_NAMES.map((s, k) => this.txt(CX + (k - 1.5) * 126, 594, s, 16, '#e6dcff', '#3a0070').setOrigin(0.5));
     G.lvlS = this.txt(CX, 628, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5);
     G.lapT = btn(CX, 664, '', 16, '#9ff6ff', '#003a6a', () => this.pickLap(1));
     G.lapL = btn(CX - 150, 664, '<', 16, '#ffffff', '#00607a', () => this.pickLap(-1));
@@ -4808,12 +5304,14 @@ class Drive extends Phaser.Scene {
     G.trkL = btn(56, 738, '<', 16, '#ffffff', '#3a0070', () => this.pickTrack(-1));
     G.trkR = btn(W - 56, 738, '>', 16, '#ffffff', '#3a0070', () => this.pickTrack(1));
     G.secret = this.txt(CX, 780, '', 16, '#fff27a', '#6a3a00').setOrigin(0.5, 0).setAlign('center').setLineSpacing(10);
-    // the music and CRT, and DRIVE
+    // the music and CRT, and DRIVE, with the hard road beside it
     G.musP = this.plate(24, 862, 60, 60, 0x4a3a8a, 0.9, true, 12); P(G.musP[1], () => { Music.toggle(); this.refreshMute(); });
     G.crtP = this.plate(100, 862, 60, 60, 0x4a3a8a, 0.9, true, 12); P(G.crtP[1], () => this.toggleCrt());
     G.ig = this.add.graphics().setDepth(2001);
-    G.driveP = this.plate(176, 862, 334, 60, 0x00a8d8, 0.9, true, 12); P(G.driveP[1], () => this.drive());
-    G.drive = this.txt(342, 892, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    G.driveP = this.plate(176, 862, 212, 60, 0x00a8d8, 0.9, true, 12); P(G.driveP[1], () => this.drive());
+    G.drive = this.txt(282, 892, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    G.hardP = this.plate(400, 862, 116, 60, 0xff7a2c, 0.9, true, 12); P(G.hardP[1], () => this.drive(true));
+    G.hardT = this.txt(458, 892, 'HARD\nROAD', 16, '#ffd0a0', '#6a2000').setOrigin(0.5).setLineSpacing(4);
     this.tweens.add({ targets: G.drive, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 });
     // the missions panel, over the car and level: the rank and the three missions with their progress
     const U = this.misUI = { g: this.add.graphics().setDepth(2040.5) }, top = o => o.setOrigin(0.5).setDepth(2041);
@@ -4867,21 +5365,22 @@ class Drive extends Phaser.Scene {
     T.pages = [
       [L(CX, 414, 'TAP OR SWIPE TO STEER', '#00f0ff', '#003a6a'), I(80, 466, 'cone', 0.42), I(124, 472, 't_yellowC', 0.2),
         L(158, 458, 'DODGE CONES AND CARS', '#ffffff', '#3a0070', 0), L(158, 482, 'THREE HITS AND OUT', '#e6dcff', '#3a0070', 0),
-        I(96, 528, 'tape', 0.55), L(158, 518, 'GRAB TAPES', '#ffffff', '#3a0070', 0), L(158, 542, 'THEY FIX THE SHIELD', '#e6dcff', '#3a0070', 0),
+        I(96, 528, 'tape_b', 0.55), L(158, 518, 'GRAB TAPES', '#ffffff', '#3a0070', 0), L(158, 542, 'THEY FIX THE SHIELD', '#e6dcff', '#3a0070', 0),
         L(158, 578, '4 TAPES = COMBO UP', '#7dff6a', '#0a3a00', 0)],
       [L(CX, 418, 'BEST RUN', '#e6dcff', '#3a0070'), T.best, T.starI, T.stars, T.rank, T.extra],
       [...T.mis, ...T.misN]];
     T.tabs = ['HOW TO PLAY', 'YOUR RECORDS', 'MISSIONS'];
-    T.driveP = this.plate(40, 652, W - 80, 92, 0x00a8d8, 0.9, true, 12); P(T.driveP[1], () => this.drive());
-    T.driveT = this.txt(CX, 686, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
-    T.driveS = this.txt(CX, 722, '', 16, '#9ff6ff', '#003a6a').setOrigin(0.5);
+    // the car stands between two columns of plates, and DRIVE goes along the foot of the screen, as in the garage
+    T.driveP = this.plate(40, 856, W - 80, 88, 0x00a8d8, 0.9, true, 12); P(T.driveP[1], () => this.drive());
+    T.driveT = this.txt(CX, 888, 'DRIVE', 32, '#ffffff', '#00607a').setOrigin(0.5);
+    T.driveS = this.txt(CX, 922, '', 16, '#9ff6ff', '#003a6a').setOrigin(0.5);
     this.tweens.add({ targets: T.driveT, alpha: 0.55, duration: 700, yoyo: true, repeat: -1 });
     T.garP = this.plate(20, 772, 164, 64, 0xb0207a, 0.9, true, 12); P(T.garP[1], () => this.toGarage());
     T.garT = this.txt(102, 804, 'GARAGE', 16, '#ffffff', '#5b0aa0').setOrigin(0.5);
     T.misP = this.plate(W - 190, 772, 164, 64, 0xb08a00, 0.9, true, 12); P(T.misP[1], () => { this.toGarage(); this.showMissions(true); });
     T.misT = this.txt(W - 108, 804, 'MISSIONS', 16, '#ffffff', '#6a3a00').setOrigin(0.5);
-    T.musP = this.plate(24, 876, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.musP[1], () => { Music.toggle(); this.refreshMute(); });
-    T.crtP = this.plate(100, 876, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.crtP[1], () => this.toggleCrt());
+    T.musP = this.plate(72, 694, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.musP[1], () => { Music.toggle(); this.refreshMute(); });
+    T.crtP = this.plate(W - 138, 694, 60, 60, 0x4a3a8a, 0.9, true, 12); P(T.crtP[1], () => this.toggleCrt());
     T.ig = this.add.graphics().setDepth(2001);
     T.all = [...T.panel, ...T.tab, T.tabT, T.g, ...T.driveP, T.driveT, T.driveS, ...T.garP, T.garT, ...T.misP, T.misT, ...T.musP, ...T.crtP, T.ig];
     // the panel turns by itself every six seconds
@@ -4915,7 +5414,10 @@ class Drive extends Phaser.Scene {
     T.extra.setText(this.secrets.length ? 'SECRET TRACKS  ' + this.secrets.length + ' OF 3' : this.endSeen.length ? 'LAPS DONE  ' + this.endSeen.length : '');
     M.slots.forEach((s, i) => { const m = mission(s.k); T.mis[i].setText(m.text); T.misN[i].setText(Math.min(s.n, m.goal).toLocaleString() + ' OF ' + m.goal.toLocaleString()); });
     this.turnPage(0);
+    this.time.delayedCall(2500, () => { if (this.state === 'title') this.todo = levelKinds(this.lvlSel); });
   }
+  // the first car in the row of chips: the picked one sits in the middle, except near either end
+  chipAt() { return Phaser.Math.Clamp(this.carSel - 3, 0, CARS.length - CHIP_X.length); }
   pickCar(d) { this.carSel = (this.carSel + d + CARS.length) % CARS.length; this.refreshGarage(); }
   // the level arrows go round the lap shown; the lap arrows keep the level's place in its lap
   pickLevel(d) { const n = this.lvlSel; this.lvlSel = n - n % LAP + (n % LAP + d + LAP) % LAP; this.refreshGarage(); }
@@ -4928,30 +5430,36 @@ class Drive extends Phaser.Scene {
     G.carN.setText(car.name).setAlpha(open ? 1 : 0.5);
     G.carS.setText(open ? CAR_LINE[car.id] : 'UNLOCKS AT ' + car.stars + ' STARS');
     // the chips: the picked one lit, a locked one dark with the stars it needs
-    const g = G.chipG.clear();
-    CARS.forEach((c, i) => {
-      const x = CX + (i - 3) * 70, y = 390, sel = i === this.carSel, on = total >= c.stars;
+    const g = G.chipG.clear(), at = this.chipAt();
+    CHIP_X.forEach((x, i) => {
+      const c = CARS[at + i], y = 390, sel = at + i === this.carSel, on = total >= c.stars;
       g.fillStyle(0x05010d, 1).fillRect(x - 32, y - 22, 64, 44);
       g.fillStyle(sel ? 0x00f0ff : 0x3a2060, 1).fillRect(x - 30, y - 20, 60, 40);
       g.fillStyle(sel ? 0x103a4a : 0x0d0420, 1).fillRect(x - 26, y - 16, 52, 32);
+      G.chips[i].setTexture('chip_' + c.id);
       if (on) G.chips[i].clearTint().setY(y + 4 + this.gMid); else G.chips[i].setTint(0x4a3a78).setTintMode(Phaser.TintModes.FILL).setY(y + 10 + this.gMid);
-      G.chipS[i].setVisible(!on); G.chipN[i].setVisible(!on);
+      const more = this.state === 'garage' && !on;
+      G.chipS[i].setVisible(more); G.chipN[i].setText('' + c.stars).setX(x + (c.stars > 99 ? -4 : 4)).setVisible(more); G.chipS[i].setX(x - (c.stars > 99 ? 20 : 14));
     });
-    const n = this.lvlSel, i = n % LAP, lap = Math.floor(n / LAP), laps = this.lapsOpen(), lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n];
+    // a small arrow beyond either end of the row with more cars past it
+    g.fillStyle(0x00f0ff, 1);
+    if (at > 0) g.fillTriangle(20, 390, 26, 382, 26, 398);
+    if (at < CARS.length - CHIP_X.length) g.fillTriangle(W - 20, 390, W - 26, 382, W - 26, 398);
+    const n = this.lvlSel, i = n % LAP, lap = Math.floor(n / LAP), laps = this.lapsOpen(), lopen = this.levelOpen(n), st = this.starsWon[n] || 0, best = this.lvBest[n], hb = this.lvBest[bestKey(n, true)];
     // its goals; a test that sets starsWon alone gets the goals that count would have migrated to
     const gm = bits(this.goals[n] || 0) >= st ? this.goals[n] || 0 : [0, 1, 3, 7][st];
     // deal the picked level's song once the pick settles, so its notes are rendered before DRIVE
     if (this.dealT) this.dealT.remove();
-    if (lopen && !this.trackSel) this.dealT = this.time.delayedCall(500, () => { if (this.state === 'garage') this.preDeal(n); });
+    if (lopen) this.dealT = this.time.delayedCall(500, () => { if (this.state !== 'garage') return; this.todo = levelKinds(n); if (open) this.todo.unshift(car.id); if (!this.trackSel) this.preDeal(n); });
     G.lvlNum.setText(laps > 1 ? 'LAP ' + (lap + 1) + '  LEVEL ' + (i + 1) : 'LEVEL ' + (i + 1) + ' OF ' + LAP);
     G.lvlN.setText(LEVELS[i].name).setAlpha(lopen ? 1 : 0.5);
     G.stars.forEach((im, k) => im.setTexture(gm & 1 << k ? 'star' : 'starO').setAlpha(lopen ? 1 : 0.35));
     G.goalL.forEach((t, k) => t.setAlpha(!lopen ? 0.3 : gm & 1 << k ? 1 : 0.5));
-    G.lvlS.setText(!lopen ? 'CLEAR LEVEL ' + i + ' TO UNLOCK' : best ? 'BEST  ' + best.toLocaleString() : 'NOT DRIVEN YET');
+    G.lvlS.setText(!lopen ? 'CLEAR LEVEL ' + i + ' TO UNLOCK' : best || hb ? [best && 'BEST  ' + best.toLocaleString(), hb && 'HARD  ' + hb.toLocaleString()].filter(Boolean).join('   ') : 'NOT DRIVEN YET');
     G.lapT.setText('LAP ' + (lap + 1) + ' OF ' + laps + (lap ? '  FASTER' : ''));
     const dx = Math.round((G.lapT.width / 2 + 4) / 2) * 2; G.lapL.setX(CX - dx); G.lapR.setX(CX + dx);   // the arrows beside it
     [G.lapT, G.lapL, G.lapR].forEach(o => o.setVisible(laps > 1 && this.state === 'garage'));
-    G.drive.setText(open && lopen ? 'DRIVE' : 'LOCKED'); G.driveP.forEach(o => o.setAlpha(open && lopen ? 1 : 0.5));
+    G.drive.setText(open && lopen ? 'DRIVE' : 'LOCKED'); [...G.driveP, ...G.hardP, G.hardT].forEach(o => o.setAlpha(open && lopen ? 1 : 0.5));
     if (!this.announceT) G.secret.setText(this.secrets.length ? 'SECRET TRACKS  ' + this.secrets.length + ' OF 3' : '');
     this.refreshTrack();
     this.applyTheme(i);
@@ -5001,13 +5509,14 @@ class Drive extends Phaser.Scene {
     this.honks = this.honks.filter(h => t - h < 2500).concat(t);
     if (this.honks.length >= SECRETS.honks) { this.honks = []; this.secretFound(3, true); }
   }
-  drive() {
+  drive(hard = false) {
     const car = CARS[this.carSel];
     if (this.totalStars() < car.stars || !this.levelOpen(this.lvlSel)) return;
     store.set('nh_car', car.id); store.set('nh_pick', this.lvlSel);
     this.runTrack = this.trackSel; if (this.runTrack) this.upcoming = null;
-    carFrames(this, car); this.carKey = 'p' + car.id;
-    this.startRun(this.lvlSel);
+    makeFrames(this, car.id); this.carKey = 'p' + car.id;
+    this.car.setTexture(this.carKey + '2C'); this.todo = []; dropCars(this, car.id);
+    this.startRun(this.lvlSel, hard);
   }
   // Shield segments (red when one is left) with the tapes toward the next repair under them, and the
   // level's progress to the finish under the level name, in the level's edge colour. Runs every frame
@@ -5060,8 +5569,8 @@ class Drive extends Phaser.Scene {
   // and a little television, grey and without their waves or scanlines when off
   refreshIcons() {
     if (!this.ttl) return;
-    [[this.ttl, 24, 876], [this.gar, 24, 862], [this.pz, CX - 68, 640]].forEach(([S, x, y]) => {
-      const g = S.ig.clear(), m = !Music.muted, t = this.crtOn, x2 = x + 76;
+    [[this.ttl, 72, 694, W - 138], [this.gar, 24, 862, 100], [this.pz, CX - 68, 640, CX + 8]].forEach(([S, x, y, x2]) => {
+      const g = S.ig.clear(), m = !Music.muted, t = this.crtOn;
       S.musP.forEach(o => o.setAlpha(m ? 1 : 0.6)); S.crtP.forEach(o => o.setAlpha(t ? 1 : 0.6));
       g.fillStyle(m ? 0xffffff : 0x7a6a9a, 1).fillRect(x + 16, y + 24, 8, 12)
         .fillTriangle(x + 24, y + 24, x + 32, y + 16, x + 32, y + 44).fillTriangle(x + 24, y + 24, x + 32, y + 44, x + 24, y + 36);
@@ -5073,7 +5582,8 @@ class Drive extends Phaser.Scene {
   }
   // the level's best score, top right under the speed, until the score passes it (NEW BEST)
   refreshLevelBest() {
-    const b = this.lvBest[this.level] || 0; this.lvTarget = b; this.beat = !b;
+    this.lvlT.setColor(this.hard ? '#ff9a4a' : '#ffd1ff');   // the level's name is orange on the hard road
+    const b = this.lvBest[bestKey(this.level, this.hard)] || 0; this.lvTarget = b; this.beat = !b;
     this.bestH.setText(b ? 'BEST  ' + b.toLocaleString() : '').setColor('#e6dcff');
   }
   showOverlay(title, sub, help) {
@@ -5082,7 +5592,8 @@ class Drive extends Phaser.Scene {
   }
   hideOverlay() {
     if (this.ttl) this.showTitle(false);
-    [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, ...this.starI, ...this.starL, ...this.endRoll, ...this.pz.all].forEach(o => o.setVisible(false));
+    this.forkOn = false;
+    [this.dim, this.titleT, this.subT, this.helpT, this.logo, this.quitB, this.easeB, ...this.fork.all, ...this.starI, ...this.starL, ...this.endRoll, ...this.pz.all].forEach(o => o.setVisible(false));
     this.tweens.killTweensOf(this.endRoll); this.rolling = false;
     if (this.endList.text) this.endList.setText('');   // its canvas is the height of 50 lines
   }
@@ -5098,13 +5609,15 @@ class Drive extends Phaser.Scene {
       if (this.state === 'title') return this.turnPage(1);
       if (this.state === 'garage') { if (this.misOpen) return this.showMissions(false); this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
       if (this.state === 'paused') return this.resume();
+      // at the fork a swipe takes the road on that side, as it steers; a tap has to land on a sign
+      if (this.state === 'clear' && this.forkOn) { this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false }; return; }
       if (this.state === 'clear' || this.state === 'wrecked' || this.state === 'ending') return this.carryOn();
       if (p.worldY < this.hT + 100 && p.worldX > this.hR - 100) return;   // round the pause button
       this.touch = { id: p.id, x: p.worldX, y: p.worldY, swiped: false };
     });
     this.input.on('pointermove', p => {
       const t = this.touch;
-      if (!t || t.swiped || t.id !== p.id || (this.state !== 'play' && this.state !== 'garage')) return;
+      if (!t || t.swiped || t.id !== p.id || (this.state !== 'play' && this.state !== 'garage' && !this.forkOn)) return;
       const dx = p.worldX - t.x, dy = p.worldY - t.y;
       // an up or down swipe in the garage is only ever part of the code (see SECRETS)
       if (this.state === 'garage' && Math.abs(dy) >= SWIPE && Math.abs(dy) > Math.abs(dx)) { t.swiped = true; return this.codeKey(dy < 0 ? 'U' : 'D'); }
@@ -5112,6 +5625,7 @@ class Drive extends Phaser.Scene {
       t.swiped = true;
       // in the garage a swipe across the car or the level moves to the next one, like turning a page
       if (this.state === 'garage') { this.codeKey(dx < 0 ? 'L' : 'R'); return t.y - this.gMid < 446 ? this.pickCar(-Math.sign(dx)) : this.pickLevel(-Math.sign(dx)); }
+      if (this.forkOn) return this.takeRoad(dx > 0);
       this.steer(Math.sign(dx));
     });
     this.input.on('pointerup', p => {
@@ -5157,6 +5671,7 @@ class Drive extends Phaser.Scene {
         else if (k === 'ArrowUp' || k === 'KeyW') this.pickCar(-1);
         else if (k === 'ArrowDown' || k === 'KeyS') this.pickCar(1);
         else if (/Space|Enter/.test(k)) this.drive();
+        else if (k === 'KeyR') this.drive(true);
         else if (k === 'Escape') this.toTitle();
         else if (k === 'KeyM') { Music.toggle(); this.refreshMute(); }
         else if (k === 'KeyC') this.toggleCrt();
@@ -5165,7 +5680,8 @@ class Drive extends Phaser.Scene {
       if (k === 'KeyM') { Music.toggle(); return this.refreshMute(); }
       if (k === 'KeyC') return this.toggleCrt();
       if (this.state === 'clear' || this.state === 'wrecked' || this.state === 'ending') {
-        if (/Space|Enter/.test(k)) this.carryOn();
+        if (this.forkOn && /Arrow(Left|Right)|Key[AD]/.test(k)) this.takeRoad(k === 'ArrowRight' || k === 'KeyD');
+        else if (/Space|Enter/.test(k)) this.carryOn();
         else if (k === 'Escape' && this.time.now >= this.waitUntil) this.toGarage();
         return;
       }
@@ -5183,6 +5699,7 @@ class Drive extends Phaser.Scene {
     window.addEventListener('blur', autoPause);
   }
   steer(dir) {
+    if (this.skidT > 0) { this.held = dir; return; }   // the wheel does nothing on a slick; kept for when it grips
     const n = Phaser.Math.Clamp(this.lane + dir, 0, 2);
     if (n === this.lane) return;
     this.lane = n;
@@ -5199,25 +5716,27 @@ class Drive extends Phaser.Scene {
 
   /* ---------- run flow ---------- */
   // a run from level n (the garage's pick), through the levels after it until the car is wrecked
-  // and quit, or the player goes back to the garage
-  startRun(n = 0) {
+  // and quit, or the player goes back to the garage; hard starts it on the hard road
+  startRun(n = 0, hard = false) {
     this.hideOverlay(); this.showGarage(false); Music.start(); Music.finish(false); Music.setIntensity(0); Music.release();
     this.clearRoad(true);
     this.state = 'play'; this.score = 0; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0; this.runClears = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
-    this.newLevel();
+    this.newLevel(); this.hard = hard;
     this.setLevel(n, true);
     this.hudOn(true); this.car.setVisible(true);
   }
   // what every level starts with: a full shield and fresh stats. levelScore is what a retry goes back to.
   newLevel() {
+    this.skidT = 0; this.held = 0;
     this.shield = SHIELD; this.refill = 0; this.levelScore = this.score;
     this.stat = { hits: 0, tapes: 0, seen: 0, close: 0, top: this.mult }; this.misNews = [];
   }
   // take everything off the road, at once (a new run or a retry) or with a quick fade (a finish or a wreck)
   clearRoad(now) {
     this.keep = [];
+    if (now) this.slicks.length = 0; else this.slicks.forEach(s => { s.out = true; });
     this.objs.forEach(o => {
       if (now) return o.spr.destroy();
       o.knocked = true; o.done = true;
@@ -5227,7 +5746,8 @@ class Drive extends Phaser.Scene {
     this.objs = [];
     if (this.gate) { this.gate.spr.destroy(); this.gate = null; }
   }
-  // a tap or Space on the results: on to the next level after a finish (or to a lap's ending first), the
+  // a tap or Space on the results: on to the next level after a finish (or to a lap's ending first; at the
+  // fork, takeRoad does this for a sign, and Space takes the scenic route), the
   // same level again after a wreck. In the ending a tap skips the roll, then drives on into the next lap.
   carryOn() {
     if (this.time.now < this.waitUntil) return;
@@ -5247,9 +5767,9 @@ class Drive extends Phaser.Scene {
     for (let i = 0; i < LAP; i++) {
       names.push(String(i + 1).padStart(2, ' ') + '  ' + LEVELS[i].name);
       const m = this.goals[base + i] || 0;
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < GOALS; k++) {
         g.fillStyle(0x05010d, 1).fillRect(392 + k * 22, i * LH, 16, 16);
-        g.fillStyle(m & 1 << k ? 0xfff27a : 0x3a2060, 1).fillRect(394 + k * 22, i * LH + 2, 12, 12);
+        g.fillStyle(m & 1 << k ? (k === 3 ? 0xff9a4a : 0xfff27a) : 0x3a2060, 1).fillRect(394 + k * 22, i * LH + 2, 12, 12);
       }
     }
     this.endHead.setText('LAP ' + (lap + 1) + '\nCOMPLETE').setY(y0);
@@ -5257,7 +5777,7 @@ class Drive extends Phaser.Scene {
     this.endFoot.setText('THE ROAD KEEPS GOING').setY(y0 + 140 + LAP * LH + 40);
     this.endRoll.forEach(o => o.setVisible(true).setAlpha(1));
     // until the last line sits a little above the middle of the screen, at 150 world px a second (about
-    // 16 s for 50 levels; the 25 of the first build rolled in 13 s at 122)
+    // 16 s for 50 levels)
     const run = this.endFoot.y - 440;
     this.tweens.add({ targets: this.endRoll, y: '-=' + run, duration: Math.round(run / 0.15), onComplete: () => this.endCard() });
     this.waitUntil = this.time.now + 400;
@@ -5269,22 +5789,23 @@ class Drive extends Phaser.Scene {
     let st = 0; for (let i = 0; i < LAP; i++) st += this.starsWon[lap * LAP + i] || 0;
     this.logo.setVisible(true);
     this.showOverlay('LAP ' + (lap + 1) + ' COMPLETE', 'TAP TO DRIVE ON', ['THE ROAD KEEPS GOING', '',
-      'LAP ' + (lap + 1) + ' STARS  ' + st + ' OF ' + LAP * 3, 'RUN SCORE  ' + Math.floor(this.score).toLocaleString(),
+      'LAP ' + (lap + 1) + ' STARS  ' + st + ' OF ' + LAP * GOALS, 'RUN SCORE  ' + Math.floor(this.score).toLocaleString(),
       'RANK ' + (Math.floor(this.mis.done / 3) + 1) + '  ' + rankName(this.mis.done), '', 'LAP ' + (lap + 2) + ' IS FASTER'].join('\n'));
     this.titleT.setFontSize(32).setY(380); this.helpT.setOrigin(0.5, 0).setLineSpacing(12).setY(440);
     this.subT.setY(690); this.quitB.setVisible(true).setText('GARAGE').setY(760);
     this.waitUntil = this.time.now + 500;
   }
   // The car has driven under the FINISH gate: score the level, keep its stars and show the results while
-  // the car cruises on. The stars are three goals (GOAL_FINISH and on), each kept once earned: the
+  // the car cruises on. The stars are four goals (GOAL_FINISH and on), each kept once earned: the
   // results pop in the ones earned now, show the ones kept from before faded, and name each one. The
-  // clear pays named bonuses: LEVEL CLEAR, and shares of the level's points for no hits, nine tapes in
-  // ten and reaching x5.
+  // clear pays named bonuses: LEVEL CLEAR, and shares of the level's points for the hard road, no hits,
+  // nine tapes in ten and reaching x5.
   levelClear() {
     this.state = 'clear'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
     const st = this.stat, n = this.level, pts = Math.max(0, Math.floor(this.score - this.levelScore));
-    const got = GOAL_FINISH | (st.tapes * 2 >= st.seen ? GOAL_TAPES : 0) | (st.hits === 0 ? GOAL_CLEAN : 0);
+    const got = GOAL_FINISH | (st.tapes * 2 >= st.seen ? GOAL_TAPES : 0) | (st.hits === 0 ? GOAL_CLEAN : 0) | (this.hard ? GOAL_HARD : 0);
     const B = [['LEVEL CLEAR', 0, 1000]];
+    if (this.hard) B.push(['HARD ROAD', HARD.bonus]);
     if (st.hits === 0) B.push(['NO HITS', 50]);
     if (st.seen && st.tapes * 10 >= st.seen * 9) B.push(['90% OF TAPES', 25]);
     if (st.top >= 5) B.push(['COMBO X5', 25]);
@@ -5297,9 +5818,9 @@ class Drive extends Phaser.Scene {
     if (this.score > this.best) this.best = this.score;
     // the level's own score (every level starts with no combo, so these compare fairly), its best, its
     // goals, the missions, and anything the stars just unlocked
-    const lvScore = Math.floor(this.score - this.levelScore), prev = this.lvBest[n] || 0, before = this.totalStars(), first = !this.starsWon[n];
+    const lvScore = Math.floor(this.score - this.levelScore), bk = bestKey(n, this.hard), prev = this.lvBest[bk] || 0, before = this.totalStars(), first = !this.starsWon[n];
     const had = this.goals[n] || 0, mask = had | got;
-    if (lvScore > prev) { this.lvBest[n] = lvScore; store.set('nh_lvtop', this.lvBest); }
+    if (lvScore > prev) { this.lvBest[bk] = lvScore; store.set('nh_lvtop', this.lvBest); }
     if (mask !== had) { this.goals[n] = mask; this.starsWon[n] = bits(mask); store.set('nh_goals', this.goals); store.set('nh_stars', this.starsWon); }
     this.runClears++;
     this.missionEvent('clear', 1); this.missionEvent('run', this.runClears); this.missionEvent('score', lvScore);
@@ -5307,13 +5828,13 @@ class Drive extends Phaser.Scene {
     if (st.seen && st.tapes >= st.seen) this.missionEvent('every', 1);
     this.saveBest();
     const after = this.totalStars(), news = [];
-    if (first) news.push(((n + 1) % LAP ? lvName(n + 1) : 'LAP ' + ((n + 1) / LAP + 1)) + ' UNLOCKED');
+    if (first && (n + 1) % LAP === 0) news.push('LAP ' + ((n + 1) / LAP + 1) + ' UNLOCKED');   // the fork names the next level
     // a lap's last level cleared leads on to its ending, until that ending has been seen (showEnding)
     this.endingDue = n % LAP === LAP - 1 && !this.endSeen.includes(Math.floor(n / LAP));
     CARS.forEach(c => { if (before < c.stars && after >= c.stars) news.push('NEW CAR  ' + c.name); });
     news.push(...this.misNews);
     Music.finish(true);   // the song ends on its home chord, and the vamp plays under the results
-    this.preDeal(n + 1);
+    this.preDeal(n + 1); this.todo = levelKinds(n + 1);
     this.clearRoad();
     this.waitUntil = Infinity;
     this.time.delayedCall(700, () => {
@@ -5323,27 +5844,31 @@ class Drive extends Phaser.Scene {
       // how close the missing tape star came
       if (!(mask & GOAL_TAPES)) { const k = Math.ceil(st.seen / 2) - st.tapes; lines.push(`TAPE STAR  ${k} TAPE${k > 1 ? 'S' : ''} SHORT`); }
       if (news.length) lines.push('', ...news);
-      this.showOverlay('LEVEL CLEAR', 'TAP TO DRIVE ON', lines.join('\n'));
+      // a long list closes up, so the fork under it stays on the screen
+      this.showOverlay('LEVEL CLEAR', 'TAP TO DRIVE ON', (lines.length > 12 ? lines.filter(s => s) : lines).join('\n'));
       this.titleT.setFontSize(32).setY(136);
       this.helpT.setOrigin(0.5, 0).setLineSpacing(10).setY(356);
-      const y = Math.max(690, 356 + this.helpT.height + 40);
-      this.subT.setY(y); this.quitB.setVisible(true).setText('GARAGE').setY(y + 70);
-      const lab = ['FINISH', `TAPES\n${st.tapes} OF ${st.seen}`, 'NO HITS\n' + (st.hits ? st.hits + (st.hits > 1 ? ' HITS' : ' HIT') : 'NONE')];
+      for (let sp = 8; this.helpT.height > 390 && sp >= 0; sp -= 2) this.helpT.setLineSpacing(sp);
+      // the fork, or straight on to a lap's ending
+      const foot = 356 + this.helpT.height;
+      if (this.endingDue) this.subT.setY(Math.max(690, foot + 40)); else { this.subT.setVisible(false); this.showFork(Math.max(664, 2 * Math.ceil(foot / 2) + 28)); }
+      this.quitB.setVisible(true).setText('GARAGE').setY(this.endingDue ? this.subT.y + 70 : this.fork.head.y + 170);
+      const lab = ['FINISH', `TAPES\n${st.tapes} OF ${st.seen}`, 'NO HITS\n' + (st.hits ? st.hits + (st.hits > 1 ? ' HITS' : ' HIT') : 'NONE'), 'HARD\nROAD'];
       let k0 = 0;
       this.starI.forEach((im, k) => {
         const bit = 1 << k;
         im.setTexture(had & bit ? 'star' : 'starO').setScale(1).setAlpha(had & bit ? 0.45 : 1).setVisible(true);
         this.starL[k].setText(lab[k]).setAlpha(mask & bit ? 1 : 0.5).setVisible(true);
-        if (got & bit) this.time.delayedCall(250 + k0++ * 260, () => {
+        if (got & bit) this.time.delayedCall(250 + k0++ * 200, () => {
           im.setTexture('star').setAlpha(1).setScale(1.6); Music.sfx('tape');
           this.tweens.add({ targets: im, scale: 1, duration: 260, ease: 'Back.easeOut' });
         });
       });
-      this.waitUntil = this.time.now + 500 + k0 * 260;
+      this.waitUntil = this.time.now + 480 + k0 * 200;
     });
   }
-  nextLevel() {
-    this.hideOverlay(); this.hudOn(true);
+  nextLevel(hard = false) {
+    this.hideOverlay(); this.hard = hard; this.hudOn(true);
     this.state = 'play'; this.levelDist = 0; this.hitSlow = 1; this.invuln = 0; this.combo = 0; this.mult = 1; Music.setIntensity(0);
     this.newLevel();
     this.setLevel(this.level + 1);   // fades over, deals the next song and leaves a short gap before the first row
@@ -5357,7 +5882,7 @@ class Drive extends Phaser.Scene {
   saveBest() { if (Math.floor(this.best) > store.get('nh_top', 0)) store.set('nh_top', Math.floor(this.best)); this.saveMis(); }
   wreck() {
     this.saveBest();
-    this.state = 'wrecked'; this.touch = null; this.invuln = 0; this.car.setAlpha(1);
+    this.state = 'wrecked'; this.touch = null; this.skidT = 0; this.invuln = 0; this.car.setAlpha(1);
     this.combo = 0; this.mult = 1; Music.setIntensity(0); Music.sfx('wreck'); Music.finish(false);
     this.freeze = 120;
     this.cameras.main.shake(420, 0.016); this.cameras.main.flash(260, 255, 40, 90);
@@ -5374,7 +5899,8 @@ class Drive extends Phaser.Scene {
     this.time.delayedCall(1100, () => {
       if (this.state !== 'wrecked') return;
       this.showOverlay('WRECKED', 'TAP TO RETRY', `${lvName(this.level)}  ${this.theme.name}\n${pct}% OF THE WAY THERE`);
-      this.helpT.setY(300); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(640);
+      this.helpT.setY(300); this.quitB.setVisible(true).setText('QUIT TO GARAGE').setY(this.hard ? 652 : 640);
+      this.easeB.setVisible(this.hard);
       this.waitUntil = this.time.now + 400;
     });
   }
@@ -5386,8 +5912,9 @@ class Drive extends Phaser.Scene {
     this.state = 'play'; this.score = this.levelScore; this.combo = 0; this.mult = 1; this.hitSlow = 1; this.invuln = 0;
     this.levelDist = 0; this.nextSpawn = this.dist + 12; this.worksEnd = 0;
     this.tweens.killTweensOf(this); this.lane = 1; this.carX = 0; this.yawI = 2;
+    this.ramp = ramp(this.level, this.hard);   // the road may have changed after a wreck
     this.newLevel(); this.songDealt(this.song); this.refreshLevelBest();
-    this.showBanner(lvName(this.level) + '\n' + this.theme.name, 'TRY AGAIN');
+    this.showBanner(lvName(this.level) + '\n' + this.theme.name, 'TRY AGAIN' + (this.hard ? '\nHARD ROAD' : ''));
   }
   // Out of a run (from the pause menu, a wreck or the results) or in from the title. The song ends
   // softly into the vamp, the road clears and the car waits side on in the garage.
@@ -5450,37 +5977,41 @@ class Drive extends Phaser.Scene {
   }
   preDeal(n) { if (!this.upcoming || this.upcoming.level !== n) { this.upcoming = this.dealSong(n); Music.prepare(this.upcoming.song); } }
   setLevel(n, instant) {
-    this.level = n; this.ramp = ramp(n); const i = n % LEVELS.length, L = LEVELS[i];
-    const news = n === TRUCK_FROM ? '\nNEW  TRUCKS' : n === CUT_FROM ? '\nNEW  CARS CUT IN' : n && n % LAP === 0 ? '\nLAP ' + (n / LAP + 1) + '  FASTER' : '';
+    this.level = n; this.ramp = ramp(n, this.hard); const i = n % LEVELS.length, L = LEVELS[i];
+    const news = (this.hard ? '\nHARD ROAD' : '') + (NEWS[n] ? '\nNEW  ' + NEWS[n][0] : n && n % LAP === 0 ? '\nLAP ' + (n / LAP + 1) + '  FASTER' : '');
+    const frames = () => levelKinds(n).forEach(k => makeFrames(this, k));
     const apply = () => {
       this.applyTheme(i);
-      if (n >= TRUCK_FROM) truckFrames(this);
       this.lvlT.setText(lvName(n) + '  ' + L.name); this.refreshLevelBest();
       const d = this.upcoming && this.upcoming.level === n ? this.upcoming : this.dealSong(n), song = d.song, k = d.k;
       this.upcoming = null; Music.setTrack(song); this.songDealt(song);
       this.showBanner(lvName(n) + '\n' + L.name, 'NOW PLAYING  ' + Music.title + (k ? '\nSECRET TRACK' : '') + news);
     };
-    if (instant) return apply();
+    if (instant) { frames(); return apply(); }
     this.nextSpawn = this.dist + 16;   // short breather between levels
     const cam = this.cameras.main;
     cam.fadeOut(380, 5, 1, 13);
-    cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => { apply(); cam.fadeIn(500, 5, 1, 13); });
+    // whatever frames are left to draw and then the theme are drawn behind the fade, a moment apart, so the
+    // sequencer's timer runs in between and the vamp plays on
+    cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => { frames(); this.time.delayedCall(40, () => { apply(); cam.fadeIn(500, 5, 1, 13); }); });
   }
 
   /* ---------- spawning ---------- */
   addObj(key, X, z, type, base) {
     const spr = this.add.image(0, 0, key).setOrigin(0.5, 1);
-    // outline copies and the body on top (see makeArt's hazard outlines), kept in step by dress()
-    const ol = OUTLINE_AT.map(() => this.add.image(0, 0, key).setOrigin(0.5, 1));
-    spr.once(Phaser.GameObjects.Events.DESTROY, () => ol.forEach(m => m.destroy()));
-    // li: lane index (-1 if X is not a lane centre); c: closing speed as a share of road speed
-    const o = { spr, ol, X, z, type, base, li: LANES.indexOf(X), c: 1, dy: 0, done: false, bob: Math.random() * 6, lift: 0, kx: 0 };
+    // outline copies and the body on top (see makeArt's hazard outlines), kept in step by dress(). They
+    // come from a pool (spareOl) and go back to it, hidden, when the sprite is destroyed.
+    const ol = OUTLINE_AT.map(() => (this.spareOl.pop() || this.add.image(0, 0, key)).setOrigin(0.5, 1).setFlipX(false).setVisible(true));
+    spr.once(Phaser.GameObjects.Events.DESTROY, () => ol.forEach(m => this.spareOl.push(m.setVisible(false))));
+    // li: lane index (-1 if X is not a lane centre; l2 is the second lane of something that lies across
+    // two); c: closing speed as a share of road speed; hw: how close to X the car's middle comes to touch it
+    const o = { spr, ol, X, z, type, base, li: LANES.indexOf(X), c: 1, dy: 0, done: false, bob: Math.random() * 6, lift: 0, kx: 0, hw: 140 };
     this.objs.push(o); this.place(o); return o;
   }
   // traffic drives away from the camera, so it closes at only c of road speed. fx draws its tail light
   // trails and turn signal on top of it.
   addCar(name, li, z, c) {
-    if (TRUCKS[name]) truckFrames(this);
+    if (TRUCKS[name]) makeFrames(this, 'truck');
     const o = this.addObj('t_' + name + 'C', LANES[li], z, 'hazard', CAR_B);
     o.car = name; o.c = c; o.fx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
     o.spr.once(Phaser.GameObjects.Events.DESTROY, () => o.fx.destroy());
@@ -5493,8 +6024,12 @@ class Drive extends Phaser.Scene {
     const R = this.ramp, calm = this.calm;
     this.calm = false;
     if (this.dist > this.worksEnd && this.levelDist > 40 && this.levelDist < this.len - LAST_CAR && Math.random() < R.works && this.spawnWorks()) return;
+    const own = calm ? null : this.own;
+    if (own && own !== 'rock' && Math.random() < OWN[own].p && this.spawnOwn()) return;
     const lanes = Phaser.Utils.Array.Shuffle([0, 1, 2]), used = [];
-    const n = Math.random() < R.two ? 2 : 1;
+    let n = Math.random() < R.two ? 2 : 1;
+    // a slick takes one lane of the row and leaves at most one hazard beside it
+    if (!calm && this.level >= SLICK_FROM && Math.random() < (this.theme.snow ? ICE_P : SLICK_P)) { const l = this.spawnSlick(); if (l >= 0) { used.push(l); n = 1; } }
     for (let k = 0; k < n; k++) {
       // on a level whose first truck or cutter is to come alone, the calm row before it has no traffic
       let r = Math.random(), car = r >= 0.42 && r < 0.85 && this.levelDist < this.len - LAST_CAR && !(calm && this.ante);
@@ -5503,7 +6038,8 @@ class Drive extends Phaser.Scene {
       let truck = car && Math.random() < R.truck && this.ante !== 'truck', c = car ? Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]) : 1;
       if (truck) { const ct = Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]); if (this.levelDist + (ZFAR - ZCAR) / ct < this.len - 12) c = ct; else truck = false; }
       // traffic reaches the car later than a cone does, so a car that would arrive in the rest is a cone
-      if (car && !pace(this.songMap, this.barAt((ZFAR - ZCAR) / (c * this.v)))) { car = truck = false; c = 1; r = 0; }
+      // (and so is one that would arrive among the beat rows)
+      if (car) { const b = this.barAt((ZFAR - ZCAR) / (c * this.v)); if (!pace(this.songMap, b) || this.inRun(b, b)) { car = truck = false; c = 1; r = 0; } }
       // the first row of a level or a retry keeps out of the player's lane (calm)
       const li = lanes.find(l => !used.includes(l) && !(calm && l === this.lane) && this.fits(l, ZFAR, c, null, true));
       if (li === undefined) continue;
@@ -5513,6 +6049,7 @@ class Drive extends Phaser.Scene {
         if (truck) o.moved = true;   // trucks keep to their lane
         else if (Math.random() < R.cut && this.ante !== 'cut') o.cut = true;
       }
+      else if (own === 'rock' && Math.random() < OWN.rock.p) this.addRock(li);
       else this.addObj(r < 0.42 ? 'cone' : 'barrier', LANES[li], ZFAR, 'hazard', r < 0.42 ? 1.2 : 1.1).flash = r >= 0.42;
     }
     const tl = lanes.find(l => !used.includes(l) && this.fits(l, ZFAR + 3, 1, null, false));
@@ -5520,17 +6057,106 @@ class Drive extends Phaser.Scene {
   }
   addTape(li, z) {
     const gold = this.level >= SECRETS.goldFrom && Math.random() < SECRETS.gold;
-    this.addObj(gold ? 'tapeG' : 'tape', LANES[li], z, 'tape', TAPE).gold = gold;
+    const o = this.addObj(gold ? 'tapeG' : 'tape', LANES[li], z, 'tape', TAPE);
+    o.gold = gold; o.spin = TAPE_KEYS[gold ? 1 : 0];
   }
+  // A slick, in a lane that stays clear of hazards until the car has skidded and had 3 units to steer:
+  // what is on the road already is checked, and this.keep refuses the rest. Returns its lane, or -1.
+  spawnSlick() {
+    const at = this.dist + ZFAR - ZCAR, b = at + SLICK + SKID * (this.ramp.speed + 0.8) + 6, L = Phaser.Utils.Array.Shuffle([0, 1, 2]);
+    const li = L.find(l => this.fits(l, ZFAR, 1, null, true) && this.clearIn(l, at - 2, b));
+    if (li === undefined) return -1;
+    this.slicks.push({ li, z: ZFAR, seed: Math.random() * 6, ice: !!this.theme.snow, a: 1, hit: false, out: false });
+    this.keep.push({ li, a: at - 2, b });
+    return li;
+  }
+  // the theme's own hazard (OWN), in a row to itself; false if nothing fits
+  spawnOwn() {
+    const K = this.own, L = Phaser.Utils.Array.Shuffle([0, 1, 2]);
+    if (K === 'tree') return this.spawnTree();
+    const li = L.find(l => this.fits(l, ZFAR, 1, null, true));
+    if (li === undefined) return false;
+    if (K === 'rock') { this.addRock(li); return true; }
+    this.addRoller(K, li, Math.random() < 0.5 ? -1 : 1); return true;
+  }
+  // One of the obstacles drawn from a model (PROPS). It stands on its texture's ground point, and place()
+  // gives it the frame for where it is.
+  addProp(kind, X, z) {
+    makeFrames(this, kind);
+    const { ay, h, b } = PROPS[kind], o = this.addObj(PROP_KEYS[kind].first, X, z, 'hazard', b);
+    o.prop = kind; o.turn = 0; o.spr.setOrigin(0.5, ay / h); o.ol.forEach(m => m.setOrigin(0.5, ay / h));
+    this.place(o); return o;
+  }
+  // a tumbleweed, ball or tire for lane li, coming in from side sd
+  addRoller(K, li, sd) {
+    const o = this.addProp(K, LANES[li], ZFAR);
+    o.roll = OWN[K]; o.x0 = sd * 640; o.hop = 0; this.place(o); return o;
+  }
+  addRock(li) {
+    const o = this.addProp('rock', LANES[li], ZFAR);
+    o.fall = Math.random() < 0.5 ? -1 : 1; o.fx = this.add.graphics().setBlendMode(Phaser.BlendModes.ADD);
+    o.spr.once(Phaser.GameObjects.Events.DESTROY, () => o.fx.destroy());
+    this.place(o); return o;
+  }
+  // A fallen tree lies across a side lane and the middle, its roots at the road's edge. The third lane
+  // must be open for WALL units either side of it (fits() keeps it so after), usually with a tape in it.
+  spawnTree() {
+    const at = this.dist + ZFAR - ZCAR, first = Math.random() < 0.5 ? 0 : 1;
+    for (let k = 0; k < 2; k++) {
+      const a = k ? 1 - first : first, open = a ? 0 : 2;
+      if (!this.fits(a, ZFAR, 1, null, true) || !this.fits(a + 1, ZFAR, 1, null, true) || !this.clearIn(open, at - WALL, at + WALL)) continue;
+      const o = this.addProp('tree', (LANES[a] + LANES[a + 1]) / 2, ZFAR);
+      o.li = a; o.l2 = a + 1; o.hw = 250;
+      if (a) { o.spr.setFlipX(true); o.ol.forEach(m => m.setFlipX(true)); }
+      if (Math.random() < 0.6 && this.fits(open, ZFAR, 1, null, false)) this.addTape(open, ZFAR);
+      return true;
+    }
+    return false;
+  }
+  // Is lane l free of hazards and slicks reaching the car between a and b (in this.dist), counting only
+  // what is on the road now?
+  clearIn(l, a, b) {
+    for (const o of this.objs) {
+      if (o.knocked || o.done || o.type !== 'hazard' || !(o.li === l || o.l2 === l || (o.lc && o.lc.li === l))) continue;
+      const t = this.dist + (o.z - ZCAR) / o.c; if (t > a && t < b) return false;
+    }
+    for (const s of this.slicks) { const t = this.dist + s.z - ZCAR; if (s.li === l && t > a && t < b) return false; }
+    return true;
+  }
+  // The next of the beat rows. Its towers go down the road at the distance the car will have driven when
+  // the row's beat comes round (toBar), so each lands on the beat whatever the level's speed; a row
+  // whose beat is too close (a hit put the car behind) is left out. The open lane steps one lane a row.
+  // Returns the distance to the next.
+  beatRow() {
+    const r = this.runs[0]; let d = 0;
+    while (this.runK < BEATS && (d = this.toBar(r + this.runK / 2)) < ZFAR - ZCAR - 1.5) this.runK++;
+    if (this.runK >= BEATS) { this.runs.shift(); this.runK = 0; return 0.5; }
+    const z = ZCAR + d, at = this.dist + d, was = this.runLi;
+    const L = !this.runK ? Phaser.Utils.Array.Shuffle([0, 1, 2]) : was === 1 ? Phaser.Utils.Array.Shuffle([0, 2]).concat(1) : [1, was];
+    const open = L.find(l => this.clearIn(l, at - WALL, at + WALL) && LANES.every((X, k) => k === l || this.fits(k, z, 1, null, true)));
+    if (open !== undefined) {
+      for (let k = 0; k < 3; k++) if (k !== open) this.addProp('eq', LANES[k], z);
+      if (this.fits(open, z, 1, null, false)) this.addTape(open, z);
+      this.runLi = open;
+    }
+    this.runK++;
+    return Math.max(0.5, this.toBar(r + this.runK / 2) - (ZFAR - ZCAR));
+  }
+  // do the beat rows to come touch the bars from b0 to b1?
+  inRun(b0, b1) { for (const r of this.runs) if (b1 > r - 0.4 && b0 < r + BEATS / 2 + 0.1) return true; return false; }
   // The level's song was dealt (setLevel) or dealt again (retry). Its clock starts once its intro does
   // (update); until then the level's length is reckoned as if the intro were 0.6 s away, about where it
   // starts. The final bars go round until the gate, the first row is calm, and on the levels that bring
-  // in trucks and cutters, the first one comes alone (ante).
+  // in something new, the first one comes alone (ante). The choruses that open with beat rows are drawn
+  // here too; on the level that brings them in, the first chorus always does.
   songDealt(n) {
     this.song = n; this.songBpm = Music.tempo(n); this.songT = null; this.songWait = 0;
     this.songBars = Music.barsOf(n); this.songMap = Music.form(n); this.rest = this.songMap.find(x => x.id === 'B');
     this.trail.left = this.trail.runs = 0; this.calm = true;
-    this.ante = this.level === TRUCK_FROM ? 'truck' : this.level === CUT_FROM ? 'cut' : null;
+    const L = this.level, k = LEVELS[L % LEVELS.length].own;
+    this.ante = NEWS[L] ? NEWS[L][1] : null; this.own = k && L >= OWN[k].from ? k : null;
+    this.runs = []; this.runK = 0;
+    if (L >= BEAT_FROM) for (const x of this.songMap) if ((x.id === 'C' || x.id === 'F') && ((L === BEAT_FROM && !this.runs.length) || Math.random() < BEAT_P)) this.runs.push(x.start);
     this.fitLevel(-0.6); Music.setHold(true);
   }
   // The gate goes where the car, driving on without a hit, will be when the song's last bar ends, less
@@ -5555,6 +6181,8 @@ class Drive extends Phaser.Scene {
   // the bar of the level's song t seconds from now, counted from 0 (32 and on while its last bars go
   // round); before its clock starts, the share of the level driven stands in for it
   barAt(t) { return this.songT === null ? (this.levelDist + t * this.v) / this.len * this.songBars : (this.songT + t) * this.songBpm / 240; }
+  // how far the car drives, with no hit, until bar b of the song
+  toBar(b) { return this.songT === null ? b / this.songBars * this.len - this.levelDist : (b * 240 / this.songBpm - this.songT) * (this.ramp.speed + this.levelDist / this.len * 0.8); }
   // The breakdown is the rest: nothing reaches the car in it but two short trails of tapes, three to
   // five in a line, the first as the rest begins and the second from its third bar, each from a random
   // lane and sometimes stepping one lane over. Returns the distance to the next row.
@@ -5574,7 +6202,16 @@ class Drive extends Phaser.Scene {
   // start: it waits while anything on the road would arrive with it, and keeps all three lanes clear
   // around it after (this.keep, which its own lane change is let through). A cutter then pulls one lane
   // toward the player: into the player's lane from beside it, or into the middle from the far side.
+  // A slick or a theme's own hazard comes alone the same way, in any lane.
   anteRow() {
+    if (this.ante === 'slick' || this.ante === 'own') {
+      const at = this.dist + ZFAR - ZCAR, w = this.ramp.gap * 1.5;
+      if (this.objs.some(o => o.type === 'hazard' && !o.knocked && !o.done && Math.abs(this.dist + (o.z - ZCAR) / o.c - at) < w)) return false;
+      if (this.ante === 'slick' ? this.spawnSlick() < 0 : !this.spawnOwn()) return false;
+      for (let l = 0; l < 3; l++) this.keep.push({ li: l, a: at - w, b: at + w });
+      this.ante = null;
+      return true;
+    }
     const li = this.lane === 1 ? (Math.random() < 0.5 ? 0 : 2) : 2 - this.lane, truck = this.ante === 'truck';
     const c = truck ? Phaser.Math.FloatBetween(TRUCK_C[0], TRUCK_C[1]) : Phaser.Math.FloatBetween(TRAFFIC_C[0], TRAFFIC_C[1]);
     const at = this.dist + (ZFAR - ZCAR) / c, w = this.ramp.gap * 1.5;
@@ -5597,11 +6234,10 @@ class Drive extends Phaser.Scene {
     const zs = [ZFAR], n = Phaser.Math.Between(9, 14);
     for (let k = 0; k < n; k++) zs.push(ZFAR + 1.4 + k * 1.6);
     const a = this.dist + ZFAR - ZCAR - 5, b = this.dist + zs[zs.length - 1] - ZCAR + 3;
-    if (!pace(this.songMap, this.barAt((zs[zs.length - 1] + 3 - ZCAR) / this.v))) return false;   // it would run into the rest
+    const bz = this.barAt((zs[zs.length - 1] + 3 - ZCAR) / this.v);
+    if (!pace(this.songMap, bz) || this.inRun(this.barAt((ZFAR - 5 - ZCAR) / this.v), bz)) return false;   // it would run into the rest or the beat rows
     const kept = l => l === 1 ? [0, 2] : [1];
-    const clear = l => this.objs.every(o => o.knocked || o.done || o.type !== 'hazard' || !(o.li === l || (o.lc && o.lc.li === l))
-      || (t => t <= a || t >= b)(this.dist + (o.z - ZCAR) / o.c));
-    const li = order.find(l => zs.every(z => this.fits(l, z, 1, null, true)) && kept(l).every(clear));
+    const li = order.find(l => zs.every(z => this.fits(l, z, 1, null, true)) && kept(l).every(k => this.clearIn(k, a, b)));
     if (li === undefined) return false;
     const dir = li === 0 ? 1 : li === 2 ? -1 : (Math.random() < 0.5 ? 1 : -1);
     this.addObj(dir > 0 ? 'arrowR' : 'arrowL', LANES[li], ZFAR, 'hazard', 1.5).works = dir;
@@ -5623,12 +6259,14 @@ class Drive extends Phaser.Scene {
     for (const o of this.objs) {
       if (o === self || o.knocked || o.done || o.li < 0) continue;
       const oa = (o.z - ZCAR) / o.c;
-      if (o.li === li || (o.lc && o.lc.li === li)) {
+      if (o.li === li || o.l2 === li || (o.lc && o.lc.li === li)) {
         const g0 = z - o.z, g1 = g0 - (c - o.c) * Math.min(arr, oa);
         if (Math.abs(g0) < GAP || Math.abs(g1) < GAP || g0 * g1 < 0) return false;
       }
-      if (hazard && o.type === 'hazard' && Math.abs(oa - arr) < WALL) lanes.add(o.li);
+      if (hazard && o.type === 'hazard' && Math.abs(oa - arr) < WALL) { lanes.add(o.li); if (o.l2) lanes.add(o.l2); }
     }
+    // a slick counts as a closed lane, so nobody is ever made to drive through one
+    if (hazard) for (const s of this.slicks) if (Math.abs(s.z - ZCAR - arr) < WALL) lanes.add(s.li);
     return lanes.size < 3;
   }
   // at most once per car, only out in the distance, and only into a lane that fits(), so a car never
@@ -5640,8 +6278,9 @@ class Drive extends Phaser.Scene {
   }
   place(o) {
     const s = 1 / o.z;
-    // close traffic in a side lane is seen from an angle, like OutRun
-    if (o.car) { const v = o.z > 6 ? 'C' : o.X < -50 ? 'L' : o.X > 50 ? 'R' : 'C', key = 't_' + o.car + v;
+    // traffic shows the frame drawn for its lane and, but for trucks, for how close it is; a truck's side
+    // frames are drawn for close up
+    if (o.car) { const tr = TRUCKS[o.car], v = tr && o.z > 6 ? 'C' : o.X < -110 ? 'L' : o.X > 110 ? 'R' : 'C', key = 't_' + o.car + v + (!tr && o.z < CAR_NEAR ? 'n' : '');
       if (o.spr.texture.key !== key) o.spr.setTexture(key); }
     // the arrow board flashes: lit for two beats of 250 ms, dark for one
     if (o.works) { const key = 'arrow' + (o.works > 0 ? 'R' : 'L') + (Math.floor(this.time.now / 250) % 3 === 2 ? 'o' : '');
@@ -5653,14 +6292,55 @@ class Drive extends Phaser.Scene {
     // because this runs after them every frame and would overwrite them
     // cars ride on their suspension: an uneven bob of a pixel or two
     o.dy = o.car && !o.knocked ? (1 + 3 * s) * (0.5 + 0.5 * Math.sin(o.bob * 2.2 + Math.sin(o.bob * 0.7) * 2)) : 0;
+    if (o.roll && !o.knocked) this.rollIn(o);
+    // anything drawn from a model shows the frame for its depth, its lane and how far round it is
+    if (o.spin && !o.knocked) { const key = o.spin[this.spin]; if (o.spr.texture.key !== key) o.spr.setTexture(key); }
+    if (o.prop && !o.knocked) { const key = propKey(o, this.pulse); if (o.spr.texture.key !== key) o.spr.setTexture(key); }
     o.spr.x = CX + (o.X + o.kx) * s;
-    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - o.lift - o.dy;
+    o.spr.y = HY + D * s - (o.type === 'tape' ? (28 + Math.sin(o.bob) * 8) * s : 0) - (o.roll ? o.hop * s : 0) - o.lift - o.dy;
     if (!o.knocked) {
       o.spr.setScale(o.base * s * (o.type === 'tape' && !o.knocked ? 1 + 0.07 * this.pulse : 1)).setDepth(1000 - o.z * 10);
       o.spr.setAlpha(Phaser.Math.Clamp((ZFAR + 3 - o.z) / 6, 0, 1));
+      if (o.fall) this.fallIn(o, s);
     }
     this.dress(o);
-    if (o.fx) this.carFx(o, s);
+    if (o.fx) o.car ? this.carFx(o, s) : this.rockFx(o, s);
+  }
+  // A tumbleweed, beach ball or tire comes in from beside the road, hopping and turning as far as it has
+  // rolled, and settles in its lane by ROLL_IN units out. Where it is depends only on its depth, like a
+  // car's lane change. turn is the frame for how far round it is (PROP_KEYS), in steps of TURN degrees.
+  rollIn(o) {
+    const t = Math.min(1, Math.max(0, (ZFAR - o.z) / (ZFAR - ROLL_IN))), X = LANES[o.li], left = 1 - t * (1.6 - 0.6 * t);
+    o.X = X + (o.x0 - X) * left;
+    o.hop = Math.abs(Math.sin(t * 5 * Math.PI)) * o.roll.hop * (1 - 0.8 * t);
+    const n = PROP_KEYS[o.prop].roll.length, k = Math.round((o.X - o.x0) / (o.roll.r * o.base) * 57.3 / TURN[o.prop]) % n; o.turn = k < 0 ? k + n : k;
+  }
+  // a meteor on its way down: it falls across the sky to land in its lane LAND units out
+  fallIn(o, s) {
+    const t = (o.z - LAND) / (ZFAR - LAND);
+    if (t > 0) { o.spr.x += o.fall * 170 * t; o.spr.y -= 430 * t; o.spr.setAlpha(1); return; }
+    o.fall = 0; o.landed = this.time.now;
+    if (this.state === 'play') Music.sfx('thud');
+  }
+  // its burning tail while it falls, then for a moment the flash where it landed
+  rockFx(o, s) {
+    const g = o.fx.clear();
+    if (o.knocked) return;
+    g.setDepth(o.spr.depth + 0.004);
+    const x = o.spr.x, y = o.spr.y - 40 * o.base * s;
+    if (o.fall) {
+      const L = 150, k = L / 462, dx = o.fall * 170 * k, dy = -430 * k;
+      for (let j = 0; j < 6; j++) {
+        const a = j / 6, b = (j + 1) / 6, f = 1 - a;
+        g.fillStyle(0xff3a1a, 0.5 * f); gLine(g, x + dx * a, y + dy * a, x + dx * b, y + dy * b, 14 * f + 2);
+        g.fillStyle(0xffd27a, 0.9 * f); gLine(g, x + dx * a, y + dy * a, x + dx * b, y + dy * b, 5 * f + 2);
+      }
+      g.fillStyle(0xffffff, 1).fillRect(x - 4, y - 4, 8, 8);
+    } else {
+      const t = (this.time.now - o.landed) / 320; if (t >= 1) return;
+      const w = (120 + 420 * t) * s, h = Math.max(3, 40 * s), gy = o.spr.y;
+      g.fillStyle(0xffa04a, 0.8 * (1 - t)); gQuad(g, x - w, gy, x, gy - h, x + w, gy, x, gy + h);
+    }
   }
   // Red tail light trails streaming back toward the camera, the long-exposure look of synthwave art and
   // the plainest sign a car is moving. They run along the lane at light height and fade out over the
@@ -5789,14 +6469,14 @@ class Drive extends Phaser.Scene {
     // blinking from a hit it bowls things aside like this with no penalty, rather than passing
     // through them (a closure's cones go down one after another).
     this.knock(o, this.car.depth - 0.5);
-    const side = o.X >= this.carX ? 1 : -1, car = !!o.car;
+    const side = o.X >= this.carX ? 1 : -1, car = !!o.car || o.hw > 140;   // a car or a tree is only shoved aside
     this.tweens.add({ targets: o, lift: car ? 30 : 170, kx: side * (car ? 150 : 120), duration: 520, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
     this.tweens.add({ targets: o.spr, angle: side * (car ? 20 : 300), alpha: 0, duration: 520, ease: 'Quad.easeIn' });
     if (wrecked) this.wreck();
   }
   knock(o, depth) {
     o.knocked = true;
-    o.z = Math.max(o.z, ZCAR + 0.05);
+    o.z = Math.max(o.z, ZNOSE); o.spr.setScale(o.base / o.z);
     o.spr.setDepth(depth);
   }
   collect(o) {
@@ -5818,11 +6498,22 @@ class Drive extends Phaser.Scene {
       const r = this.pop(16 + (this.shield - 1) * 32 + 12, 82, '+1', 16, '#00f0ff', '#003a6a').setOrigin(0.5, 1);
       this.tweens.add({ targets: r, y: r.y - 30, alpha: 0, duration: 800, onComplete: () => r.setVisible(false) });
     }
-    this.knock(o, this.car.depth + 0.5);
+    this.knock(o, this.car.depth + 0.5); if (o.spin) o.spr.setTexture(o.spin[0]);   // it pops face on
     this.tweens.add({ targets: o.spr, scale: o.spr.scale * 1.8, alpha: 0, duration: 300 });
     this.tweens.add({ targets: o, lift: 50, duration: 300, ease: 'Quad.easeOut', onComplete: () => { o.gone = true; } });
     const t = this.pop(o.spr.x, o.spr.y - 60, '+' + pts, 32, o.gold ? '#ffd23c' : '#00f0ff', o.gold ? '#6a3a00' : '#003a6a').setOrigin(0.5);
     this.tweens.add({ targets: t, y: t.y - 70, alpha: 0, duration: 700, onComplete: () => t.setVisible(false) });
+  }
+  // The car is on a slick: no harm done, but the back end swings both ways and the wheel does nothing
+  // for SKID seconds (steer). The shield, the combo and the speed are untouched.
+  skid(s) {
+    s.hit = true; this.skidT = SKID; this.skidIce = s.ice; this.held = 0;
+    const dir = this.skidDir = Math.random() < 0.5 ? -1 : 1;
+    (this.yawTimers || []).forEach(t => t.remove(false));
+    this.yawTimers = [[0, 1], [70, 2], [190, -1], [280, -2], [390, 1], [SKID * 1000, 0]].map(([ms, k]) =>
+      this.time.delayedCall(ms, () => { this.yawI = k * dir + 2; }));
+    this.smokeUntil = this.time.now + SKID * 1000; this.smokeDir = dir;
+    Music.sfx('slide');
   }
   // A hazard that was in the car's lane nearer than NEAR units has gone past: points times the combo, a
   // rush of air, and the points beside it. It does not raise the combo, which only counts tapes.
@@ -5926,6 +6617,63 @@ class Drive extends Phaser.Scene {
       const s = 1 / z, y = HY + D * s, q = Math.max(2, 6 * s);
       for (let X = -RW / 3; X < RW; X += RW * 2 / 3) g.fillRect(CX + X * s - q / 2, y - q * 0.6, q, q * 0.6);
     }
+    for (let i = this.slicks.length - 1; i >= 0; i--) this.drawSlick(g, this.slicks[i]);
+    // the shadow under something that rolls: it turns and hops, so its texture cannot hold one
+    g.fillStyle(0x000000, 0.5);
+    for (let i = 0; i < this.objs.length; i++) {
+      const o = this.objs[i]; if (!o.roll || o.knocked) continue;
+      const k = 1 / o.z, w = o.roll.r * o.base * k, h = Math.max(2, 9 * k), x = CX + o.X * k, y = HY + D * k;
+      gQuad(g, x - w, y, x, y - h, x + w, y, x, y + h);
+    }
+  }
+  // A slick is part of the road's drawing, not a sprite: it lies flat, so it has to stretch with the
+  // road's own perspective, and here it costs no texture and no draw call. It is a ragged splat with drops
+  // thrown out round it, neon rings on dark oil, one inside the other, their colours stepping inward
+  // several times a second (palette cycling, as 16-bit water and lava did). Ice holds still, frosted white
+  // round its rim, with cracks across it and glints that come and go. Level streaks of light across both
+  // are what say they are flat and wet. Far off, where anything flat is thinner than a pixel, it is drawn
+  // longer than it is, so it always shows at least 5 px deep.
+  drawSlick(g, s) {
+    const m = s.z + SLICK / 2, half = Math.max(SLICK / 2, 2.5 * m * m / D), al = s.a * Phaser.Math.Clamp((ZFAR + 3 - s.z) / 6, 0, 1);
+    const ice = s.ice, C = ice ? ICE_COL : SLICK_COL, n = ice ? 5 : 7, ph = Math.floor(this.time.now / 140), X = LANES[s.li];
+    this.blob(g, X, m, half * 1.07, 116, s.seed, 0x05000c, al * 0.8, 2);
+    if (m < 9) for (let k = 0; k < 5; k++) {   // the drops, once they are near enough to show
+      const a = s.seed * 3 + k * 1.26, z = m + Math.sin(a) * half * 1.2, w = (5 + k * 7 % 6) / z, x = CX + (X + Math.cos(a) * 118) / z;
+      if (z > this.zNear) { const y = HY + D / z, h = Math.max(1, w * 0.45); g.fillStyle(C[ice ? 0 : (k * 2 + 60 - ph % 6) % 6], al); gQuad(g, x - w, y, x, y - h, x + w, y, x, y + h); }
+    }
+    for (let k = 0; k < n; k++) {
+      const q = 1 - k / (n + 0.4), a = s.seed + k * 0.9;
+      this.blob(g, X + Math.sin(a) * k * 2.5, m + Math.cos(a) * k * 0.01, half * q, 114 * q, s.seed + k * 0.12, C[ice ? k : (k + 60 - ph % 6) % 6], al, 0);
+    }
+    g.fillStyle(0xffffff, al * 0.9);
+    for (let k = 0; k < 4; k++) {
+      const z = m + (k - 1.5) * half * 0.42; if (z < this.zNear) continue;
+      // each streak slides a little from side to side on its own beat; on ice they lie still
+      const w = (20 + (k * 37 + s.seed * 9) % 34) / z, x = CX + (X - 34 + (k * 41 + s.seed * 17) % 62 + (ice ? 0 : Math.sin(ph * 0.5 + k * 2) * 8)) / z;
+      g.fillRect(x - w / 2, HY + D / z - 1, w, Math.max(2, 4 / z));
+    }
+    if (!ice || m > 9) return;
+    for (let k = 0; k < 3; k++) {
+      // a crack from near the middle to the rim, bent once, and a glint
+      const a = s.seed + k * 2.1, ca = Math.cos(a), sa = Math.sin(a), z0 = m + sa * half * 0.15, z1 = m + Math.sin(a + 0.3) * half * 0.5, z2 = m + sa * half * 0.86;
+      if (Math.min(z0, z1, z2) < this.zNear) continue;
+      const x0 = CX + (X + ca * 12) / z0, x1 = CX + (X + Math.cos(a + 0.3) * 48) / z1, x2 = CX + (X + ca * 84) / z2, y1 = HY + D / z1, t = Math.max(2, 3 / m);
+      g.fillStyle(0xd8f4ff, al * 0.8); gLine(g, x0, HY + D / z0, x1, y1, t); gLine(g, x1, y1, x2, HY + D / z2, t);
+      if ((ph + k * 5) % 12 < 3) { const q = ((ph + k * 5) % 12 === 1 ? 22 : 13) / m, u = Math.max(2, 4 / m);
+        g.fillStyle(0xffffff, al).fillRect(x1 - q, y1 - u / 2, q * 2, u).fillRect(x1 - u / 2, y1 - q, u, q * 2); }
+    }
+  }
+  // a splat flat on the road, half long and hw wide each way from (X, m), in slices across it; each side
+  // has bulges of its own
+  blob(g, X, m, half, hw, seed, col, al, pad) {
+    g.fillStyle(col, al);
+    let l0 = 0, r0 = 0, y0 = 0;
+    for (let j = 0; j <= 18; j++) {
+      const u = -Math.cos(j / 18 * Math.PI), z = Math.max(this.zNear, m - u * half), k = 1 / z, w = hw * Math.sqrt(1 - u * u) * k, y = HY + D * k, x = CX + X * k;
+      const l = x - w * (0.86 + 0.13 * Math.sin(u * 7 + seed * 1.7) + 0.08 * Math.sin(u * 15 + seed * 3)) - pad, r = x + w * (0.86 + 0.13 * Math.sin(u * 6 + seed * 2.3 + 2) + 0.08 * Math.sin(u * 14 + seed)) + pad;
+      if (j && y > y0) gQuad(g, l0, y0, r0, y0, r, y, l, y);
+      l0 = l; r0 = r; y0 = y;
+    }
   }
 
   /* ---------- main loop ---------- */
@@ -5935,6 +6683,10 @@ class Drive extends Phaser.Scene {
     const imm = this.state === 'play';
     if (imm !== this.immersive) { this.immersive = imm; native('bars', { show: !imm }); }
     if (this.state === 'paused') return;
+    // off the road, one frame at a time for the level to come (frameJobs), a few updates apart
+    if (this.todo.length && this.state !== 'play' && ++this.todoN % 4 === 0) {
+      const J = frameJobs(this, this.todo[0]); if (J.length) J.shift()(); else this.todo.shift();
+    }
     // hit pause: the road and its tweens stop for a moment on a hit, longer on a
     // wreck, while the music and the camera's shake run on
     if (this.freeze > 0) { this.freeze -= delta; this.tweens.timeScale = this.freeze > 0 ? 0 : 1; if (this.freeze > 0) return; }
@@ -5961,16 +6713,22 @@ class Drive extends Phaser.Scene {
         if (c !== null && c < 1) this.songT = c; else if (!Music.waiting && (this.songWait += dt) > 2.5) this.songT = 0;
         if (this.songT !== null) this.fitLevel(this.songT);
       }
+      this.spin = SPIN[Math.floor(this.barAt(0) * 2 % 1 * 12)] || 0;   // two beats to half a turn, face on as each lands
       // a row every gap units, scaled by the section of the song it reaches the car in (pace); none in
       // the last LAST_ROW units
       if (this.dist >= this.nextSpawn) {
         const b = this.barAt((ZFAR - ZCAR) / this.v), p = pace(this.songMap, b);
         let g = this.ramp.gap * (p || 1);
+        // the beat rows take over from WALL units before the first of them, and the row before that
+        // leaves off there
+        const bu = this.toBar(1) - this.toBar(0), run = this.runs.length ? this.runs[0] - WALL / bu : Infinity;
         if (this.levelDist < this.len - LAST_ROW) {
-          if (!p) g = this.restRow(b);
+          if (b >= run) g = this.beatRow();
+          else if (!p) g = this.restRow(b);
           else if (this.ante && !this.calm) g *= this.anteRow() ? 2 : 1;
           else { if (this.ante) g *= 1.5; this.spawnRow(); }
         }
+        if (b < run) g = Math.min(g, (run - b) * bu + 0.05);
         this.nextSpawn = this.dist + g;
       }
       // the gate goes up where it will reach the car just as the level's distance runs out
@@ -5979,6 +6737,18 @@ class Drive extends Phaser.Scene {
       if (this.invuln > 0) { this.invuln -= dt; this.car.setAlpha(this.invuln > 0 && Math.floor(this.invuln * 12) % 2 ? 0.35 : 1); }
       if (this.score > this.best) this.best = this.score;   // saved by saveBest()
     }
+
+    // slicks: past the camera or faded out, they go; the car skids on one in the lane it is in or
+    // moving into, never on one it is already steering away from
+    const S = this.slicks; let m = 0;
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i]; s.z -= speed * dt; if (s.out) s.a -= dt * 2.5;
+      if (s.z + SLICK < 0.55 || s.a <= 0) continue;
+      if (!s.hit && !s.out && s.z <= ZCAR + 0.08 && s.z + SLICK > ZCAR && this.state === 'play' && this.lane === s.li && Math.abs(LANES[s.li] - this.carX) < 100) this.skid(s);
+      S[m++] = s;
+    }
+    S.length = m;
+    if (this.skidT > 0 && (this.skidT -= dt) <= 0 && this.held && playing) { const d = this.held; this.held = 0; this.steer(d); }
 
     // Moved and compacted in place. Anything addObj pushes during the loop is kept after it, and a
     // list clearRoad(true) replaced is left alone.
@@ -6001,12 +6771,12 @@ class Drive extends Phaser.Scene {
         }
       }
       // a hazard in the car's lane nearer than NEAR units: missed after that, it is a close call
-      if (!o.done && !o.near && o.type === 'hazard' && o.z < NEAR && Math.abs(o.X - this.carX) < 140) o.near = true;
+      if (!o.done && !o.near && o.type === 'hazard' && o.z < NEAR && Math.abs(o.X - this.carX) < o.hw) o.near = true;
       // state, not playing: a hit earlier in this loop may have wrecked the car
       if (!o.done && o.z <= ZCAR + 0.08) {
         o.done = true;
         if (this.state === 'play' && o.type === 'tape') this.stat.seen++;
-        if (Math.abs(o.X - this.carX) < 140 && this.state === 'play') o.type === 'tape' ? this.collect(o) : this.hit(o);
+        if (Math.abs(o.X - this.carX) < o.hw && this.state === 'play') o.type === 'tape' ? this.collect(o) : this.hit(o);
         else if (o.near && o.type === 'hazard' && this.state === 'play') this.closeCall(o);
       }
       if (o.gone || o.z < 0.5) { o.spr.destroy(); continue; }
@@ -6023,8 +6793,10 @@ class Drive extends Phaser.Scene {
 
     // car + scenery motion
     const bounce = Math.sin(time / 90) * 1.2 * (speed / 8);
-    this.car.x = CX + this.carX * SCAR;
-    const pv = this.carX < -60 ? 'L' : this.carX > 60 ? 'R' : 'C', pk = this.carKey + this.yawI + pv;
+    // on a slick the car slews from side to side, less each time
+    const slew = this.skidT > 0 ? Math.sin((1 - this.skidT / SKID) * Math.PI * 3) * 26 * this.skidT / SKID * this.skidDir : 0;
+    this.car.x = CX + (this.carX + slew) * SCAR;
+    const pv = this.carX < -110 ? 'L' : this.carX > 110 ? 'R' : 'C', pk = this.carKey + this.yawI + pv;
     if (this.car.texture.key !== pk) this.car.setTexture(pk); this.car.y = CAR_Y + bounce;
     // beat pulse from the music clock (falls back to the song's tempo if audio is off or not started)
     const bt = Music.muted ? null : Music.beat();
@@ -6052,6 +6824,8 @@ class Drive extends Phaser.Scene {
       for (let side = -1; side <= 1; side += 2) {
         const p = (P.pop() || this.add.image(0, 0, 'puff')).setPosition(this.car.x + side * 64, this.car.y - 8)
           .setDepth(this.car.depth + 1).setAlpha(0.9).setScale(0.9).setVisible(true);
+        // on a slick the wheels throw up its colours instead of smoke
+        if (this.skidT > 0) p.setTint((this.skidIce ? ICE_COL : SLICK_COL)[Math.floor(Math.random() * 3) * 2]); else p.clearTint();
         this.tweens.add({ targets: p, y: p.y + 50 + Math.random() * 30, x: p.x - this.smokeDir * (20 + Math.random() * 30), scale: 2.4, alpha: 0, duration: 520, onComplete: () => { p.setVisible(false); P.push(p); } });
       }
     }

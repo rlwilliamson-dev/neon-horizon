@@ -3,19 +3,21 @@
 // is over the limits below, which sit a little above what the game measures today.
 //   node perf.cjs          levels 1 to 5 (trucks from 3)
 //   node perf.cjs 8        more levels
+//   node perf.cjs 5 18     five levels from level 18 on (the later obstacles)
+//   node perf.cjs 5 18 hard  the same on the hard road
 //   NH_HTML=path           another copy of the page (inside the project folder)
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require(path.join(__dirname, 'node_modules', 'playwright'));
 const ROOT = path.resolve(__dirname, '..'), PHASER = path.join(__dirname, 'node_modules', 'phaser', 'dist', 'phaser.min.js');
 const PAGE = process.env.NH_HTML ? path.relative(ROOT, path.resolve(process.env.NH_HTML)) : 'index.html';
-const LEVELS = +(process.argv[2] || 5), PLAY = 7000;
+const LEVELS = +(process.argv[2] || 5), FROM = +(process.argv[3] || 1), HARD = process.argv[4] === 'hard', PLAY = 7000;
 const LIMIT = {
-  texMB: 24,        // canvas textures, counted at their stored size (16.2 from level 3)
-  heapMB: 48,       // JS heap after a full GC (about 33)
+  texMB: 24,        // canvas textures, counted at their stored size (19 from level 3, 23 once every obstacle has been drawn)
+  heapMB: 48,       // JS heap after a full GC (31 to 41)
   contexts: 1,      // AudioContexts: Phaser makes none of its own (audio.noAudio)
   forever: 5,       // oscillators never stopped: the five LFOs of the mix
   links: 0,         // shader programs linked after the title screen (all are warmed at boot)
-  images: 30,       // images made per second of play (about 15: hazards and their outline copies)
+  images: 24,       // images made per second of play (2 to 9: hazards; about 19 on the first level, while the pools fill)
   draws: 120,       // WebGL draw calls a frame with one texture per batch (80 to 105)
   late: 5           // sequencer steps played late
 };
@@ -49,14 +51,14 @@ const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, 
   await page.goto(`http://127.0.0.1:${srv.address().port}/${PAGE}`);
   await page.waitForFunction(() => window.__game && window.__game.scene.keys.drive && window.__game.scene.keys.drive.car);
   await page.waitForTimeout(1000);
-  await page.evaluate(() => {
+  await page.evaluate(([from, hard]) => {
     const s = window.__game.scene.keys.drive, P = window.__perf;
     P.links0 = P.links; P.images = 0;
     const ai = s.add.image; s.add.image = function (...a) { P.images++; return ai.apply(this, a); };
-    s.starsWon = Object.fromEntries([...Array(window.__levels.length)].map((_, i) => [i, 3])); s.refreshGarage(); s.lvlSel = 0; s.drive(); s.shield = 1e9;
+    s.starsWon = Object.fromEntries([...Array(window.__levels.length)].map((_, i) => [i, 3])); s.refreshGarage(); s.lvlSel = from; s.drive(hard); s.shield = 1e9;
     // a driver who changes lane now and then, so tapes are taken and things get hit
     setInterval(() => { if (s.state === 'play') s.steer(Math.random() < 0.5 ? -1 : 1); }, 900);
-  });
+  }, [FROM - 1, HARD]);
 
   const rows = [];
   for (let n = 0; n < LEVELS; n++) {
@@ -75,7 +77,7 @@ const UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, 
     await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.levelDist = s.len - 20; });
     await page.waitForFunction(() => window.__game.scene.keys.drive.state === 'clear', null, { timeout: 30000 });
     await page.waitForTimeout(2000);
-    await page.evaluate(() => { const s = window.__game.scene.keys.drive; s.nextLevel(); s.shield = 1e9; });
+    await page.evaluate(h => { const s = window.__game.scene.keys.drive; s.nextLevel(h); s.shield = 1e9; }, HARD);
   }
 
   const keys = ['level', 'fps', 'draws', 'images', 'texMB', 'heapMB', 'contexts', 'forever', 'links', 'late', 'children'];
